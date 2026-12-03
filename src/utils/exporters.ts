@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import type { AppendixPhoto, AttendanceEntry, SessionMeta } from '../types/attendance';
 import {
   buildWordExportHtml,
@@ -24,6 +23,7 @@ export async function exportAttendanceToExcel(params: {
   photos: readonly AppendixPhoto[];
 }): Promise<void> {
   const { meta, entries, photos } = params;
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet('បញ្ជីវត្តមាន');
 
