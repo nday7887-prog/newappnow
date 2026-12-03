@@ -22,8 +22,9 @@ test('Rules enforce rules_version = 2 and global default-deny safety net', () =>
   assert.match(rulesContent, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
 });
 
-test('Rules verify email_verified == true and forbid unverified writes', () => {
+test('Rules verify email_verified == true and restrict guest QR check-ins to create-only on public sessions', () => {
   assert.match(rulesContent, /request\.auth\.token\.email_verified\s*==\s*true/);
+  assert.match(rulesContent, /incoming\(\)\.submittedBy\s*==\s*'public_qr'/);
   assert.doesNotMatch(rulesContent, /allow\s+(read|list|write)\s*:\s*if\s+isSignedIn\(\)\s*;/);
 });
 

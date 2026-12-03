@@ -118,6 +118,30 @@ export function saveLocalPhotos(sessionId: string, photos: AppendixPhoto[]): voi
 }
 
 // Firestore Cloud Helpers (strictly respecting firebase-blueprint.json & firestore.rules)
+export async function fetchPublicCloudSession(sessionId: string): Promise<SessionMeta | null> {
+  try {
+    const snap = await getDoc(doc(db, 'sessions', sessionId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (!data.isPublicCheckIn) return null;
+    return {
+      id: snap.id,
+      ownerId: String(data.ownerId || ''),
+      title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
+      date: String(data.date || ''),
+      organizerName: '',
+      organizerRole: '',
+      organizerSignature: '',
+      meetingReport: '',
+      isPublicCheckIn: true,
+      createdAtMs: timestampToMs(data.createdAt),
+      updatedAtMs: timestampToMs(data.updatedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureCloudSession(
   sessionId: string,
   user: User,

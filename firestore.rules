@@ -97,10 +97,13 @@ service cloud.firestore {
 
     // Attendance Sessions
     match /sessions/{sessionId} {
-      allow get: if isValidId(sessionId) && isVerifiedUser() && (
-        existing().ownerId == request.auth.uid ||
+      // Public check-in sessions allow single-document get by direct sessionId so QR participants do not need to sign in
+      allow get: if isValidId(sessionId) && (
         existing().isPublicCheckIn == true ||
-        isAdmin()
+        (isVerifiedUser() && (
+          existing().ownerId == request.auth.uid ||
+          isAdmin()
+        ))
       );
 
       allow list: if isVerifiedUser() && (
@@ -131,7 +134,7 @@ service cloud.firestore {
         existing().ownerId == request.auth.uid || isAdmin()
       );
 
-      // Participant Attendance Entries (contains phone PII)
+      // Participant Attendance Entries (contains phone PII - read/list/update/delete strictly restricted to owner/submitter/admin)
       match /entries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
           existing().sessionOwnerId == request.auth.uid ||
@@ -145,19 +148,30 @@ service cloud.firestore {
           isAdmin()
         );
 
-        allow create: if isVerifiedUser()
-          && isValidId(sessionId)
+        // Allow both verified users and unauthenticated QR participants to submit entries to an active public check-in session
+        allow create: if isValidId(sessionId)
           && isValidId(entryId)
           && isValidEntry(incoming(), sessionId)
-          && incoming().submittedBy == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
           && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
           && (
-            get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
-            get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
-            isAdmin()
+            (
+              isVerifiedUser()
+              && incoming().submittedBy == request.auth.uid
+              && (
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
+                isAdmin()
+              )
+            )
+            ||
+            (
+              request.auth == null
+              && incoming().submittedBy == 'public_qr'
+              && get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
+            )
           );
 
         allow update: if isVerifiedUser()

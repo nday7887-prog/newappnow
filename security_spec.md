@@ -1,11 +1,11 @@
 # Security Specification (`security_spec.md`)
 
 ## 1. Data Invariants
-1. **Default Deny**: All unauthenticated requests and unmatched paths are denied (`allow read, write: if false`).
-2. **Verified Identity**: Only authenticated users with verified emails (`request.auth != null && request.auth.token.email_verified == true`) can read or write protected Firestore resources.
+1. **Default Deny**: All unauthenticated requests to private resources and unmatched paths are denied (`allow read, write: if false`).
+2. **Verified Organizer Identity & Guest QR Check-In**: Session management, listing, updates, deletes, and reading participant PII (`entries`) strictly require `request.auth != null && request.auth.token.email_verified == true`. Unauthenticated QR participants (`request.auth == null`) may only `get` a public session (`isPublicCheckIn == true`) and `create` an entry with `submittedBy == 'public_qr'` when the parent session exists and has `isPublicCheckIn == true`.
 3. **Session Ownership**: Every `AttendanceSession` must have `ownerId == request.auth.uid` on creation, and `ownerId` and `createdAt` are immutable on updates.
 4. **Orphan Prevention & Relational Sync**: Every `AttendanceEntry` and `AppendixPhoto` must reference an existing parent `/sessions/{sessionId}` document via `exists()` / `get()`, match `sessionId` to the path parameter, and match `sessionOwnerId` / `ownerId` to the parent session's `ownerId`.
-5. **PII Isolation**: `AttendanceEntry` documents contain participant phone numbers (`phone`). `get` and `list` access is restricted strictly to the session owner (`sessionOwnerId == request.auth.uid`), the entry submitter (`submittedBy == request.auth.uid`), or a verified admin—never blanket `isSignedIn()` reads, and never `get()` inside `allow list`.
+5. **PII Isolation**: `AttendanceEntry` documents contain participant phone numbers (`phone`). `get` and `list` access is restricted strictly to the session owner (`sessionOwnerId == request.auth.uid`), the verified entry submitter (`submittedBy == request.auth.uid`), or a verified admin—never blanket `isSignedIn()` or unauthenticated reads, and never `get()` inside `allow list`.
 6. **Temporal & Volumetric Integrity**: All `createdAt` and `updatedAt` fields must equal `request.time`. All string fields enforce explicit `.size()` bounds and strict `keys().hasAll(...)` / `keys().hasOnly(...)` schema enforcement.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads

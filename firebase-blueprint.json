@@ -45,7 +45,7 @@
         },
         "isPublicCheckIn": {
           "type": "boolean",
-          "description": "Whether signed-in participants with the link can submit attendance entries."
+          "description": "Whether participants with the QR link can submit attendance entries without signing in."
         },
         "createdAt": {
           "type": "string",
@@ -88,7 +88,7 @@
         },
         "submittedBy": {
           "type": "string",
-          "description": "UID of the authenticated user who submitted this entry.",
+          "description": "UID of the authenticated user or 'public_qr' for unauthenticated QR participant check-in.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"

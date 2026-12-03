@@ -28,6 +28,7 @@ import {
   deleteCloudEntry,
   deleteCloudPhoto,
   ensureCloudSession,
+  fetchPublicCloudSession,
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
@@ -199,14 +200,46 @@ function AttendanceAppContent() {
     };
   }, [sessionId]);
 
-  // Subscribe to Firestore when authenticated with verified Google account
+  // Subscribe to Firestore when authenticated with verified Google account,
+  // or load public session info for guest QR participants without requiring login
   useEffect(() => {
     if (!authReady) return;
 
     if (!user || !user.emailVerified) {
-      setIsCloudConnected(false);
       setSavedSessions(loadLocalSessionIndex());
-      return;
+      if (!isParticipantMode) {
+        setIsCloudConnected(false);
+        return;
+      }
+
+      let activeGuest = true;
+      setLoadingSession(true);
+      void fetchPublicCloudSession(sessionId)
+        .then((publicMeta) => {
+          if (!activeGuest) return;
+          if (publicMeta) {
+            setMeta((prev) => ({
+              ...prev,
+              ownerId: publicMeta.ownerId,
+              title: publicMeta.title || prev.title,
+              date: publicMeta.date || prev.date,
+              isPublicCheckIn: true,
+            }));
+            setIsCloudConnected(true);
+          } else {
+            setIsCloudConnected(false);
+          }
+          setLoadingSession(false);
+        })
+        .catch(() => {
+          if (!activeGuest) return;
+          setIsCloudConnected(false);
+          setLoadingSession(false);
+        });
+
+      return () => {
+        activeGuest = false;
+      };
     }
 
     let active = true;
@@ -259,7 +292,7 @@ function AttendanceAppContent() {
       unsubSession?.();
       unsubSessionsList?.();
     };
-  }, [authReady, user, sessionId]);
+  }, [authReady, user, sessionId, isParticipantMode]);
 
   const shareUrl = useMemo(() => {
     return buildParticipantShareUrl(window.location.href, {
@@ -311,11 +344,12 @@ function AttendanceAppContent() {
       signature: string;
     }): Promise<boolean> => {
       const now = Date.now();
+      const isVerifiedUser = Boolean(user && user.emailVerified);
       const newEntry: AttendanceEntry = {
         id: generateRecordId('entry'),
         sessionId,
         sessionOwnerId: meta.ownerId || user?.uid || 'local',
-        submittedBy: user?.uid || 'local',
+        submittedBy: isVerifiedUser && user ? user.uid : isCloudConnected ? 'public_qr' : 'local',
         fullName: input.fullName,
         gender: input.gender,
         role: input.role,
@@ -324,6 +358,16 @@ function AttendanceAppContent() {
         createdAtMs: now,
         updatedAtMs: now,
       };
+
+      if (isCloudConnected) {
+        try {
+          await createCloudEntry(sessionId, newEntry);
+        } catch (err) {
+          console.error('Failed to save cloud entry:', err);
+          showToast('មិនអាចផ្ញើទិន្នន័យទៅ Cloud បានទេ សូមព្យាយាមម្តងទៀត!', 'error');
+          return false;
+        }
+      }
 
       setEntries((prev) => {
         const next = [...prev, newEntry];
@@ -336,12 +380,9 @@ function AttendanceAppContent() {
         return next;
       });
 
-      if (isCloudConnected && user) {
-        await createCloudEntry(sessionId, newEntry);
-      }
       return true;
     },
-    [sessionId, meta.ownerId, user, isCloudConnected]
+    [sessionId, meta.ownerId, user, isCloudConnected, showToast]
   );
 
   const handleSaveEditedEntry = useCallback(
@@ -571,48 +612,50 @@ function AttendanceAppContent() {
             ប្រព័ន្ធចុះវត្តមានឌីជីថល
           </a>
 
-          {/* Zone 2: Concise single-line navigation links */}
-          <nav
-            aria-label="ម៉ឺនុយចម្បង"
-            className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600"
-          >
-            <button
-              type="button"
-              onClick={() => handleToggleParticipantMode(false)}
-              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 ${
-                !isParticipantMode ? 'text-indigo-700 font-semibold' : ''
-              }`}
+          {/* Zone 2: Concise single-line navigation links (hidden in participant QR mode) */}
+          {!isParticipantMode && (
+            <nav
+              aria-label="ម៉ឺនុយចម្បង"
+              className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600"
             >
-              ផ្ទាំងគ្រប់គ្រង
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleParticipantMode(true)}
-              className={`hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 ${
-                isParticipantMode ? 'text-indigo-700 font-semibold' : ''
-              }`}
-            >
-              ទម្រង់អ្នកចូលរួម
-            </button>
-            <button
-              type="button"
-              onClick={() => setSessionsOpen(true)}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              បញ្ជីប្រជុំ
-            </button>
-            <button
-              type="button"
-              onClick={() => setQrOpen(true)}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              QR និងតំណភ្ជាប់
-            </button>
-          </nav>
+              <button
+                type="button"
+                onClick={() => handleToggleParticipantMode(false)}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 text-indigo-700 font-semibold"
+              >
+                ផ្ទាំងគ្រប់គ្រង
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleParticipantMode(true)}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                ទម្រង់អ្នកចូលរួម
+              </button>
+              <button
+                type="button"
+                onClick={() => setSessionsOpen(true)}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                បញ្ជីប្រជុំ
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrOpen(true)}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                QR និងតំណភ្ជាប់
+              </button>
+            </nav>
+          )}
 
-          {/* Zone 3: Primary Account Action */}
+          {/* Zone 3: Primary Account Action (organizers only; participants do not need to sign in) */}
           <div className="flex items-center gap-3 shrink-0">
-            {user ? (
+            {isParticipantMode ? (
+              <span className="text-xs font-medium text-emerald-700 whitespace-nowrap">
+                មិនចាំបាច់ចូលគណនីទេ
+              </span>
+            ) : user ? (
               <div className="flex items-center gap-2.5">
                 <span className="hidden sm:inline text-xs font-medium text-slate-700 truncate max-w-[160px]">
                   {user.displayName || user.email}
@@ -643,7 +686,7 @@ function AttendanceAppContent() {
 
       {/* Main Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
-        {unauthorizedDomain && (
+        {!isParticipantMode && unauthorizedDomain && (
           <div
             role="alert"
             className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start justify-between gap-3"

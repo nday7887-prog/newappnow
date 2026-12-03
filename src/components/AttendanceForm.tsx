@@ -111,7 +111,13 @@ export function AttendanceForm({
           <h2 className="text-base font-semibold text-slate-900">ទម្រង់ចុះឈ្មោះវត្តមាន</h2>
         </div>
         <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
-          {isCloudConnected ? 'សមកាលកម្ម Cloud' : 'រក្សាទុកក្នុងឧបករណ៍'}
+          {isParticipantMode
+            ? isCloudConnected
+              ? 'ភ្ជាប់ Cloud · មិនបាច់ចូលគណនី'
+              : 'រក្សាទុកក្នុងឧបករណ៍ · មិនបាច់ចូលគណនី'
+            : isCloudConnected
+              ? 'សមកាលកម្ម Cloud'
+              : 'រក្សាទុកក្នុងឧបករណ៍'}
         </span>
       </div>
 
