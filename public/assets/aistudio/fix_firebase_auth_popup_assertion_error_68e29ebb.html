@@ -1,0 +1,2893 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ប្រព័ន្ធចុះវត្តមានឌីជីថល - Digital Attendance</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts for Khmer -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Moul&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- ExcelJS for Real .xlsx Export with Embedded Images -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+    <!-- QRCode.js for Participant Check-in QR Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Kantumruy Pro"', 'sans-serif'],
+                        moul: ['"Moul"', 'serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Kantumruy Pro', sans-serif;
+            background-color: #f8fafc;
+        }
+        .signature-pad-container {
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 16px 16px;
+        }
+        canvas {
+            touch-action: none;
+            cursor: crosshair;
+        }
+        /* Google Form inspired card styling for participant view */
+        .gForm-card {
+            background-color: #ffffff;
+            border: 1px solid #dadce0;
+            border-radius: 12px;
+            box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.08), 0 1px 3px 1px rgba(60, 64, 67, 0.06);
+        }
+        .gForm-header-accent {
+            height: 10px;
+            background: linear-gradient(90deg, #4f46e5 0%, #2563eb 50%, #0ea5e9 100%);
+            border-top-left-radius: 12px;
+            border-top-right-radius: 12px;
+        }
+        /* Custom scrollbar for table */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- Top Navigation Bar -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-200">
+                    <i data-lucide="clipboard-signature" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">ប្រព័ន្ធចុះវត្តមានឌីជីថល</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">កត់ត្រាវត្តមាន ហត្ថលេខា និងទាញយករបាយការណ៍ Excel / Word</p>
+                </div>
+            </div>
+
+            <!-- Export & Action Buttons -->
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button type="button" id="googleAuthBtn" onclick="toggleGoogleAccount()" class="inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 active:scale-95 text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-all" title="ភ្ជាប់គណនី Google ដើម្បីរក្សាទុកលើគ្រប់ឧបករណ៍">
+                    <span class="w-4 h-4 rounded-full bg-gradient-to-tr from-blue-600 via-emerald-500 to-amber-400 text-white text-[10px] font-bold flex items-center justify-center">G</span>
+                    <span id="googleAuthLabel" class="hidden md:inline">ចូល Google</span>
+                </button>
+                <button type="button" onclick="previewParticipantMode()" class="inline-flex items-center gap-2 px-3 sm:px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white active:scale-95 text-sm font-semibold rounded-xl shadow-sm shadow-violet-200 transition-all" title="បើកសាកល្បងទម្រង់អ្នកចូលរួម (Google Form Style)">
+                    <i data-lucide="file-check-2" class="w-4 h-4"></i>
+                    <span class="hidden md:inline">សាកល្បងទម្រង់</span>
+                </button>
+                <button onclick="openQrModal()" class="inline-flex items-center gap-2 px-3 sm:px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 active:scale-95 text-sm font-medium rounded-xl transition-all">
+                    <i data-lucide="qr-code" class="w-4 h-4"></i>
+                    <span>QR & Link</span>
+                </button>
+                <button onclick="exportToExcel()" class="inline-flex items-center gap-2 px-3 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-sm font-medium rounded-xl shadow-sm transition-all">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">ទាញយក</span> Excel
+                </button>
+                <button onclick="exportToWord()" class="inline-flex items-center gap-2 px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-sm font-medium rounded-xl shadow-sm transition-all">
+                    <i data-lucide="file-text" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">ទាញយក</span> Word
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Google Account Status Strip (Shows signed-in Google account & cross-device sync) -->
+    <div id="googleAccountBar" class="hidden bg-indigo-50/80 border-b border-indigo-100">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 text-indigo-900">
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span>បានភ្ជាប់គណនី៖</span>
+                <strong id="googleAccountEmailDisplay" class="font-semibold"></strong>
+                <span id="googleAccountUidDisplay" class="hidden sm:inline font-mono text-[11px] text-indigo-500"></span>
+            </div>
+            <div class="flex items-center gap-3">
+                <button type="button" onclick="syncAccountDataNow()" class="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-900">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    <span>ធ្វើសមកាលកម្មឥឡូវ</span>
+                </button>
+                <button type="button" onclick="signOutGoogleAccount()" class="font-medium text-rose-600 hover:text-rose-700">
+                    ចាកចេញ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        
+        <!-- Participant Mode Banner (Shown when accessed via QR/Link) -->
+        <div id="participantModeBanner" class="hidden mb-5 max-w-2xl mx-auto bg-white border border-indigo-200 rounded-2xl p-3.5 px-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div class="flex items-center gap-2.5">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-100">
+                    <i data-lucide="file-check-2" class="w-3.5 h-3.5"></i>
+                    <span>ទម្រង់ចុះវត្តមាន</span>
+                </span>
+                <span id="participantSessionBadge" class="text-[11px] font-mono text-slate-500"></span>
+            </div>
+            <button type="button" onclick="exitParticipantMode()" class="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors">
+                <i data-lucide="layout-dashboard" class="w-3.5 h-3.5"></i>
+                <span>ផ្ទាំងគ្រប់គ្រងរួម</span>
+            </button>
+        </div>
+
+        <!-- Google Form Style Header Card (Visible in Participant Mode) -->
+        <div id="participantFormHeaderCard" class="hidden max-w-2xl mx-auto mb-4 gForm-card overflow-hidden">
+            <div class="gForm-header-accent"></div>
+            <div class="p-6">
+                <h2 id="participantEventTitle" class="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
+                    ទម្រង់ចុះវត្តមានសម្រាប់អ្នកចូលរួម
+                </h2>
+                <p id="participantEventDate" class="text-sm text-slate-600 mt-1.5 flex items-center gap-1.5">
+                    សូមបំពេញព័ត៌មាន និងចុះហត្ថលេខារបស់អ្នកខាងក្រោម
+                </p>
+                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-rose-600 font-medium">
+                    <span>* សំណួរដែលត្រូវបំពេញជាចាំបាច់</span>
+                    <span class="text-slate-400 font-normal">រក្សាទុកដោយស្វ័យប្រវត្តិ</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Event / Session Title Settings Card -->
+        <div id="eventSettingsCard" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 mb-6 shadow-sm">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="eventTitle" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                        ចំណងជើងកម្មវិធី / កិច្ចប្រជុំ
+                    </label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                            <i data-lucide="file-badge" class="w-4 h-4"></i>
+                        </span>
+                        <input type="text" id="eventTitle" 
+                            onchange="saveMeta()"
+                            value="បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ"
+                            class="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                            placeholder="បញ្ចូលចំណងជើងកម្មវិធី ឬកិច្ចប្រជុំ...">
+                    </div>
+                </div>
+                <div>
+                    <label for="eventDate" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                        កាលបរិច្ឆេទ និងទីកន្លែង
+                    </label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                            <i data-lucide="calendar" class="w-4 h-4"></i>
+                        </span>
+                        <input type="text" id="eventDate" 
+                            onchange="saveMeta()"
+                            class="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                            placeholder="ថ្ងៃទី... ខែ... ឆ្នាំ...">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Two-Column Layout: Form on Left, Combined Table on Right -->
+        <div id="mainGridContainer" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            
+            <!-- Left Column: Attendance Registration Form -->
+            <div id="formColumn" class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-gradient-to-r from-indigo-600 to-indigo-700 px-5 py-4 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <i data-lucide="user-plus" class="w-5 h-5"></i>
+                        <h2 class="font-semibold text-base">ទម្រង់ចុះឈ្មោះវត្តមាន</h2>
+                    </div>
+                    <span id="syncStatusBadge" class="text-xs bg-white/20 px-2.5 py-1 rounded-full font-medium flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span>
+                        <span>ផ្ទាល់ (Live)</span>
+                    </span>
+                </div>
+
+                <form id="attendanceForm" class="p-5 space-y-4" novalidate>
+                    <!-- Full Name -->
+                    <div>
+                        <label for="fullName" class="block text-sm font-medium text-slate-700 mb-1">
+                            ឈ្មោះពេញ <span class="text-rose-500">*</span>
+                        </label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                                <i data-lucide="user" class="w-4 h-4"></i>
+                            </span>
+                            <input type="text" id="fullName" required
+                                class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                                placeholder="ឧទាហរណ៍៖ សុខ សំណាង">
+                        </div>
+                    </div>
+
+                    <!-- Gender -->
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1.5">
+                            ភេទ <span class="text-rose-500">*</span>
+                        </label>
+                        <div class="grid grid-cols-2 gap-3">
+                            <label class="cursor-pointer">
+                                <input type="radio" name="gender" value="ប្រុស" class="peer sr-only" checked>
+                                <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-sm font-medium peer-checked:border-indigo-600 peer-checked:bg-indigo-50 peer-checked:text-indigo-700 transition-all">
+                                    <span>ប្រុស</span>
+                                </div>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="radio" name="gender" value="ស្រី" class="peer sr-only">
+                                <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-sm font-medium peer-checked:border-pink-600 peer-checked:bg-pink-50 peer-checked:text-pink-700 transition-all">
+                                    <span>ស្រី</span>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Role / Occupation -->
+                    <div>
+                        <label for="role" class="block text-sm font-medium text-slate-700 mb-1">
+                            តួនាទី ឬមុខរបរ <span class="text-rose-500">*</span>
+                        </label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                                <i data-lucide="briefcase" class="w-4 h-4"></i>
+                            </span>
+                            <input type="text" id="role" required
+                                class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                                placeholder="ឧទាហរណ៍៖ ប្រធានផ្នែក / គ្រូបង្រៀន / និស្សិត">
+                        </div>
+                    </div>
+
+                    <!-- Phone Number -->
+                    <div>
+                        <label for="phone" class="block text-sm font-medium text-slate-700 mb-1">
+                            លេខទូរស័ព្ទ <span class="text-rose-500">*</span>
+                        </label>
+                        <div class="relative">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                                <i data-lucide="phone" class="w-4 h-4"></i>
+                            </span>
+                            <input type="tel" id="phone" required
+                                class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                                placeholder="ឧទាហរណ៍៖ 012 345 678">
+                        </div>
+                    </div>
+
+                    <!-- Digital Signature Pad -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label class="block text-sm font-medium text-slate-700">
+                                ហត្ថលេខាឌីជីថល (ទឹកប៊ិចពណ៌ខៀវ) <span class="text-rose-500">*</span>
+                            </label>
+                            <div class="flex items-center gap-2">
+                                <span class="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                    <span class="w-2 h-2 rounded-full bg-blue-700"></span> ពណ៌ខៀវ
+                                </span>
+                                <button type="button" onclick="clearSignature()" class="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg transition-colors">
+                                    <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+                                    សម្អាត
+                                </button>
+                            </div>
+                        </div>
+                        <div id="canvasWrapper" class="signature-pad-container relative w-full h-40 rounded-xl border-2 border-dashed border-slate-300 bg-white overflow-hidden transition-colors focus-within:border-indigo-500">
+                            <canvas id="signatureCanvas" class="w-full h-full block"></canvas>
+                            <div id="signaturePlaceholder" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400">
+                                <i data-lucide="pen-tool" class="w-5 h-5 mb-1 opacity-60"></i>
+                                <span class="text-xs">សូមគូសហត្ថលេខារបស់អ្នកនៅទីនេះ</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Submit Button -->
+                    <button type="submit" id="submitAttendanceBtn" class="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-semibold text-sm rounded-xl shadow-md shadow-indigo-200 flex items-center justify-center gap-2 transition-all">
+                        <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                        <span>រក្សាទុកវត្តមាន</span>
+                    </button>
+                </form>
+
+                <!-- Participant Check-in Success Screen (Shown after participant submits via QR/Link) -->
+                <div id="participantSuccessCard" class="hidden p-8 text-center space-y-4">
+                    <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                        <i data-lucide="check-circle-2" class="w-9 h-9"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-bold text-slate-900">ចុះវត្តមានបានជោគជ័យ!</h3>
+                        <p id="participantSubmittedNameText" class="text-xs font-semibold text-indigo-700 mt-1"></p>
+                        <p class="text-xs text-slate-500 mt-1">ចម្លើយ និងហត្ថលេខារបស់អ្នកត្រូវបានកត់ត្រាចូលក្នុងតារាងវត្តមានរួមរួចរាល់ហើយ។</p>
+                    </div>
+                    <div class="pt-2 flex flex-wrap items-center justify-center gap-2">
+                        <button type="button" onclick="resetParticipantForAnother()" class="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-colors">
+                            <i data-lucide="user-plus" class="w-4 h-4"></i>
+                            <span>ផ្ញើចម្លើយថ្មីសម្រាប់អ្នកផ្សេងទៀត</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: Combined Attendance Table & Statistics -->
+            <div id="tableColumn" class="lg:col-span-7 space-y-4">
+                
+                <!-- Summary Cards -->
+                <div class="grid grid-cols-3 gap-3 sm:gap-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                            <i data-lucide="users" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">សរុបរួម</p>
+                            <p id="statTotal" class="text-xl sm:text-2xl font-bold text-slate-900">0</p>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+                            <i data-lucide="user" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">ប្រុស</p>
+                            <p id="statMale" class="text-xl sm:text-2xl font-bold text-slate-900">0</p>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-pink-50 text-pink-600 flex items-center justify-center shrink-0">
+                            <i data-lucide="user-check" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">ស្រី</p>
+                            <p id="statFemale" class="text-xl sm:text-2xl font-bold text-slate-900">0</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Table Card -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-2">
+                            <i data-lucide="table" class="w-5 h-5 text-indigo-600"></i>
+                            <h2 class="font-semibold text-base text-slate-800">តារាងវត្តមានរួម</h2>
+                            <span id="liveRoomIndicator" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
+                                <span>កំពុងភ្ជាប់ផ្ទាល់</span>
+                            </span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <div class="relative">
+                                <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                                    <i data-lucide="search" class="w-3.5 h-3.5"></i>
+                                </span>
+                                <input type="text" id="searchInput" oninput="renderTable()" placeholder="ស្វែងរកឈ្មោះ..."
+                                    class="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 w-36 sm:w-48">
+                            </div>
+                            <button onclick="openClearModal()" id="clearAllBtn" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium rounded-xl transition-colors">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                <span>លុបទាំងអស់</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Responsive Table Wrapper -->
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
+                                    <th class="py-3.5 px-4 text-center w-12">ល.រ</th>
+                                    <th class="py-3.5 px-4">ឈ្មោះ</th>
+                                    <th class="py-3.5 px-4 text-center">ភេទ</th>
+                                    <th class="py-3.5 px-4">តួនាទី / មុខរបរ</th>
+                                    <th class="py-3.5 px-4">លេខទូរស័ព្ទ</th>
+                                    <th class="py-3.5 px-4 text-center">ហត្ថលេខា</th>
+                                    <th class="py-3.5 px-4 text-center w-24">សកម្មភាព</th>
+                                </tr>
+                            </thead>
+                            <tbody id="attendanceTableBody" class="divide-y divide-slate-100 text-sm">
+                                <!-- Rows injected by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Empty State -->
+                    <div id="emptyState" class="py-12 px-4 text-center">
+                        <div class="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                            <i data-lucide="clipboard-list" class="w-7 h-7"></i>
+                        </div>
+                        <h3 class="text-sm font-semibold text-slate-700">មិនទាន់មានទិន្នន័យវត្តមាននៅឡើយទេ</h3>
+                        <p class="text-xs text-slate-500 mt-1 max-w-xs mx-auto">សូមបំពេញព័ត៌មាន និងចុះហត្ថលេខានៅក្នុងទម្រង់ខាងឆ្វេង ដើម្បីបញ្ចូលក្នុងតារាង។</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Additional Sections: Organizer Signature & Meeting Report / Photo Appendix -->
+        <div id="extraSectionsContainer" class="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6 items-start">
+            
+            <!-- Organizer Signature Card -->
+            <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-slate-800 px-5 py-4 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <i data-lucide="stamp" class="w-5 h-5 text-indigo-400"></i>
+                        <h2 class="font-semibold text-base">អ្នករៀបចំបញ្ជីវត្តមាន</h2>
+                    </div>
+                    <span class="text-xs bg-white/15 px-2.5 py-1 rounded-full font-medium">ហត្ថលេខាផ្លូវការ</span>
+                </div>
+
+                <div class="p-5 space-y-4">
+                    <div>
+                        <label for="organizerName" class="block text-sm font-medium text-slate-700 mb-1">
+                            ឈ្មោះអ្នករៀបចំបញ្ជី
+                        </label>
+                        <input type="text" id="organizerName" oninput="saveExtraData()"
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                            placeholder="បញ្ចូលឈ្មោះអ្នករៀបចំបញ្ជី...">
+                    </div>
+
+                    <div>
+                        <label for="organizerRole" class="block text-sm font-medium text-slate-700 mb-1">
+                            តួនាទីអ្នករៀបចំ (ស្រេចចិត្ត)
+                        </label>
+                        <input type="text" id="organizerRole" oninput="saveExtraData()"
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                            placeholder="ឧទាហរណ៍៖ លេខាធិការ / មន្ត្រីរដ្ឋបាល">
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label class="block text-sm font-medium text-slate-700">
+                                ហត្ថលេខាអ្នករៀបចំបញ្ជី (ទឹកប៊ិចពណ៌ខៀវ)
+                            </label>
+                            <button type="button" onclick="clearOrganizerSignature()" class="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg transition-colors">
+                                <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+                                សម្អាត
+                            </button>
+                        </div>
+                        <div id="organizerCanvasWrapper" class="signature-pad-container relative w-full h-36 rounded-xl border-2 border-dashed border-slate-300 bg-white overflow-hidden">
+                            <canvas id="organizerCanvas" class="w-full h-full block"></canvas>
+                            <div id="organizerPlaceholder" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400">
+                                <i data-lucide="pen-tool" class="w-5 h-5 mb-1 opacity-60"></i>
+                                <span class="text-xs">គូសហត្ថលេខាអ្នករៀបចំបញ្ជីនៅទីនេះ</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Meeting Report & Photo Appendix Card -->
+            <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="bg-slate-800 px-5 py-4 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <i data-lucide="file-image" class="w-5 h-5 text-emerald-400"></i>
+                        <h2 class="font-semibold text-base">របាយការណ៍សង្ខេប និងរូបភាពឧបសម្ព័ន្ធដំណើរប្រជុំ</h2>
+                    </div>
+                    <span id="photoCountBadge" class="text-xs bg-white/15 px-2.5 py-1 rounded-full font-medium">0 រូបភាព</span>
+                </div>
+
+                <div class="p-5 space-y-4">
+                    <!-- Report Summary Textarea -->
+                    <div>
+                        <label for="meetingReport" class="block text-sm font-medium text-slate-700 mb-1">
+                            ខ្លឹមសាររបាយការណ៍សង្ខេបនៃដំណើរការប្រជុំ
+                        </label>
+                        <textarea id="meetingReport" rows="4" oninput="saveExtraData()"
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
+                            placeholder="សរសេរខ្លឹមសារសង្ខេប របៀបវារៈ លទ្ធផលនៃកិច្ចប្រជុំ ឬកំណត់សម្គាល់ផ្សេងៗ..."></textarea>
+                    </div>
+
+                    <!-- Photo Upload Trigger -->
+                    <div>
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="block text-sm font-medium text-slate-700">
+                                រូបភាពឧបសម្ព័ន្ធ (សកម្មភាពកិច្ចប្រជុំ)
+                            </label>
+                            <label for="appendixPhotoInput" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-xl transition-colors">
+                                <i data-lucide="image-plus" class="w-4 h-4"></i>
+                                <span>បញ្ចូលរូបភាព</span>
+                            </label>
+                            <input type="file" id="appendixPhotoInput" accept="image/*" multiple class="hidden" onchange="handleAppendixUpload(event)">
+                        </div>
+
+                        <!-- Photos Grid -->
+                        <div id="appendixPhotosGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <!-- Photo items injected via JS -->
+                        </div>
+
+                        <!-- Empty Photos Placeholder -->
+                        <label for="appendixPhotoInput" id="emptyPhotosPlaceholder" class="cursor-pointer flex flex-col items-center justify-center py-6 px-4 border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-xl bg-slate-50/60 hover:bg-indigo-50/30 transition-all text-center">
+                            <i data-lucide="camera" class="w-7 h-7 text-slate-400 mb-1.5"></i>
+                            <span class="text-xs font-medium text-slate-600">ចុចទីនេះដើម្បីជ្រើសរើសរូបភាពសកម្មភាពប្រជុំ</span>
+                            <span class="text-[11px] text-slate-400 mt-0.5">អាចជ្រើសរើសបានច្រើនសន្លឹក (JPG, PNG)</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- QR Code & Shareable Link Modal -->
+    <div id="qrModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+                        <i data-lucide="qr-code" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">QR Code និងតំណភ្ជាប់ចុះវត្តមាន</h3>
+                        <p class="text-xs text-slate-500">សម្រាប់ឱ្យអ្នកចូលរួមស្កែន ឬចុចបំពេញទម្រង់</p>
+                    </div>
+                </div>
+                <button onclick="closeQrModal()" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- QR Display Box -->
+            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 flex flex-col items-center justify-center mb-4">
+                <div id="qrcodeBox" class="bg-white p-3 rounded-xl shadow-sm border border-slate-100"></div>
+                <p id="qrEventTitlePreview" class="text-xs font-semibold text-slate-700 mt-3 text-center"></p>
+                <button type="button" onclick="downloadQrImage()" class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-medium shadow-sm transition-colors">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    <span>ទាញយករូបភាព QR</span>
+                </button>
+            </div>
+
+                <!-- Shareable URL Copy Field -->
+            <div class="space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <label class="block text-xs font-semibold text-slate-600">តំណភ្ជាប់ (Link) ទម្រង់អ្នកចូលរួម៖</label>
+                    <button type="button" onclick="createNewSessionRoom()" class="text-[11px] font-medium text-indigo-600 hover:underline">
+                        + បង្កើតកូដបន្ទប់ប្រជុំថ្មី
+                    </button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <input type="text" id="shareLinkInput" readonly onclick="this.select()"
+                        class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-700 focus:outline-none">
+                    <button type="button" onclick="copyShareLink()" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-xl transition-colors shrink-0">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                        <span>ចម្លង Link</span>
+                    </button>
+                    <a id="directOpenLinkBtn" href="#" target="_blank" rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-xl transition-colors shrink-0"
+                        title="បើកតំណភ្ជាប់ដោយផ្ទាល់">
+                        <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                    </a>
+                </div>
+                <p id="roomCodeBadgeText" class="text-[11px] text-slate-500"></p>
+                <p id="iframeWarningNote" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2 mt-2">
+                    ចំណាំ៖ តំណភ្ជាប់នេះដំណើរការផ្ទាល់លើ Browser/Tab ដូចគ្នា ឬតាម Link ដែលមាន ?session=...។ ប្រសិនបើបើកពីទូរស័ព្ទផ្សេង សូម Host ឯកសារនេះលើ HTTPS/URL ពិតប្រាកដ។
+                </p>
+            </div>
+            </div>
+            <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <button type="button" onclick="previewParticipantMode()" class="inline-flex items-center gap-2 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-all">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                    <span>បើកសាកល្បងទម្រង់អ្នកចូលរួម</span>
+                    <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="closeQrModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-colors">
+                    បិទ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Participant Modal -->
+    <div id="editModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100 my-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                        <i data-lucide="edit-3" class="w-5 h-5"></i>
+                    </div>
+                    <h3 class="text-base font-bold text-slate-900">កែប្រែទិន្នន័យអ្នកចូលរួម</h3>
+                </div>
+                <button onclick="closeEditModal()" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="editAttendanceForm" class="space-y-3.5">
+                <input type="hidden" id="editEntryId">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">ឈ្មោះពេញ <span class="text-rose-500">*</span></label>
+                    <input type="text" id="editFullName" required class="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">ភេទ <span class="text-rose-500">*</span></label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="cursor-pointer">
+                            <input type="radio" name="editGender" value="ប្រុស" class="peer sr-only">
+                            <div class="flex items-center justify-center py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-medium peer-checked:border-indigo-600 peer-checked:bg-indigo-50 peer-checked:text-indigo-700 transition-all">
+                                <span>ប្រុស</span>
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="editGender" value="ស្រី" class="peer sr-only">
+                            <div class="flex items-center justify-center py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 text-xs font-medium peer-checked:border-pink-600 peer-checked:bg-pink-50 peer-checked:text-pink-700 transition-all">
+                                <span>ស្រី</span>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">តួនាទី ឬមុខរបរ <span class="text-rose-500">*</span></label>
+                    <input type="text" id="editRole" required class="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">លេខទូរស័ព្ទ <span class="text-rose-500">*</span></label>
+                    <input type="tel" id="editPhone" required class="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="block text-xs font-semibold text-slate-700">ហត្ថលេខាឌីជីថល (ទឹកប៊ិចពណ៌ខៀវ)</label>
+                        <button type="button" onclick="clearEditSignature()" class="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:text-rose-700 bg-rose-50 px-2 py-0.5 rounded-lg">
+                            <i data-lucide="eraser" class="w-3 h-3"></i> សម្អាត
+                        </button>
+                    </div>
+                    <div id="editCanvasWrapper" class="signature-pad-container relative w-full h-32 rounded-xl border-2 border-dashed border-slate-300 bg-white overflow-hidden">
+                        <canvas id="editSignatureCanvas" class="w-full h-full block"></canvas>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeEditModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">បោះបង់</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-sm">រក្សាទុកការកែប្រែ</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Confirm Delete Modal -->
+    <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-100 text-center">
+            <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-3">
+                <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            </div>
+            <h3 id="confirmModalTitle" class="text-base font-bold text-slate-900">បញ្ជាក់ការលុបទិន្នន័យ</h3>
+            <p id="confirmModalText" class="text-xs text-slate-500 mt-1.5">តើអ្នកពិតជាចង់លុបទិន្នន័យនេះមែនទេ?</p>
+            <div class="flex items-center justify-center gap-2.5 mt-5">
+                <button type="button" onclick="closeConfirmModal()" class="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">បោះបង់</button>
+                <button type="button" id="confirmActionBtn" class="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl">បញ្ជាក់ការលុប</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
+        <div id="toastContent" class="flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-white text-sm font-medium bg-slate-900">
+            <i id="toastIcon" data-lucide="info" class="w-4 h-4 shrink-0"></i>
+            <span id="toastMessage">សារជូនដំណឹង</span>
+        </div>
+    </div>
+
+    <!-- Google Account Sign-In Modal -->
+    <div id="googleAccountModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center font-bold text-lg text-blue-600">
+                        G
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-slate-900">ភ្ជាប់គណនី Google គ្រប់ឧបករណ៍</h3>
+                        <p class="text-xs text-slate-500">រក្សាទុកបញ្ជីវត្តមាន របាយការណ៍ និងហត្ថលេខា</p>
+                    </div>
+                </div>
+                <button type="button" onclick="closeGoogleAccountModal()" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <form id="googleAccountForm" class="space-y-3.5">
+                <div>
+                    <label for="googleAccountEmailInput" class="block text-xs font-semibold text-slate-700 mb-1">
+                        អាសយដ្ឋាន Gmail / គណនី Google <span class="text-rose-500">*</span>
+                    </label>
+                    <input type="email" id="googleAccountEmailInput" required
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                        placeholder="ឧទាហរណ៍៖ name@gmail.com">
+                </div>
+                <div>
+                    <label for="googleAccountNameInput" class="block text-xs font-semibold text-slate-700 mb-1">
+                        ឈ្មោះបង្ហាញលើគណនី (ស្រេចចិត្ត)
+                    </label>
+                    <input type="text" id="googleAccountNameInput"
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                        placeholder="ឧទាហរណ៍៖ អ្នកគ្រប់គ្រងកិច្ចប្រជុំ">
+                </div>
+                <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                    នៅពេលអ្នកបញ្ចូលគណនី Google ដូចគ្នាលើទូរស័ព្ទ ថេប្លេត ឬកុំព្យូទ័រផ្សេង ទិន្នន័យវត្តមាន និងរបាយការណ៍នឹងត្រូវបានរក្សាទុក និងធ្វើសមកាលកម្មតាមគណនីនោះ។
+                </p>
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeGoogleAccountModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">បោះបង់</button>
+                    <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-sm">
+                        <span>បន្តជាមួយគណនី Google</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // Core DOM & Signature Pad State
+        const penColor = '#1d4ed8';
+        const form = document.getElementById('attendanceForm');
+
+        const canvas = document.getElementById('signatureCanvas');
+        const canvasWrapper = document.getElementById('canvasWrapper');
+        const signaturePlaceholder = document.getElementById('signaturePlaceholder');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false;
+        let hasSignature = false;
+
+        const orgCanvas = document.getElementById('organizerCanvas');
+        const orgCanvasWrapper = document.getElementById('organizerCanvasWrapper');
+        const orgPlaceholder = document.getElementById('organizerPlaceholder');
+        const orgCtx = orgCanvas.getContext('2d');
+        let organizerIsDrawing = false;
+        let organizerHasSignature = false;
+        let lockedOrganizerSignatureUrl = '';
+
+        const editCanvas = document.getElementById('editSignatureCanvas');
+        const editCanvasWrapper = document.getElementById('editCanvasWrapper');
+        const editCtx = editCanvas.getContext('2d');
+        let editIsDrawing = false;
+        let editHasSignature = false;
+
+        // Application Data State
+        let attendanceList = [];
+        let appendixPhotos = [];
+        let deleteTargetId = null;
+
+        // Cloud & Real-Time Session Setup (strictly following /artifacts/{appId}/... paths)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-attendance-app';
+        const LOCAL_ENTRIES_PREFIX = 'attendance_entries_v1_';
+        const LOCAL_META_PREFIX = 'attendance_meta_v1_';
+        const GOOGLE_ACCOUNT_KEY = 'attendance_google_account_v1';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let googleAccount = null;
+        let sessionId = '';
+        let unsubscribeAttendance = null;
+        let unsubscribeMeta = null;
+        let unsubscribeAccountBackup = null;
+        let isCloudConnected = false;
+        let syncChannel = null;
+
+        function getUserScopedCollection(collectionName, uid = currentUser?.uid) {
+            return collection(db, 'artifacts', appId, 'users', uid, collectionName);
+        }
+
+        function getUserScopedDoc(collectionName, docId, uid = currentUser?.uid) {
+            return doc(db, 'artifacts', appId, 'users', uid, collectionName, docId);
+        }
+
+        function getPublicSessionDoc(room = sessionId) {
+            return doc(db, 'artifacts', appId, 'public', 'data', 'attendance_sessions', room);
+        }
+
+        function getPublicEntriesCollection(room = sessionId) {
+            return collection(db, 'artifacts', appId, 'public', 'data', `attendance_${room}`);
+        }
+
+        function getPublicEntryDoc(room, entryId) {
+            return doc(db, 'artifacts', appId, 'public', 'data', `attendance_${room}`, entryId);
+        }
+
+        function sanitizeAccountKey(emailOrId) {
+            return String(emailOrId || 'guest')
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9_]/g, '_');
+        }
+
+        function getStorageScopeId(room = sessionId) {
+            if (googleAccount && googleAccount.email) {
+                return `g_${sanitizeAccountKey(googleAccount.email)}__${room}`;
+            }
+            return room;
+        }
+
+        function loadSavedGoogleAccount() {
+            try {
+                const raw = localStorage.getItem(GOOGLE_ACCOUNT_KEY);
+                googleAccount = raw ? JSON.parse(raw) : null;
+            } catch (_) {
+                googleAccount = null;
+            }
+            renderGoogleAccountUI();
+        }
+
+        function renderGoogleAccountUI() {
+            const bar = document.getElementById('googleAccountBar');
+            const label = document.getElementById('googleAuthLabel');
+            const emailDisplay = document.getElementById('googleAccountEmailDisplay');
+            const uidDisplay = document.getElementById('googleAccountUidDisplay');
+
+            if (googleAccount && googleAccount.email) {
+                if (bar) bar.classList.remove('hidden');
+                if (label) label.textContent = googleAccount.name || googleAccount.email.split('@')[0];
+                if (emailDisplay) emailDisplay.textContent = googleAccount.email;
+                if (uidDisplay) uidDisplay.textContent = googleAccount.uid ? `(${googleAccount.uid})` : '';
+            } else {
+                if (bar) bar.classList.add('hidden');
+                if (label) label.textContent = 'ចូល Google';
+                if (emailDisplay) emailDisplay.textContent = '';
+                if (uidDisplay) uidDisplay.textContent = '';
+            }
+            lucide.createIcons();
+        }
+
+        function openGoogleAccountModal() {
+            const modal = document.getElementById('googleAccountModal');
+            const emailInput = document.getElementById('googleAccountEmailInput');
+            const nameInput = document.getElementById('googleAccountNameInput');
+            if (emailInput) emailInput.value = googleAccount?.email || '';
+            if (nameInput) nameInput.value = googleAccount?.name || '';
+            if (modal) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+            lucide.createIcons();
+        }
+
+        function closeGoogleAccountModal() {
+            const modal = document.getElementById('googleAccountModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        async function toggleGoogleAccount() {
+            if (googleAccount && googleAccount.email) {
+                openGoogleAccountModal();
+                return;
+            }
+
+            // Avoid calling signInWithPopup inside sandboxed iframes or non-standard origins
+            // where Firebase Auth PopupOperation throws "INTERNAL ASSERTION FAILED: Pending promise was never set".
+            let canUsePopup = false;
+            try {
+                const isTopWindow = window.self === window.top;
+                const isHttpOrigin = window.location.protocol === 'https:' || window.location.protocol === 'http:';
+                canUsePopup = Boolean(auth && navigator.onLine && isTopWindow && isHttpOrigin);
+            } catch (_) {
+                canUsePopup = false;
+            }
+
+            if (canUsePopup) {
+                try {
+                    const provider = new GoogleAuthProvider();
+                    const result = await Promise.resolve(signInWithPopup(auth, provider)).catch((popupErr) => {
+                        throw popupErr;
+                    });
+                    if (result && result.user) {
+                        currentUser = result.user;
+                        googleAccount = {
+                            email: result.user.email || '',
+                            name: result.user.displayName || '',
+                            uid: result.user.uid || ''
+                        };
+                        localStorage.setItem(GOOGLE_ACCOUNT_KEY, JSON.stringify(googleAccount));
+                        renderGoogleAccountUI();
+                        await syncAccountDataNow();
+                        showToast(`បានចូលគណនី Google៖ ${googleAccount.email}`, 'success');
+                        return;
+                    }
+                } catch (err) {
+                    console.warn('Popup sign-in unavailable, opening account modal:', err?.message || err);
+                }
+            }
+
+            openGoogleAccountModal();
+        }
+
+        async function signOutGoogleAccount() {
+            googleAccount = null;
+            try {
+                localStorage.removeItem(GOOGLE_ACCOUNT_KEY);
+                if (auth) {
+                    await signOut(auth).catch(() => {});
+                }
+            } catch (_) {}
+            renderGoogleAccountUI();
+            loadFromLocalFallback();
+            if (db && currentUser) {
+                subscribeToSessionData();
+            }
+            showToast('បានចាកចេញពីគណនី Google', 'info');
+        }
+
+        async function syncAccountDataNow() {
+            const scopeId = getStorageScopeId(sessionId);
+            loadFromLocalFallback();
+
+            if (db && currentUser && isCloudConnected) {
+                try {
+                    const accountKey = sanitizeAccountKey(googleAccount?.email || currentUser.uid);
+                    const accountDocRef = getUserScopedDoc('account_backups', accountKey, currentUser.uid);
+                    const snap = await withTimeout(getDoc(accountDocRef), 3500);
+                    if (snap.exists()) {
+                        const cloudData = snap.data();
+                        if (cloudData.meta) {
+                            applySessionMetaToUI(cloudData.meta);
+                            localStorage.setItem(getMetaStorageKey(sessionId), JSON.stringify(cloudData.meta));
+                        }
+                        if (Array.isArray(cloudData.entries) && cloudData.entries.length > 0) {
+                            const mergedMap = new Map();
+                            attendanceList.forEach(item => mergedMap.set(item.id, item));
+                            cloudData.entries.forEach(item => mergedMap.set(item.id, item));
+                            attendanceList = Array.from(mergedMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                            saveLocalEntries(attendanceList, sessionId);
+                            renderTable();
+                        }
+                    }
+                } catch (e) {
+                    console.warn('Cloud account sync check skipped:', e?.message || e);
+                }
+            }
+
+            if (syncChannel) {
+                syncChannel.postMessage({
+                    type: 'entries_updated',
+                    sessionId: scopeId,
+                    entries: attendanceList
+                });
+            }
+            showToast('បានធ្វើសមកាលកម្មទិន្នន័យតាមគណនីរួចរាល់!', 'success');
+        }
+
+        document.getElementById('googleAccountForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const emailVal = document.getElementById('googleAccountEmailInput').value.trim().toLowerCase();
+            const nameVal = document.getElementById('googleAccountNameInput').value.trim();
+            if (!emailVal) {
+                showToast('សូមបញ្ចូលអាសយដ្ឋានគណនី Google!', 'error');
+                return;
+            }
+
+            googleAccount = {
+                email: emailVal,
+                name: nameVal || emailVal.split('@')[0],
+                uid: currentUser?.uid || ''
+            };
+            try {
+                localStorage.setItem(GOOGLE_ACCOUNT_KEY, JSON.stringify(googleAccount));
+            } catch (_) {}
+
+            closeGoogleAccountModal();
+            renderGoogleAccountUI();
+            await syncAccountDataNow();
+            await saveSessionMetaToCloud();
+            showToast(`បានភ្ជាប់គណនី ${googleAccount.email} ដើម្បីរក្សាទុកគ្រប់ឧបករណ៍!`, 'success');
+        });
+
+        // Determine or Generate Session Room ID from URL
+        function initSessionId() {
+            const url = new URL(window.location.href);
+            let room = url.searchParams.get('session');
+            if (!room || room === 'null' || room === 'undefined') {
+                room = 'room_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
+                try {
+                    url.searchParams.set('session', room);
+                    window.history.replaceState({}, '', url.toString());
+                } catch (e) {}
+            }
+            sessionId = room;
+            setupLocalSyncChannel();
+        }
+        initSessionId();
+
+        function getEntriesStorageKey(room = sessionId) {
+            return `${LOCAL_ENTRIES_PREFIX}${getStorageScopeId(room)}`;
+        }
+
+        function getMetaStorageKey(room = sessionId) {
+            return `${LOCAL_META_PREFIX}${getStorageScopeId(room)}`;
+        }
+
+        function updateConnectionBadge(connected) {
+            isCloudConnected = connected;
+            const badge = document.getElementById('syncStatusBadge');
+            const liveIndicator = document.getElementById('liveRoomIndicator');
+
+            if (badge) {
+                if (connected) {
+                    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span><span>ផ្ទាល់ (Cloud)</span>`;
+                } else {
+                    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-300"></span><span>ក្នុងម៉ាស៊ីន (Local)</span>`;
+                }
+            }
+
+            if (liveIndicator) {
+                if (connected) {
+                    liveIndicator.classList.remove('hidden');
+                    liveIndicator.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span><span>កំពុងភ្ជាប់ផ្ទាល់</span>`;
+                } else {
+                    liveIndicator.classList.add('hidden');
+                }
+            }
+        }
+
+        function loadLocalEntries(room = sessionId) {
+            try {
+                const raw = localStorage.getItem(getEntriesStorageKey(room));
+                if (!raw) return [];
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function saveLocalEntries(entries, room = sessionId) {
+            try {
+                localStorage.setItem(getEntriesStorageKey(room), JSON.stringify(entries));
+                if (syncChannel) {
+                    syncChannel.postMessage({ type: 'entries_updated', sessionId: room, entries });
+                }
+            } catch (e) {
+                console.warn('Local storage quota/error for entries:', e);
+            }
+        }
+
+        function loadLocalMeta(room = sessionId) {
+            try {
+                const raw = localStorage.getItem(getMetaStorageKey(room));
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function applySessionMetaToUI(data) {
+            if (!data) return;
+            if (data.title !== undefined && document.activeElement !== document.getElementById('eventTitle')) {
+                document.getElementById('eventTitle').value = data.title;
+                document.getElementById('participantEventTitle').textContent = data.title || 'ទម្រង់ចុះវត្តមានសម្រាប់អ្នកចូលរួម';
+            }
+            if (data.date !== undefined && document.activeElement !== document.getElementById('eventDate')) {
+                document.getElementById('eventDate').value = data.date;
+                document.getElementById('participantEventDate').textContent = data.date || '';
+            }
+            if (data.organizerName !== undefined && document.activeElement !== document.getElementById('organizerName')) {
+                document.getElementById('organizerName').value = data.organizerName;
+            }
+            if (data.organizerRole !== undefined && document.activeElement !== document.getElementById('organizerRole')) {
+                document.getElementById('organizerRole').value = data.organizerRole;
+            }
+            if (data.meetingReport !== undefined && document.activeElement !== document.getElementById('meetingReport')) {
+                document.getElementById('meetingReport').value = data.meetingReport;
+            }
+            if (data.appendixPhotos) {
+                appendixPhotos = data.appendixPhotos;
+                renderAppendixPhotos();
+            }
+            const incomingOrgSig = data.organizerSignature || lockedOrganizerSignatureUrl;
+            if (incomingOrgSig && !organizerIsDrawing) {
+                lockedOrganizerSignatureUrl = incomingOrgSig;
+                organizerHasSignature = true;
+                orgPlaceholder.classList.add('hidden');
+                const rect = orgCanvasWrapper.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                    const img = new Image();
+                    img.onload = () => {
+                        orgCtx.save();
+                        orgCtx.setTransform(1, 0, 0, 1, 0, 0);
+                        orgCtx.clearRect(0, 0, orgCanvas.width, orgCanvas.height);
+                        orgCtx.restore();
+                        orgCtx.drawImage(img, 0, 0, rect.width, rect.height);
+                    };
+                    img.src = incomingOrgSig;
+                }
+            }
+        }
+
+        function setupLocalSyncChannel() {
+            const activeScope = getStorageScopeId(sessionId);
+            if (typeof BroadcastChannel !== 'undefined') {
+                if (syncChannel) {
+                    syncChannel.close();
+                }
+                syncChannel = new BroadcastChannel(`attendance_sync_${appId}`);
+                syncChannel.onmessage = (event) => {
+                    const msg = event.data;
+                    if (!msg) return;
+                    const matchesRoom = msg.sessionId === sessionId || msg.sessionId === activeScope;
+                    if (!matchesRoom) return;
+                    if (msg.type === 'entries_updated') {
+                        attendanceList = Array.isArray(msg.entries) ? msg.entries : [];
+                        try {
+                            localStorage.setItem(getEntriesStorageKey(sessionId), JSON.stringify(attendanceList));
+                        } catch (_) {}
+                        renderTable();
+                    } else if (msg.type === 'meta_updated') {
+                        applySessionMetaToUI(msg.meta);
+                        try {
+                            localStorage.setItem(getMetaStorageKey(sessionId), JSON.stringify(msg.meta));
+                        } catch (_) {}
+                    }
+                };
+            }
+
+            window.addEventListener('storage', (event) => {
+                if (!event.key) return;
+                if (event.key === getEntriesStorageKey(sessionId) && event.newValue) {
+                    try {
+                        const parsed = JSON.parse(event.newValue);
+                        if (Array.isArray(parsed)) {
+                            attendanceList = parsed;
+                            renderTable();
+                        }
+                    } catch (_) {}
+                } else if (event.key === getMetaStorageKey(sessionId) && event.newValue) {
+                    try {
+                        applySessionMetaToUI(JSON.parse(event.newValue));
+                    } catch (_) {}
+                }
+            });
+        }
+
+        function loadFromLocalFallback() {
+            attendanceList = loadLocalEntries(sessionId);
+            const localMeta = loadLocalMeta(sessionId);
+            if (localMeta) {
+                applySessionMetaToUI(localMeta);
+            } else if (!document.getElementById('eventDate').value) {
+                document.getElementById('eventDate').value = getDefaultKhmerDate();
+            }
+            updateConnectionBadge(false);
+            renderTable();
+        }
+
+        function withTimeout(promise, ms = 3500) {
+            return Promise.race([
+                promise,
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Operation timed out')), ms))
+            ]);
+        }
+
+        // Initialize Cloud Real-Time Sync with local fallback
+        async function initCloudSync() {
+            loadSavedGoogleAccount();
+            loadFromLocalFallback();
+
+            try {
+                if (typeof __firebase_config === 'undefined' || !__firebase_config || !navigator.onLine) {
+                    return;
+                }
+
+                const firebaseConfig = typeof __firebase_config === 'string'
+                    ? JSON.parse(__firebase_config)
+                    : __firebase_config;
+                if (!firebaseConfig || !firebaseConfig.projectId) {
+                    return;
+                }
+
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Authenticate first before running any cloud queries
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    const cred = await withTimeout(signInWithCustomToken(auth, __initial_auth_token), 4000);
+                    currentUser = cred.user;
+                } else {
+                    const cred = await withTimeout(signInAnonymously(auth), 4000);
+                    currentUser = cred.user;
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUser = user;
+                        if (googleAccount && !googleAccount.uid) {
+                            googleAccount.uid = user.uid;
+                            try {
+                                localStorage.setItem(GOOGLE_ACCOUNT_KEY, JSON.stringify(googleAccount));
+                            } catch (_) {}
+                            renderGoogleAccountUI();
+                        }
+                    }
+                });
+
+                if (!currentUser) return;
+
+                subscribeToSessionData();
+            } catch (err) {
+                console.warn('Operating with local storage fallback:', err?.message || err);
+                updateConnectionBadge(false);
+            }
+        }
+
+        // Subscribe to Real-Time Attendance & Session Meta Updates
+        function subscribeToSessionData() {
+            if (!db || !currentUser) return;
+
+            if (unsubscribeAttendance) unsubscribeAttendance();
+            if (unsubscribeMeta) unsubscribeMeta();
+            if (unsubscribeAccountBackup) unsubscribeAccountBackup();
+
+            // 1. Listen to Attendance Entries in this Session (simple collection query, sorted in memory)
+            const entriesCol = getPublicEntriesCollection(sessionId);
+            unsubscribeAttendance = onSnapshot(entriesCol, (snapshot) => {
+                const items = [];
+                snapshot.forEach((docSnap) => {
+                    items.push({ id: docSnap.id, ...docSnap.data() });
+                });
+                items.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                attendanceList = items;
+                saveLocalEntries(attendanceList, sessionId);
+                updateConnectionBadge(true);
+                renderTable();
+            }, (error) => {
+                console.warn('Attendance snapshot fallback to local:', error?.message || error);
+                updateConnectionBadge(false);
+            });
+
+            // 2. Listen to Session Metadata (Event Title, Date, Organizer, Report)
+            const metaDocRef = getPublicSessionDoc(sessionId);
+            unsubscribeMeta = onSnapshot(metaDocRef, (docSnap) => {
+                updateConnectionBadge(true);
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    applySessionMetaToUI(data);
+                    try {
+                        localStorage.setItem(getMetaStorageKey(sessionId), JSON.stringify(data));
+                    } catch (_) {}
+                } else {
+                    if (!document.getElementById('eventDate').value) {
+                        document.getElementById('eventDate').value = getDefaultKhmerDate();
+                    }
+                    saveSessionMetaToCloud();
+                }
+            }, (error) => {
+                console.warn('Meta snapshot fallback to local:', error?.message || error);
+                updateConnectionBadge(false);
+            });
+
+            // 3. Listen to User-Scoped Account Backup for cross-device sync
+            const accountKey = sanitizeAccountKey(googleAccount?.email || currentUser.uid);
+            const accountDocRef = getUserScopedDoc('account_backups', accountKey, currentUser.uid);
+            unsubscribeAccountBackup = onSnapshot(accountDocRef, (docSnap) => {
+                if (!docSnap.exists()) return;
+                const cloudData = docSnap.data();
+                if (cloudData.meta && cloudData.sessionId === sessionId) {
+                    applySessionMetaToUI(cloudData.meta);
+                    try {
+                        localStorage.setItem(getMetaStorageKey(sessionId), JSON.stringify(cloudData.meta));
+                    } catch (_) {}
+                }
+                if (Array.isArray(cloudData.entries) && cloudData.entries.length > 0 && cloudData.sessionId === sessionId) {
+                    const mergedMap = new Map();
+                    attendanceList.forEach(item => mergedMap.set(item.id, item));
+                    cloudData.entries.forEach(item => mergedMap.set(item.id, item));
+                    attendanceList = Array.from(mergedMap.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+                    saveLocalEntries(attendanceList, sessionId);
+                    renderTable();
+                }
+            }, (error) => {
+                console.warn('Account backup snapshot skipped:', error?.message || error);
+            });
+        }
+
+        function getDefaultKhmerDate() {
+            const months = ['មករា', 'កុម្ភៈ', 'មីនា', 'មេសា', 'ឧសភា', 'មិថុនា', 'កក្កដា', 'សីហា', 'កញ្ញា', 'តុលា', 'វិច្ឆិកា', 'ធ្នូ'];
+            const d = new Date();
+            return `ថ្ងៃទី${d.getDate()} ខែ${months[d.getMonth()]} ឆ្នាំ${d.getFullYear()}`;
+        }
+
+        async function saveSessionMetaToCloud() {
+            const currentOrgSig = organizerHasSignature
+                ? exportCrispSignatureDataUrl(orgCanvas, orgCanvasWrapper, 480, 192)
+                : lockedOrganizerSignatureUrl;
+            if (currentOrgSig) {
+                lockedOrganizerSignatureUrl = currentOrgSig;
+                organizerHasSignature = true;
+            }
+
+            const metaPayload = {
+                title: document.getElementById('eventTitle').value,
+                date: document.getElementById('eventDate').value,
+                organizerName: document.getElementById('organizerName').value,
+                organizerRole: document.getElementById('organizerRole').value,
+                meetingReport: document.getElementById('meetingReport').value,
+                organizerSignature: currentOrgSig,
+                appendixPhotos: appendixPhotos,
+                updatedAt: Date.now()
+            };
+
+            try {
+                localStorage.setItem(getMetaStorageKey(sessionId), JSON.stringify(metaPayload));
+                if (syncChannel) {
+                    syncChannel.postMessage({ type: 'meta_updated', sessionId: getStorageScopeId(sessionId), meta: metaPayload });
+                }
+            } catch (_) {}
+
+            if (!db || !currentUser || !isCloudConnected) return;
+            try {
+                const metaDocRef = getPublicSessionDoc(sessionId);
+                await withTimeout(setDoc(metaDocRef, metaPayload, { merge: true }), 3000);
+
+                const accountKey = sanitizeAccountKey(googleAccount?.email || currentUser.uid);
+                const accountDocRef = getUserScopedDoc('account_backups', accountKey, currentUser.uid);
+                await withTimeout(setDoc(accountDocRef, {
+                    email: googleAccount?.email || '',
+                    name: googleAccount?.name || '',
+                    uid: currentUser.uid,
+                    sessionId,
+                    meta: metaPayload,
+                    entries: attendanceList,
+                    updatedAt: Date.now()
+                }, { merge: true }), 3000);
+            } catch (e) {
+                console.warn('Cloud meta save skipped (using local):', e?.message || e);
+            }
+        }
+
+        function saveMeta() {
+            saveSessionMetaToCloud();
+        }
+
+        function saveExtraData() {
+            saveSessionMetaToCloud();
+        }
+
+        // Responsive Canvas Setup
+        function resizeCanvas() {
+            const dpr = Math.max(window.devicePixelRatio || 1, 2);
+
+            const rect = canvasWrapper.getBoundingClientRect();
+            const tempImage = hasSignature ? canvas.toDataURL('image/png') : null;
+            
+            if (rect.width > 0 && rect.height > 0) {
+                canvas.width = Math.round(rect.width * dpr);
+                canvas.height = Math.round(rect.height * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 2.6;
+                ctx.strokeStyle = penColor;
+
+                if (tempImage) {
+                    const img = new Image();
+                    img.onload = () => {
+                        ctx.save();
+                        ctx.setTransform(1, 0, 0, 1, 0, 0);
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        ctx.restore();
+                        ctx.drawImage(img, 0, 0, rect.width, rect.height);
+                    };
+                    img.src = tempImage;
+                }
+            }
+
+            // Resize Organizer Canvas
+            const orgRect = orgCanvasWrapper.getBoundingClientRect();
+            const tempOrgImage = organizerHasSignature
+                ? exportCrispSignatureDataUrl(orgCanvas, orgCanvasWrapper, 480, 192)
+                : lockedOrganizerSignatureUrl;
+
+            if (orgRect.width > 0 && orgRect.height > 0) {
+                orgCanvas.width = Math.round(orgRect.width * dpr);
+                orgCanvas.height = Math.round(orgRect.height * dpr);
+                orgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                orgCtx.imageSmoothingEnabled = true;
+                orgCtx.imageSmoothingQuality = 'high';
+                orgCtx.lineCap = 'round';
+                orgCtx.lineJoin = 'round';
+                orgCtx.lineWidth = 2.6;
+                orgCtx.strokeStyle = penColor;
+
+                if (tempOrgImage) {
+                    lockedOrganizerSignatureUrl = tempOrgImage;
+                    organizerHasSignature = true;
+                    orgPlaceholder.classList.add('hidden');
+                    const img = new Image();
+                    img.onload = () => {
+                        orgCtx.save();
+                        orgCtx.setTransform(1, 0, 0, 1, 0, 0);
+                        orgCtx.clearRect(0, 0, orgCanvas.width, orgCanvas.height);
+                        orgCtx.restore();
+                        orgCtx.drawImage(img, 0, 0, orgRect.width, orgRect.height);
+                    };
+                    img.src = tempOrgImage;
+                }
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        window.addEventListener('load', () => {
+            resizeCanvas();
+            checkParticipantModeOnLoad();
+            initCloudSync();
+        });
+
+        // Drawing Coordinates Helper
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            if (e.touches && e.touches.length > 0) {
+                return {
+                    x: e.touches[0].clientX - rect.left,
+                    y: e.touches[0].clientY - rect.top
+                };
+            }
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        function startDrawing(e) {
+            e.preventDefault();
+            isDrawing = true;
+            hasSignature = true;
+            signaturePlaceholder.classList.add('hidden');
+            const coords = getCoordinates(e);
+            ctx.beginPath();
+            ctx.moveTo(coords.x, coords.y);
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            const coords = getCoordinates(e);
+            ctx.lineTo(coords.x, coords.y);
+            ctx.stroke();
+        }
+
+        function stopDrawing() {
+            if (isDrawing) {
+                isDrawing = false;
+                ctx.closePath();
+            }
+        }
+
+        // Mouse & Touch Events for Canvas
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing);
+
+        canvas.addEventListener('touchstart', startDrawing, { passive: false });
+        canvas.addEventListener('touchmove', draw, { passive: false });
+        canvas.addEventListener('touchend', stopDrawing);
+
+        function clearSignature() {
+            const rect = canvasWrapper.getBoundingClientRect();
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.restore();
+            hasSignature = false;
+            signaturePlaceholder.classList.remove('hidden');
+        }
+
+        function exportCrispSignatureDataUrl(sourceCanvas, sourceWrapper, targetWidth = 480, targetHeight = 192) {
+            if (!sourceCanvas || !sourceWrapper) return '';
+            const rect = sourceWrapper.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0 || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) return '';
+
+            const exportCanvas = document.createElement('canvas');
+            // Maintain original aspect ratio without shrinking or distorting the signature
+            const aspectRatio = rect.width / rect.height;
+            const outWidth = Math.max(targetWidth, Math.round(sourceCanvas.width));
+            const outHeight = Math.max(targetHeight, Math.round(outWidth / aspectRatio));
+            exportCanvas.width = outWidth;
+            exportCanvas.height = outHeight;
+
+            const exportCtx = exportCanvas.getContext('2d');
+            exportCtx.imageSmoothingEnabled = true;
+            exportCtx.imageSmoothingQuality = 'high';
+
+            exportCtx.drawImage(sourceCanvas, 0, 0, sourceCanvas.width, sourceCanvas.height, 0, 0, outWidth, outHeight);
+            return exportCanvas.toDataURL('image/png', 1.0);
+        }
+
+        function getSignatureDataUrl() {
+            if (!hasSignature) return '';
+            return exportCrispSignatureDataUrl(canvas, canvasWrapper, 600, 240);
+        }
+
+        // Handle Attendance Form Submission
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fullName = document.getElementById('fullName').value.trim();
+            const gender = document.querySelector('input[name="gender"]:checked')?.value || 'ប្រុស';
+            const role = document.getElementById('role').value.trim();
+            const phone = document.getElementById('phone').value.trim();
+
+            if (!fullName) {
+                showToast('សូមបញ្ចូលឈ្មោះពេញ!', 'error');
+                document.getElementById('fullName').focus();
+                return;
+            }
+            if (!role) {
+                showToast('សូមបញ្ចូលតួនាទី ឬមុខរបរ!', 'error');
+                document.getElementById('role').focus();
+                return;
+            }
+            if (!phone) {
+                showToast('សូមបញ្ចូលលេខទូរស័ព្ទ!', 'error');
+                document.getElementById('phone').focus();
+                return;
+            }
+            if (!hasSignature) {
+                showToast('សូមគូសហត្ថលេខាឌីជីថលជាមុនសិន!', 'error');
+                return;
+            }
+
+            const submitBtn = document.getElementById('submitAttendanceBtn');
+            submitBtn.disabled = true;
+            submitBtn.classList.add('opacity-70');
+
+            const entryId = Date.now().toString() + '_' + Math.random().toString(36).substring(2, 6);
+            const newEntry = {
+                fullName,
+                gender,
+                role,
+                phone,
+                signature: getSignatureDataUrl(),
+                createdAt: Date.now()
+            };
+
+            try {
+                const localRecord = { id: entryId, ...newEntry };
+                attendanceList.push(localRecord);
+                saveLocalEntries(attendanceList, sessionId);
+                renderTable();
+
+                if (db && currentUser && isCloudConnected) {
+                    const entryRef = getPublicEntryDoc(sessionId, entryId);
+                    withTimeout(setDoc(entryRef, newEntry), 3000).catch(() => {});
+                }
+
+                form.reset();
+                clearSignature();
+                showToast('បានរក្សាទុកវត្តមានដោយជោគជ័យ!', 'success');
+
+                // If in participant mode (via QR/Link), show clear confirmation screen
+                const params = new URLSearchParams(window.location.search);
+                if (params.get('mode') === 'participant' || !document.getElementById('participantModeBanner').classList.contains('hidden')) {
+                    const submittedLabel = document.getElementById('participantSubmittedNameText');
+                    if (submittedLabel) {
+                        submittedLabel.textContent = `ឈ្មោះ៖ ${fullName} (${gender}) — ${role}`;
+                    }
+                    form.classList.add('hidden');
+                    document.getElementById('participantSuccessCard').classList.remove('hidden');
+                }
+            } catch (err) {
+                console.error('Error submitting attendance:', err);
+                showToast('មានបញ្ហាក្នុងការបញ្ជូនទិន្នន័យ សូមព្យាយាមម្តងទៀត!', 'error');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.classList.remove('opacity-70');
+            }
+        });
+
+        function resetParticipantForAnother() {
+            document.getElementById('participantSuccessCard').classList.add('hidden');
+            form.classList.remove('hidden');
+            resizeCanvas();
+        }
+
+        // Render Attendance Table & Update Statistics
+        function renderTable() {
+            const tbody = document.getElementById('attendanceTableBody');
+            const emptyState = document.getElementById('emptyState');
+            const clearAllBtn = document.getElementById('clearAllBtn');
+            const searchQuery = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+
+            // Update Stats
+            const total = attendanceList.length;
+            const maleCount = attendanceList.filter(item => item.gender === 'ប្រុស').length;
+            const femaleCount = attendanceList.filter(item => item.gender === 'ស្រី').length;
+
+            document.getElementById('statTotal').textContent = total;
+            document.getElementById('statMale').textContent = maleCount;
+            document.getElementById('statFemale').textContent = femaleCount;
+
+            if (total > 0) {
+                clearAllBtn.classList.remove('hidden');
+            } else {
+                clearAllBtn.classList.add('hidden');
+            }
+
+            const filteredList = attendanceList.filter(item =>
+                item.fullName.toLowerCase().includes(searchQuery) ||
+                item.role.toLowerCase().includes(searchQuery) ||
+                item.phone.toLowerCase().includes(searchQuery)
+            );
+
+            tbody.innerHTML = '';
+
+            if (filteredList.length === 0) {
+                emptyState.classList.remove('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+
+            filteredList.forEach((item, index) => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-50/80 transition-colors';
+                const genderBadge = item.gender === 'ស្រី'
+                    ? '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-pink-50 text-pink-700 border border-pink-200">ស្រី</span>'
+                    : '<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-700 border border-sky-200">ប្រុស</span>';
+
+                tr.innerHTML = `
+                    <td class="py-3 px-4 text-center font-medium text-slate-500">${index + 1}</td>
+                    <td class="py-3 px-4 font-semibold text-slate-800">${escapeHtml(item.fullName)}</td>
+                    <td class="py-3 px-4 text-center">${genderBadge}</td>
+                    <td class="py-3 px-4 text-slate-600">${escapeHtml(item.role)}</td>
+                    <td class="py-3 px-4 text-slate-600 font-mono text-xs">${escapeHtml(item.phone)}</td>
+                    <td class="py-2 px-4 text-center">
+                        <img src="${item.signature}" alt="ហត្ថលេខា" class="h-12 w-auto max-w-none object-contain mx-auto bg-white rounded border border-slate-100 p-0.5">
+                    </td>
+                    <td class="py-3 px-4 text-center">
+                        <button type="button" onclick="openEditModal('${item.id}')" class="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="កែប្រែ">
+                            <i data-lucide="edit-3" class="w-4 h-4"></i>
+                        </button>
+                        <button type="button" onclick="openDeleteSingleModal('${item.id}')" class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition-colors" title="លុប">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            lucide.createIcons();
+        }
+
+        // QR Code & Shareable Link Functions
+        function openQrModal() {
+            const modal = document.getElementById('qrModal');
+            const qrBox = document.getElementById('qrcodeBox');
+            const shareInput = document.getElementById('shareLinkInput');
+            const directLinkBtn = document.getElementById('directOpenLinkBtn');
+            const titlePreview = document.getElementById('qrEventTitlePreview');
+            const roomBadge = document.getElementById('roomCodeBadgeText');
+            const iframeNote = document.getElementById('iframeWarningNote');
+
+            const eventTitle = (document.getElementById('eventTitle')?.value || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ').trim();
+            const shareUrl = getParticipantShareUrl();
+
+            if (titlePreview) {
+                titlePreview.textContent = eventTitle;
+            }
+            if (shareInput) {
+                shareInput.value = shareUrl;
+            }
+            if (directLinkBtn) {
+                directLinkBtn.href = shareUrl;
+            }
+            if (roomBadge) {
+                roomBadge.textContent = `លេខកូដបន្ទប់៖ ${sessionId}`;
+            }
+            if (iframeNote) {
+                try {
+                    const isEmbedded = window.self !== window.top || window.location.protocol === 'blob:';
+                    iframeNote.classList.toggle('hidden', !isEmbedded);
+                } catch (_) {
+                    iframeNote.classList.remove('hidden');
+                }
+            }
+
+            if (qrBox) {
+                qrBox.innerHTML = '';
+                if (typeof QRCode !== 'undefined') {
+                    try {
+                        new QRCode(qrBox, {
+                            text: shareUrl,
+                            width: 180,
+                            height: 180,
+                            colorDark: '#0f172a',
+                            colorLight: '#ffffff',
+                            correctLevel: QRCode.CorrectLevel.M
+                        });
+                    } catch (err) {
+                        console.warn('QRCode generation fallback:', err);
+                        qrBox.innerHTML = `<div class="w-44 h-44 flex items-center justify-center text-xs text-slate-500 text-center p-3">មិនអាចបង្កើតរូបភាព QR បានទេ សូមប្រើតំណភ្ជាប់ខាងក្រោម</div>`;
+                    }
+                } else {
+                    qrBox.innerHTML = `<div class="w-44 h-44 flex items-center justify-center text-xs text-slate-500 text-center p-3">កំពុងផ្ទុក QR Code...</div>`;
+                }
+            }
+
+            if (modal) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+            lucide.createIcons();
+        }
+
+        function getParticipantShareUrl() {
+            const title = (document.getElementById('eventTitle').value || '').trim();
+            const date = (document.getElementById('eventDate').value || '').trim();
+            const report = (document.getElementById('meetingReport')?.value || '').trim();
+            const orgName = (document.getElementById('organizerName')?.value || '').trim();
+            try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('session', sessionId);
+                url.searchParams.set('mode', 'participant');
+                url.searchParams.set('form', '1');
+                if (title) url.searchParams.set('title', title);
+                if (date) url.searchParams.set('date', date);
+                if (report) url.searchParams.set('report', report.slice(0, 240));
+                if (orgName) url.searchParams.set('org', orgName);
+                return url.toString();
+            } catch (_) {
+                const params = new URLSearchParams({
+                    session: sessionId,
+                    mode: 'participant',
+                    form: '1',
+                    title,
+                    date
+                });
+                return `?${params.toString()}`;
+            }
+        }
+
+        function downloadQrImage() {
+            const qrCanvas = document.querySelector('#qrcodeBox canvas');
+            const qrImg = document.querySelector('#qrcodeBox img');
+            if (qrCanvas) {
+                qrCanvas.toBlob((blob) => {
+                    if (blob) triggerDownload(blob, `QR_ចុះវត្តមាន_${getFileDateSuffix()}.png`);
+                });
+            } else if (qrImg && qrImg.src) {
+                const a = document.createElement('a');
+                a.href = qrImg.src;
+                a.download = `QR_ចុះវត្តមាន_${getFileDateSuffix()}.png`;
+                a.click();
+            }
+        }
+
+        function checkParticipantModeOnLoad() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('mode') === 'participant') {
+                const titleParam = params.get('title');
+                const dateParam = params.get('date');
+                const reportParam = params.get('report');
+                const orgParam = params.get('org');
+                if (titleParam) {
+                    document.getElementById('eventTitle').value = titleParam;
+                    document.getElementById('participantEventTitle').textContent = titleParam;
+                }
+                if (dateParam) {
+                    document.getElementById('eventDate').value = dateParam;
+                    document.getElementById('participantEventDate').textContent = dateParam;
+                }
+                if (reportParam && !document.getElementById('meetingReport').value) {
+                    document.getElementById('meetingReport').value = reportParam;
+                }
+                if (orgParam && !document.getElementById('organizerName').value) {
+                    document.getElementById('organizerName').value = orgParam;
+                }
+                enableParticipantView(true);
+            }
+        }
+
+        function previewParticipantMode() {
+            closeQrModal();
+            document.getElementById('participantEventTitle').textContent = document.getElementById('eventTitle').value || 'ទម្រង់ចុះវត្តមានសម្រាប់អ្នកចូលរួម';
+            document.getElementById('participantEventDate').textContent = document.getElementById('eventDate').value || '';
+            enableParticipantView(true);
+            showToast('បានបើកសាកល្បងទម្រង់អ្នកចូលរួម (Google Form Style)', 'info');
+        }
+
+        function exitParticipantMode() {
+            document.getElementById('participantSuccessCard').classList.add('hidden');
+            form.classList.remove('hidden');
+            enableParticipantView(false);
+            const url = new URL(window.location.href);
+            url.searchParams.delete('mode');
+            try {
+                window.history.replaceState({}, '', url.toString());
+            } catch (e) {}
+        }
+
+        function enableParticipantView(isParticipant) {
+            const banner = document.getElementById('participantModeBanner');
+            const gFormHeader = document.getElementById('participantFormHeaderCard');
+            const sessionBadge = document.getElementById('participantSessionBadge');
+            const settingsCard = document.getElementById('eventSettingsCard');
+            const tableCol = document.getElementById('tableColumn');
+            const formCol = document.getElementById('formColumn');
+            const mainGrid = document.getElementById('mainGridContainer');
+            const extraSections = document.getElementById('extraSectionsContainer');
+
+            if (isParticipant) {
+                banner.classList.remove('hidden');
+                if (gFormHeader) {
+                    gFormHeader.classList.remove('hidden');
+                    const currentTitle = (document.getElementById('eventTitle')?.value || 'ទម្រង់ចុះវត្តមានសម្រាប់អ្នកចូលរួម').trim();
+                    const currentDate = (document.getElementById('eventDate')?.value || 'សូមបំពេញព័ត៌មាន និងចុះហត្ថលេខារបស់អ្នកខាងក្រោម').trim();
+                    document.getElementById('participantEventTitle').textContent = currentTitle;
+                    document.getElementById('participantEventDate').textContent = currentDate;
+                }
+                if (sessionBadge) {
+                    sessionBadge.textContent = `#${sessionId}`;
+                }
+                settingsCard.classList.add('hidden');
+                tableCol.classList.add('hidden');
+                extraSections.classList.add('hidden');
+                if (mainGrid) {
+                    mainGrid.className = 'max-w-2xl mx-auto space-y-4';
+                }
+                formCol.className = 'gForm-card overflow-hidden';
+            } else {
+                banner.classList.add('hidden');
+                if (gFormHeader) {
+                    gFormHeader.classList.add('hidden');
+                }
+                settingsCard.classList.remove('hidden');
+                tableCol.classList.remove('hidden');
+                extraSections.classList.remove('hidden');
+                if (mainGrid) {
+                    mainGrid.className = 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start';
+                }
+                formCol.className = 'lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden';
+            }
+            resizeCanvas();
+        }
+
+        // Edit Modal Functions
+        function setupEditCanvas(existingSigDataUrl) {
+            const rect = editCanvasWrapper.getBoundingClientRect();
+            const dpr = Math.max(window.devicePixelRatio || 1, 2);
+            if (rect.width <= 0 || rect.height <= 0) return;
+
+            editCanvas.width = Math.round(rect.width * dpr);
+            editCanvas.height = Math.round(rect.height * dpr);
+            editCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            editCtx.imageSmoothingEnabled = true;
+            editCtx.imageSmoothingQuality = 'high';
+            editCtx.lineCap = 'round';
+            editCtx.lineJoin = 'round';
+            editCtx.lineWidth = 2.6;
+            editCtx.strokeStyle = penColor;
+
+            if (existingSigDataUrl) {
+                editHasSignature = true;
+                const img = new Image();
+                img.onload = () => {
+                    editCtx.save();
+                    editCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    editCtx.clearRect(0, 0, editCanvas.width, editCanvas.height);
+                    editCtx.restore();
+                    editCtx.drawImage(img, 0, 0, rect.width, rect.height);
+                };
+                img.src = existingSigDataUrl;
+            } else {
+                editHasSignature = false;
+            }
+        }
+
+        function getEditCoordinates(e) {
+            const rect = editCanvas.getBoundingClientRect();
+            if (e.touches && e.touches.length > 0) {
+                return {
+                    x: e.touches[0].clientX - rect.left,
+                    y: e.touches[0].clientY - rect.top
+                };
+            }
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        function startEditDrawing(e) {
+            e.preventDefault();
+            editIsDrawing = true;
+            editHasSignature = true;
+            const coords = getEditCoordinates(e);
+            editCtx.beginPath();
+            editCtx.moveTo(coords.x, coords.y);
+        }
+
+        function drawEdit(e) {
+            if (!editIsDrawing) return;
+            e.preventDefault();
+            const coords = getEditCoordinates(e);
+            editCtx.lineTo(coords.x, coords.y);
+            editCtx.stroke();
+        }
+
+        function stopEditDrawing() {
+            if (editIsDrawing) {
+                editIsDrawing = false;
+                editCtx.closePath();
+            }
+        }
+
+        editCanvas.addEventListener('mousedown', startEditDrawing);
+        editCanvas.addEventListener('mousemove', drawEdit);
+        editCanvas.addEventListener('mouseup', stopEditDrawing);
+        editCanvas.addEventListener('mouseleave', stopEditDrawing);
+
+        editCanvas.addEventListener('touchstart', startEditDrawing, { passive: false });
+        editCanvas.addEventListener('touchmove', drawEdit, { passive: false });
+        editCanvas.addEventListener('touchend', stopEditDrawing);
+
+        function clearEditSignature() {
+            const rect = editCanvasWrapper.getBoundingClientRect();
+            editCtx.save();
+            editCtx.setTransform(1, 0, 0, 1, 0, 0);
+            editCtx.clearRect(0, 0, editCanvas.width, editCanvas.height);
+            editCtx.restore();
+            editHasSignature = false;
+        }
+
+        function openEditModal(id) {
+            const item = attendanceList.find(entry => entry.id === id);
+            if (!item) return;
+
+            document.getElementById('editEntryId').value = item.id;
+            document.getElementById('editFullName').value = item.fullName || '';
+            document.getElementById('editRole').value = item.role || '';
+            document.getElementById('editPhone').value = item.phone || '';
+
+            const genderRadios = document.querySelectorAll('input[name="editGender"]');
+            genderRadios.forEach(radio => {
+                radio.checked = radio.value === item.gender;
+            });
+
+            const modal = document.getElementById('editModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            lucide.createIcons();
+
+            requestAnimationFrame(() => {
+                setupEditCanvas(item.signature || '');
+            });
+        }
+
+        function closeQrModal() {
+            const modal = document.getElementById('qrModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function createNewSessionRoom() {
+            const newRoom = 'room_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
+            sessionId = newRoom;
+            attendanceList = [];
+            saveLocalEntries(attendanceList, sessionId);
+            renderTable();
+
+            try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('session', sessionId);
+                window.history.replaceState({}, '', url.toString());
+            } catch (_) {}
+
+            if (db && currentUser) {
+                subscribeToSessionData();
+            } else {
+                loadFromLocalFallback();
+            }
+
+            openQrModal();
+            showToast(`បានបង្កើតបន្ទប់ប្រជុំថ្មី៖ ${sessionId}`, 'success');
+        }
+
+        function closeEditModal() {
+            const modal = document.getElementById('editModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        document.getElementById('editAttendanceForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const id = document.getElementById('editEntryId').value;
+            const fullName = document.getElementById('editFullName').value.trim();
+            const gender = document.querySelector('input[name="editGender"]:checked')?.value || 'ប្រុស';
+            const role = document.getElementById('editRole').value.trim();
+            const phone = document.getElementById('editPhone').value.trim();
+
+            if (!fullName || !role || !phone) {
+                showToast('សូមបំពេញព័ត៌មានឱ្យបានគ្រប់គ្រាន់!', 'error');
+                return;
+            }
+            if (!editHasSignature) {
+                showToast('សូមគូសហត្ថលេខាជាមុនសិន!', 'error');
+                return;
+            }
+
+            const updatedSig = exportCrispSignatureDataUrl(editCanvas, editCanvasWrapper, 480, 192);
+
+            try {
+                const idx = attendanceList.findIndex(item => item.id === id);
+                if (idx !== -1) {
+                    attendanceList[idx] = {
+                        ...attendanceList[idx],
+                        fullName,
+                        gender,
+                        role,
+                        phone,
+                        signature: updatedSig
+                    };
+                    saveLocalEntries(attendanceList, sessionId);
+                    renderTable();
+                }
+
+                if (db && currentUser && isCloudConnected) {
+                    const entryRef = getPublicEntryDoc(sessionId, id);
+                    withTimeout(updateDoc(entryRef, {
+                        fullName,
+                        gender,
+                        role,
+                        phone,
+                        signature: updatedSig
+                    }), 3000).catch(() => {});
+                }
+                closeEditModal();
+                showToast('បានកែប្រែទិន្នន័យដោយជោគជ័យ!', 'success');
+            } catch (err) {
+                console.error('Update error:', err);
+                showToast('មានបញ្ហាក្នុងការកែប្រែទិន្នន័យ!', 'error');
+            }
+        });
+
+        // Organizer Signature Pad Handlers
+        function getOrgCoordinates(e) {
+            const rect = orgCanvas.getBoundingClientRect();
+            if (e.touches && e.touches.length > 0) {
+                return {
+                    x: e.touches[0].clientX - rect.left,
+                    y: e.touches[0].clientY - rect.top
+                };
+            }
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        }
+
+        function startOrgDrawing(e) {
+            e.preventDefault();
+            organizerIsDrawing = true;
+            organizerHasSignature = true;
+            orgCtx.strokeStyle = penColor;
+            orgCtx.lineWidth = 2.6;
+            orgPlaceholder.classList.add('hidden');
+            const coords = getOrgCoordinates(e);
+            orgCtx.beginPath();
+            orgCtx.moveTo(coords.x, coords.y);
+        }
+
+        function drawOrg(e) {
+            if (!organizerIsDrawing) return;
+            e.preventDefault();
+            orgCtx.strokeStyle = penColor;
+            orgCtx.lineWidth = 2.6;
+            const coords = getOrgCoordinates(e);
+            orgCtx.lineTo(coords.x, coords.y);
+            orgCtx.stroke();
+        }
+
+        function stopOrgDrawing() {
+            if (organizerIsDrawing) {
+                organizerIsDrawing = false;
+                orgCtx.closePath();
+                lockedOrganizerSignatureUrl = exportCrispSignatureDataUrl(orgCanvas, orgCanvasWrapper, 600, 240);
+                saveExtraData();
+            }
+        }
+
+        async function copyShareLink() {
+            const shareUrl = getParticipantShareUrl();
+            const input = document.getElementById('shareLinkInput');
+            if (input) {
+                input.value = shareUrl;
+                input.select();
+                input.setSelectionRange(0, 99999);
+            }
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(shareUrl);
+                    showToast('បានចម្លងតំណភ្ជាប់ (Link) រួចរាល់!', 'success');
+                    return;
+                }
+            } catch (_) {}
+            try {
+                const copied = document.execCommand('copy');
+                if (copied) {
+                    showToast('បានចម្លងតំណភ្ជាប់ (Link) រួចរាល់!', 'success');
+                } else {
+                    showToast('សូមចម្លងតំណភ្ជាប់ពីប្រអប់ដោយផ្ទាល់!', 'info');
+                }
+            } catch (e) {
+                showToast('មិនអាចចម្លងតំណភ្ជាប់បានទេ!', 'error');
+            }
+        }
+
+        orgCanvas.addEventListener('mousedown', startOrgDrawing);
+        orgCanvas.addEventListener('mousemove', drawOrg);
+        orgCanvas.addEventListener('mouseup', stopOrgDrawing);
+        orgCanvas.addEventListener('mouseleave', stopOrgDrawing);
+
+        orgCanvas.addEventListener('touchstart', startOrgDrawing, { passive: false });
+        orgCanvas.addEventListener('touchmove', drawOrg, { passive: false });
+        orgCanvas.addEventListener('touchend', stopOrgDrawing);
+
+        function clearOrganizerSignature() {
+            const rect = orgCanvasWrapper.getBoundingClientRect();
+            orgCtx.save();
+            orgCtx.setTransform(1, 0, 0, 1, 0, 0);
+            orgCtx.clearRect(0, 0, orgCanvas.width, orgCanvas.height);
+            orgCtx.restore();
+            organizerHasSignature = false;
+            lockedOrganizerSignatureUrl = '';
+            orgPlaceholder.classList.remove('hidden');
+            saveExtraData();
+        }
+
+        function getOrganizerSignatureDataUrl() {
+            if (organizerHasSignature) {
+                const currentSig = exportCrispSignatureDataUrl(orgCanvas, orgCanvasWrapper, 600, 240);
+                if (currentSig) {
+                    lockedOrganizerSignatureUrl = currentSig;
+                    return currentSig;
+                }
+            }
+            return lockedOrganizerSignatureUrl || '';
+        }
+
+        // Appendix Photos Upload & Compression
+        function handleAppendixUpload(event) {
+            const files = Array.from(event.target.files || []);
+            if (files.length === 0) return;
+
+            files.forEach(file => {
+                if (!file.type.startsWith('image/')) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        // Compress & resize image to keep file size optimal for Word/Excel & localStorage
+                        const maxWidth = 800;
+                        let width = img.width;
+                        let height = img.height;
+                        if (width > maxWidth) {
+                            height = Math.round((height * maxWidth) / width);
+                            width = maxWidth;
+                        }
+                        const tempCanvas = document.createElement('canvas');
+                        tempCanvas.width = width;
+                        tempCanvas.height = height;
+                        const tCtx = tempCanvas.getContext('2d');
+                        tCtx.drawImage(img, 0, 0, width, height);
+                        const compressedDataUrl = tempCanvas.toDataURL('image/png', 0.85);
+
+                        appendixPhotos.push({
+                            id: Date.now().toString() + Math.random().toString(36).substring(2, 6),
+                            dataUrl: compressedDataUrl,
+                            caption: `រូបភាពសកម្មភាពទី ${appendixPhotos.length + 1}`
+                        });
+                        renderAppendixPhotos();
+                        saveExtraData();
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+
+            event.target.value = '';
+            showToast(`បានបញ្ចូលរូបភាពឧបសម្ព័ន្ធរួចរាល់!`, 'success');
+        }
+
+        function updatePhotoCaption(id, value) {
+            const photo = appendixPhotos.find(p => p.id === id);
+            if (photo) {
+                photo.caption = value;
+                saveExtraData();
+            }
+        }
+
+        function removeAppendixPhoto(id) {
+            appendixPhotos = appendixPhotos.filter(p => p.id !== id);
+            renderAppendixPhotos();
+            saveExtraData();
+            showToast('បានលុបរូបភាពឧបសម្ព័ន្ធ!', 'info');
+        }
+
+        function renderAppendixPhotos() {
+            const grid = document.getElementById('appendixPhotosGrid');
+            const emptyPlaceholder = document.getElementById('emptyPhotosPlaceholder');
+            const badge = document.getElementById('photoCountBadge');
+
+            badge.textContent = `${appendixPhotos.length} រូបភាព`;
+            grid.innerHTML = '';
+
+            if (appendixPhotos.length === 0) {
+                emptyPlaceholder.classList.remove('hidden');
+                return;
+            }
+
+            emptyPlaceholder.classList.add('hidden');
+
+            appendixPhotos.forEach((photo, idx) => {
+                const card = document.createElement('div');
+                card.className = 'group relative bg-slate-50 border border-slate-200 rounded-xl overflow-hidden flex flex-col';
+                card.innerHTML = `
+                    <div class="relative h-36 bg-slate-200 overflow-hidden">
+                        <img src="${photo.dataUrl}" alt="ឧបសម្ព័ន្ធ" class="w-full h-full object-cover">
+                        <button type="button" onclick="removeAppendixPhoto('${photo.id}')" 
+                            class="absolute top-2 right-2 p-1.5 bg-rose-600/90 hover:bg-rose-600 text-white rounded-lg shadow-sm transition-all" title="លុបរូបភាព">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <span class="absolute bottom-2 left-2 px-2 py-0.5 bg-slate-900/70 text-white text-[10px] font-medium rounded-md">
+                            រូបភាពទី ${idx + 1}
+                        </span>
+                    </div>
+                    <div class="p-2.5">
+                        <input type="text" value="${escapeHtml(photo.caption)}" 
+                            oninput="updatePhotoCaption('${photo.id}', this.value)"
+                            placeholder="បញ្ចូលចំណងជើងរូបភាព..."
+                            class="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+
+            lucide.createIcons();
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text || '';
+            return div.innerHTML;
+        }
+
+        function openClearModal() {
+            deleteTargetId = 'ALL';
+            document.getElementById('confirmModalTitle').textContent = 'លុបទិន្នន័យវត្តមានទាំងអស់?';
+            document.getElementById('confirmModalText').textContent = 'សកម្មភាពនេះនឹងលុបឈ្មោះអ្នកចូលរួមទាំងអស់ចេញពីតារាង ហើយមិនអាចត្រឡប់វិញបានទេ។';
+            const modal = document.getElementById('confirmModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function openDeleteSingleModal(id) {
+            deleteTargetId = id;
+            document.getElementById('confirmModalTitle').textContent = 'លុបអ្នកចូលរួមនេះ?';
+            document.getElementById('confirmModalText').textContent = 'តើអ្នកពិតជាចង់លុបឈ្មោះអ្នកចូលរួមនេះចេញពីតារាងវត្តមានមែនទេ?';
+            const modal = document.getElementById('confirmModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeConfirmModal() {
+            deleteTargetId = null;
+            const modal = document.getElementById('confirmModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        document.getElementById('confirmActionBtn').addEventListener('click', async () => {
+            try {
+                if (deleteTargetId === 'ALL') {
+                    const itemsToDelete = [...attendanceList];
+                    attendanceList = [];
+                    saveLocalEntries(attendanceList, sessionId);
+                    renderTable();
+
+                    if (db && currentUser && isCloudConnected) {
+                        const deletePromises = itemsToDelete.map(item =>
+                            withTimeout(deleteDoc(getPublicEntryDoc(sessionId, item.id)), 3000).catch(() => {})
+                        );
+                        await Promise.all(deletePromises);
+                    }
+                    showToast('បានលុបទិន្នន័យទាំងអស់រួចរាល់!', 'success');
+                } else if (deleteTargetId) {
+                    const targetId = deleteTargetId;
+                    attendanceList = attendanceList.filter(item => item.id !== targetId);
+                    saveLocalEntries(attendanceList, sessionId);
+                    renderTable();
+
+                    if (db && currentUser && isCloudConnected) {
+                        withTimeout(deleteDoc(getPublicEntryDoc(sessionId, targetId)), 3000).catch(() => {});
+                    }
+                    showToast('បានលុបទិន្នន័យទាំងអស់រួចរាល់!', 'success');
+                } else if (deleteTargetId) {
+                    const targetId = deleteTargetId;
+                    attendanceList = attendanceList.filter(item => item.id !== targetId);
+                    saveLocalEntries(attendanceList, sessionId);
+                    renderTable();
+
+                    if (db && currentUser && isCloudConnected) {
+                        withTimeout(deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', `attendance_${sessionId}`, targetId)), 3000).catch(() => {});
+                    }
+                    showToast('បានលុបអ្នកចូលរួមចេញពីតារាង!', 'success');
+                }
+            } catch (err) {
+                console.error('Delete error:', err);
+                showToast('មានបញ្ហាក្នុងការលុបទិន្នន័យ!', 'error');
+            }
+            closeConfirmModal();
+        });
+
+        // Expose functions to global window scope for inline HTML onclick/oninput handlers
+        window.openQrModal = openQrModal;
+        window.toggleGoogleAccount = toggleGoogleAccount;
+        window.openGoogleAccountModal = openGoogleAccountModal;
+        window.closeGoogleAccountModal = closeGoogleAccountModal;
+        window.signOutGoogleAccount = signOutGoogleAccount;
+        window.syncAccountDataNow = syncAccountDataNow;
+        window.closeQrModal = closeQrModal;
+        window.copyShareLink = copyShareLink;
+        window.downloadQrImage = downloadQrImage;
+        window.previewParticipantMode = previewParticipantMode;
+        window.exitParticipantMode = exitParticipantMode;
+        window.resetParticipantForAnother = resetParticipantForAnother;
+        window.createNewSessionRoom = createNewSessionRoom;
+        window.saveMeta = saveMeta;
+        window.saveExtraData = saveExtraData;
+        window.clearSignature = clearSignature;
+        window.renderTable = renderTable;
+        window.openClearModal = openClearModal;
+        window.openDeleteSingleModal = openDeleteSingleModal;
+        window.closeConfirmModal = closeConfirmModal;
+        window.openEditModal = openEditModal;
+        window.closeEditModal = closeEditModal;
+        window.clearEditSignature = clearEditSignature;
+        window.clearOrganizerSignature = clearOrganizerSignature;
+        window.handleAppendixUpload = handleAppendixUpload;
+        window.updatePhotoCaption = updatePhotoCaption;
+        window.removeAppendixPhoto = removeAppendixPhoto;
+        window.exportToExcel = exportToExcel;
+        window.exportToWord = exportToWord;
+
+        // Toast Notification Helper
+        let toastTimeout;
+        function showToast(message, type = 'info') {
+            const toast = document.getElementById('toast');
+            const toastContent = document.getElementById('toastContent');
+            const toastMessage = document.getElementById('toastMessage');
+            const toastIcon = document.getElementById('toastIcon');
+
+            toastMessage.textContent = message;
+
+            if (type === 'success') {
+                toastContent.className = 'flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-white text-sm font-medium bg-emerald-600';
+                toastIcon.setAttribute('data-lucide', 'check-circle');
+            } else if (type === 'error') {
+                toastContent.className = 'flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-white text-sm font-medium bg-rose-600';
+                toastIcon.setAttribute('data-lucide', 'alert-circle');
+            } else {
+                toastContent.className = 'flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-white text-sm font-medium bg-slate-900';
+                toastIcon.setAttribute('data-lucide', 'info');
+            }
+
+            lucide.createIcons();
+            toast.classList.remove('translate-y-20', 'opacity-0');
+
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        // Build HTML Table for Word Export
+        function buildExportTableHtml() {
+            const title = document.getElementById('eventTitle').value || 'បញ្ជីវត្តមាន';
+            const dateStr = document.getElementById('eventDate').value || '';
+            const total = attendanceList.length;
+            const maleCount = attendanceList.filter(item => item.gender === 'ប្រុស').length;
+            const femaleCount = attendanceList.filter(item => item.gender === 'ស្រី').length;
+
+            let rowsHtml = '';
+            attendanceList.forEach((item, idx) => {
+                rowsHtml += `
+                    <tr>
+                        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${idx + 1}</td>
+                        <td style="border: 1px solid #334155; padding: 6px; font-weight: bold;">${escapeHtml(item.fullName)}</td>
+                        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${escapeHtml(item.gender)}</td>
+                        <td style="border: 1px solid #334155; padding: 6px;">${escapeHtml(item.role)}</td>
+                        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${escapeHtml(item.phone)}</td>
+                        <td style="border: 1px solid #334155; padding: 4px; text-align: center;">
+                            <img src="${item.signature}" style="display: block; margin: 0 auto; max-height: 54px; width: auto;" />
+                        </td>
+                    </tr>
+                `;
+            });
+
+            return `
+                <div style="text-align: center; margin-bottom: 14px;">
+                    <h2 style="margin: 0 0 4px 0; font-size: 14pt;">${escapeHtml(title)}</h2>
+                    <p style="margin: 0; font-size: 11pt; color: #475569;">${escapeHtml(dateStr)}</p>
+                </div>
+                <table style="width: 100%; border-collapse: collapse; font-size: 10.5pt;">
+                    <thead>
+                        <tr style="background-color: #e2e8f0;">
+                            <th style="border: 1px solid #334155; padding: 8px; width: 45px;">ល.រ</th>
+                            <th style="border: 1px solid #334155; padding: 8px;">ឈ្មោះ</th>
+                            <th style="border: 1px solid #334155; padding: 8px; width: 65px;">ភេទ</th>
+                            <th style="border: 1px solid #334155; padding: 8px;">តួនាទី ឬមុខរបរ</th>
+                            <th style="border: 1px solid #334155; padding: 8px; width: 115px;">លេខទូរស័ព្ទ</th>
+                            <th style="border: 1px solid #334155; padding: 8px; width: 130px;">ហត្ថលេខា</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rowsHtml}
+                    </tbody>
+                </table>
+                <p style="margin-top: 12px; font-size: 10.5pt; font-weight: bold;">
+                    សរុបអ្នកចូលរួម៖ ${total} នាក់ (ប្រុស៖ ${maleCount} នាក់, ស្រី៖ ${femaleCount} នាក់)
+                </p>
+            `;
+        }
+
+        // Export to Microsoft Excel (.xlsx) with real embedded signature images via ExcelJS
+        async function exportToExcel() {
+            if (attendanceList.length === 0) {
+                showToast('មិនមានទិន្នន័យសម្រាប់ទាញយកទេ សូមបញ្ចូលវត្តមានជាមុនសិន!', 'error');
+                return;
+            }
+
+            if (typeof ExcelJS === 'undefined') {
+                showToast('កំពុងផ្ទុកប្រព័ន្ធ Excel សូមព្យាយាមម្តងទៀតបន្តិចទៀត!', 'error');
+                return;
+            }
+
+            try {
+                const workbook = new ExcelJS.Workbook();
+                const worksheet = workbook.addWorksheet('បញ្ជីវត្តមាន');
+
+                const title = document.getElementById('eventTitle').value || 'បញ្ជីវត្តមាន';
+                const dateStr = document.getElementById('eventDate').value || '';
+                const total = attendanceList.length;
+                const maleCount = attendanceList.filter(item => item.gender === 'ប្រុស').length;
+                const femaleCount = attendanceList.filter(item => item.gender === 'ស្រី').length;
+
+                // Configure column widths
+                worksheet.columns = [
+                    { key: 'no', width: 8 },
+                    { key: 'name', width: 28 },
+                    { key: 'gender', width: 12 },
+                    { key: 'role', width: 26 },
+                    { key: 'phone', width: 20 },
+                    { key: 'signature', width: 24 }
+                ];
+
+                // Title Row (Row 1)
+                worksheet.mergeCells('A1:F1');
+                const titleCell = worksheet.getCell('A1');
+                titleCell.value = title;
+                titleCell.font = { name: 'Khmer OS Siemreap', size: 15, bold: true };
+                titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                worksheet.getRow(1).height = 32;
+
+                // Date Row (Row 2)
+                worksheet.mergeCells('A2:F2');
+                const dateCell = worksheet.getCell('A2');
+                dateCell.value = dateStr;
+                dateCell.font = { name: 'Khmer OS Siemreap', size: 11, color: { argb: 'FF475569' } };
+                dateCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                worksheet.getRow(2).height = 24;
+
+                // Blank spacer Row 3
+                worksheet.getRow(3).height = 10;
+
+                // Header Row (Row 4)
+                const headerRow = worksheet.getRow(4);
+                headerRow.values = ['ល.រ', 'ឈ្មោះ', 'ភេទ', 'តួនាទី ឬមុខរបរ', 'លេខទូរស័ព្ទ', 'ហត្ថលេខា'];
+                headerRow.height = 28;
+                headerRow.eachCell((cell) => {
+                    cell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                    cell.fill = {
+                        type: 'pattern',
+                        pattern: 'solid',
+                        fgColor: { argb: 'FFE2E8F0' }
+                    };
+                    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+                    cell.border = {
+                        top: { style: 'thin', color: { argb: 'FF334155' } },
+                        left: { style: 'thin', color: { argb: 'FF334155' } },
+                        bottom: { style: 'thin', color: { argb: 'FF334155' } },
+                        right: { style: 'thin', color: { argb: 'FF334155' } }
+                    };
+                });
+
+                // Data Rows with Embedded Signature Images
+                attendanceList.forEach((item, idx) => {
+                    const rowNumber = 5 + idx;
+                    const row = worksheet.getRow(rowNumber);
+                    row.height = 46; // Tall enough for signature image
+
+                    row.values = [
+                        idx + 1,
+                        item.fullName,
+                        item.gender,
+                        item.role,
+                        item.phone,
+                        ''
+                    ];
+
+                    row.eachCell((cell, colNumber) => {
+                        cell.font = {
+                            name: 'Khmer OS Siemreap',
+                            size: 11,
+                            bold: colNumber === 2
+                        };
+                        cell.alignment = {
+                            vertical: 'middle',
+                            horizontal: (colNumber === 1 || colNumber === 3 || colNumber === 5 || colNumber === 6) ? 'center' : 'left',
+                            wrapText: true
+                        };
+                        cell.border = {
+                            top: { style: 'thin', color: { argb: 'FF334155' } },
+                            left: { style: 'thin', color: { argb: 'FF334155' } },
+                            bottom: { style: 'thin', color: { argb: 'FF334155' } },
+                            right: { style: 'thin', color: { argb: 'FF334155' } }
+                        };
+                    });
+                    // Embed PNG signature inside column F (index 5) without shrinking aspect ratio
+                    if (item.signature && item.signature.startsWith('data:image/png')) {
+                        const imageId = workbook.addImage({
+                            base64: item.signature,
+                            extension: 'png',
+                        });
+
+                        const sigHeight = 52;
+                        const sigWidth = Math.round(sigHeight * 2.5);
+                        worksheet.addImage(imageId, {
+                            tl: { col: 5.1, row: rowNumber - 0.92 },
+                            ext: { width: sigWidth, height: sigHeight }
+                        });
+                    }
+                });
+
+                // Summary Footer Row
+                const summaryRowNum = 5 + attendanceList.length + 1;
+                worksheet.mergeCells(`A${summaryRowNum}:F${summaryRowNum}`);
+                const summaryCell = worksheet.getCell(`A${summaryRowNum}`);
+                summaryCell.value = `សរុបអ្នកចូលរួម៖ ${total} នាក់ (ប្រុស៖ ${maleCount} នាក់, ស្រី៖ ${femaleCount} នាក់)`;
+                summaryCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                summaryCell.alignment = { vertical: 'middle', horizontal: 'left' };
+                worksheet.getRow(summaryRowNum).height = 26;
+
+                // Organizer Signature Section in Excel
+                const orgName = document.getElementById('organizerName').value.trim();
+                const orgRole = document.getElementById('organizerRole').value.trim();
+                const orgSigDataUrl = getOrganizerSignatureDataUrl();
+
+                let nextRow = summaryRowNum + 2;
+                worksheet.mergeCells(`D${nextRow}:F${nextRow}`);
+                const orgHeaderCell = worksheet.getCell(`D${nextRow}`);
+                orgHeaderCell.value = orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${orgRole})` : 'អ្នករៀបចំបញ្ជីវត្តមាន';
+                orgHeaderCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                orgHeaderCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                worksheet.getRow(nextRow).height = 22;
+
+                nextRow++;
+                worksheet.getRow(nextRow).height = 56;
+                if (orgSigDataUrl) {
+                    const orgImgId = workbook.addImage({
+                        base64: orgSigDataUrl,
+                        extension: 'png'
+                    });
+                    worksheet.addImage(orgImgId, {
+                        tl: { col: 4.05, row: nextRow - 0.92 },
+                        ext: { width: 150, height: 60 }
+                    });
+                }
+
+                nextRow++;
+                worksheet.mergeCells(`D${nextRow}:F${nextRow}`);
+                const orgNameCell = worksheet.getCell(`D${nextRow}`);
+                orgNameCell.value = orgName || 'ហត្ថលេខា និងឈ្មោះ';
+                orgNameCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                orgNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
+                worksheet.getRow(nextRow).height = 22;
+
+                // Second Worksheet in Excel: Meeting Report & Photo Appendix (if provided)
+                const reportText = document.getElementById('meetingReport').value.trim();
+                if (reportText || appendixPhotos.length > 0) {
+                    const reportSheet = workbook.addWorksheet('របាយការណ៍ និងឧបសម្ព័ន្ធ');
+                    reportSheet.columns = [
+                        { width: 45 },
+                        { width: 45 }
+                    ];
+
+                    reportSheet.mergeCells('A1:B1');
+                    const rTitle = reportSheet.getCell('A1');
+                    rTitle.value = 'របាយការណ៍សង្ខេប និងឧបសម្ព័ន្ធរូបភាពដំណើរប្រជុំ';
+                    rTitle.font = { name: 'Khmer OS Siemreap', size: 14, bold: true };
+                    rTitle.alignment = { vertical: 'middle', horizontal: 'center' };
+                    reportSheet.getRow(1).height = 30;
+
+                    let rCursor = 3;
+                    if (reportText) {
+                        reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
+                        const rSub = reportSheet.getCell(`A${rCursor}`);
+                        rSub.value = '១. ខ្លឹមសាររបាយការណ៍សង្ខេប៖';
+                        rSub.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                        reportSheet.getRow(rCursor).height = 24;
+
+                        rCursor++;
+                        reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
+                        const rBody = reportSheet.getCell(`A${rCursor}`);
+                        rBody.value = reportText;
+                        rBody.font = { name: 'Khmer OS Siemreap', size: 11 };
+                        rBody.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+                        const lineCount = Math.max(3, Math.ceil(reportText.length / 75) + (reportText.split('\n').length - 1));
+                        reportSheet.getRow(rCursor).height = lineCount * 20;
+                        rCursor += 2;
+                    }
+
+                    if (appendixPhotos.length > 0) {
+                        reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
+                        const pHeader = reportSheet.getCell(`A${rCursor}`);
+                        pHeader.value = '២. ឧបសម្ព័ន្ធរូបភាពសកម្មភាពដំណើរប្រជុំ៖';
+                        pHeader.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                        reportSheet.getRow(rCursor).height = 24;
+                        rCursor++;
+
+                        for (let i = 0; i < appendixPhotos.length; i += 2) {
+                            const photoRow = reportSheet.getRow(rCursor);
+                            photoRow.height = 175;
+                            const captionRow = reportSheet.getRow(rCursor + 1);
+                            captionRow.height = 24;
+
+                            // Left Photo
+                            const p1 = appendixPhotos[i];
+                            const imgId1 = workbook.addImage({ base64: p1.dataUrl, extension: 'png' });
+                            reportSheet.addImage(imgId1, {
+                                tl: { col: 0.1, row: rCursor - 0.9 },
+                                ext: { width: 290, height: 215 }
+                            });
+                            const cap1 = captionRow.getCell(1);
+                            cap1.value = p1.caption || `រូបភាពទី ${i + 1}`;
+                            cap1.font = { name: 'Khmer OS Siemreap', size: 10, italic: true };
+                            cap1.alignment = { vertical: 'middle', horizontal: 'center' };
+
+                            // Right Photo (if exists)
+                            if (appendixPhotos[i + 1]) {
+                                const p2 = appendixPhotos[i + 1];
+                                const imgId2 = workbook.addImage({ base64: p2.dataUrl, extension: 'png' });
+                                reportSheet.addImage(imgId2, {
+                                    tl: { col: 1.1, row: rCursor - 0.9 },
+                                    ext: { width: 290, height: 215 }
+                                });
+                                const cap2 = captionRow.getCell(2);
+                                cap2.value = p2.caption || `រូបភាពទី ${i + 2}`;
+                                cap2.font = { name: 'Khmer OS Siemreap', size: 10, italic: true };
+                                cap2.alignment = { vertical: 'middle', horizontal: 'center' };
+                            }
+
+                            rCursor += 3;
+                        }
+                    }
+
+                    // Attach Organizer Signature to Meeting Report & Appendix Sheet in Excel
+                    rCursor += 1;
+                    reportSheet.mergeCells(`B${rCursor}:B${rCursor}`);
+                    const rOrgHeader = reportSheet.getCell(`B${rCursor}`);
+                    rOrgHeader.value = orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${orgRole})` : 'អ្នករៀបចំបញ្ជីវត្តមាន';
+                    rOrgHeader.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                    rOrgHeader.alignment = { vertical: 'middle', horizontal: 'center' };
+                    reportSheet.getRow(rCursor).height = 22;
+
+                    rCursor++;
+                    reportSheet.getRow(rCursor).height = 56;
+                    if (orgSigDataUrl) {
+                        const rOrgImgId = workbook.addImage({
+                            base64: orgSigDataUrl,
+                            extension: 'png'
+                        });
+                        reportSheet.addImage(rOrgImgId, {
+                            tl: { col: 1.2, row: rCursor - 0.92 },
+                            ext: { width: 150, height: 60 }
+                        });
+                    }
+
+                    rCursor++;
+                    reportSheet.mergeCells(`B${rCursor}:B${rCursor}`);
+                    const rOrgName = reportSheet.getCell(`B${rCursor}`);
+                    rOrgName.value = orgName || 'ហត្ថលេខា និងឈ្មោះ';
+                    rOrgName.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+                    rOrgName.alignment = { vertical: 'middle', horizontal: 'center' };
+                    reportSheet.getRow(rCursor).height = 22;
+                }
+
+                // Generate .xlsx file buffer and trigger download
+                const buffer = await workbook.xlsx.writeBuffer();
+                const blob = new Blob([buffer], {
+                    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                });
+                triggerDownload(blob, `បញ្ជីវត្តមាន_${getFileDateSuffix()}.xlsx`);
+                showToast('បានទាញយកឯកសារ Excel (.xlsx) ដោយជោគជ័យ!', 'success');
+            } catch (err) {
+                console.error('Excel export error:', err);
+                showToast('មានបញ្ហាក្នុងការបង្កើតឯកសារ Excel!', 'error');
+            }
+        }
+
+        // Export to Microsoft Word (.doc) with official Khmer header, organizer signature & photo appendix
+        function exportToWord() {
+            if (attendanceList.length === 0) {
+                showToast('មិនមានទិន្នន័យសម្រាប់ទាញយកទេ សូមបញ្ចូលវត្តមានជាមុនសិន!', 'error');
+                return;
+            }
+
+            const tableContent = buildExportTableHtml();
+            const orgName = document.getElementById('organizerName').value.trim();
+            const orgRole = document.getElementById('organizerRole').value.trim();
+            const orgSigDataUrl = getOrganizerSignatureDataUrl();
+            const reportText = document.getElementById('meetingReport').value.trim();
+
+            const orgSigHtml = orgSigDataUrl
+                ? `<div style="margin: 6px 0;"><img src="${orgSigDataUrl}" style="display: block; margin: 0 auto; max-height: 60px; width: auto;" /></div>`
+                : `<div style="height: 55px;"></div>`;
+
+            // Build Report & Photo Appendix section for Word
+            let appendixHtml = '';
+            if (reportText || appendixPhotos.length > 0) {
+                let photosTableHtml = '';
+                if (appendixPhotos.length > 0) {
+                    let photoRows = '';
+                    for (let i = 0; i < appendixPhotos.length; i += 2) {
+                        const p1 = appendixPhotos[i];
+                        const p2 = appendixPhotos[i + 1];
+                        photoRows += `
+                            <tr>
+                                <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #cbd5e1;">
+                                    <img src="${p1.dataUrl}" width="260" height="185" style="display: block; margin: 0 auto 6px auto;" />
+                                    <p style="margin: 0; font-size: 10pt; font-style: italic; color: #334155;">${escapeHtml(p1.caption || `រូបភាពទី ${i + 1}`)}</p>
+                                </td>
+                                <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #cbd5e1;">
+                                    ${p2 ? `
+                                        <img src="${p2.dataUrl}" width="260" height="185" style="display: block; margin: 0 auto 6px auto;" />
+                                        <p style="margin: 0; font-size: 10pt; font-style: italic; color: #334155;">${escapeHtml(p2.caption || `រូបភាពទី ${i + 2}`)}</p>
+                                    ` : ''}
+                                </td>
+                            </tr>
+                        `;
+                    }
+                    photosTableHtml = `
+                        <h3 style="font-size: 12pt; margin: 16px 0 8px 0;">ឧបសម្ព័ន្ធរូបភាពសកម្មភាពដំណើរប្រជុំ</h3>
+                        <table style="width: 100%; border-collapse: collapse;">
+                            <tbody>${photoRows}</tbody>
+                        </table>
+                    `;
+                }
+
+                const formattedReport = reportText
+                    ? `<div style="margin-top: 10px;">
+                           <h3 style="font-size: 12pt; margin: 0 0 6px 0;">របាយការណ៍សង្ខេបនៃដំណើរការប្រជុំ</h3>
+                           <p style="font-size: 11pt; line-height: 1.6; white-space: pre-line; margin: 0;">${escapeHtml(reportText)}</p>
+                       </div>`
+                    : '';
+
+                appendixHtml = `
+                    <br clear="all" style="page-break-before: always;" />
+                    <div style="text-align: center; margin-bottom: 14px;">
+                        <h2 style="font-size: 13.5pt; margin: 0;">របាយការណ៍ និងឧបសម្ព័ន្ធដំណើរប្រជុំ</h2>
+                    </div>
+                    ${formattedReport}
+                    ${photosTableHtml}
+                    <table style="width: 100%; margin-top: 24px; border: none;">
+                        <tr>
+                            <td style="width: 55%;"></td>
+                            <td style="width: 45%; text-align: center; vertical-align: top;">
+                                <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtml(orgRole)})` : 'អ្នករៀបចំបញ្ជីវត្តមាន'}</p>
+                                ${orgSigHtml}
+                                <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgName ? escapeHtml(orgName) : 'ហត្ថលេខា និងឈ្មោះ'}</p>
+                            </td>
+                        </tr>
+                    </table>
+                `;
+            }
+
+            const wordHtml = `
+                <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                      xmlns:w="urn:schemas-microsoft-com:office:word"
+                      xmlns="http://www.w3.org/TR/REC-html40">
+                <head>
+                    <meta charset="UTF-8">
+                    <title>បញ្ជីវត្តមាន</title>
+                    <style>
+                        @page {
+                            size: A4 portrait;
+                            margin: 1.5cm;
+                        }
+                        body {
+                            font-family: 'Khmer OS Siemreap', 'Kantumruy Pro', Arial, sans-serif;
+                        }
+                    </style>
+                </head>
+                <body>
+                    <div style="text-align: center; margin-bottom: 12px;">
+                        <p style="font-family: 'Khmer OS Muol Light', 'Moul', serif; font-size: 13pt; margin: 0;">ព្រះរាជាណាចក្រកម្ពុជា</p>
+                        <p style="font-family: 'Khmer OS Muol Light', 'Moul', serif; font-size: 12pt; margin: 2px 0 10px 0;">ជាតិ សាសនា ព្រះមហាក្សត្រ</p>
+                    </div>
+                    ${tableContent}
+                    <table style="width: 100%; margin-top: 24px; border: none;">
+                        <tr>
+                            <td style="width: 55%;"></td>
+                            <td style="width: 45%; text-align: center; vertical-align: top;">
+                                <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtml(orgRole)})` : 'អ្នករៀបចំបញ្ជីវត្តមាន'}</p>
+                                ${orgSigHtml}
+                                <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgName ? escapeHtml(orgName) : 'ហត្ថលេខា និងឈ្មោះ'}</p>
+                            </td>
+                        </tr>
+                    </table>
+                    ${appendixHtml}
+                </body>
+                </html>
+            `;
+
+            const blob = new Blob(['\ufeff', wordHtml], {
+                type: 'application/msword;charset=utf-8'
+            });
+            triggerDownload(blob, `បញ្ជីវត្តមាន_${getFileDateSuffix()}.doc`);
+            showToast('កំពុងទាញយកឯកសារ Word (.doc)...', 'success');
+        }
+
+        function getFileDateSuffix() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function triggerDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+    </script>
+</body>
+</html>

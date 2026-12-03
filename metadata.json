@@ -1,0 +1,8 @@
+{
+  "name": "Remix ប្រព័ន្ធចុះវត្តមានឌីជីថល - Digital Attendance",
+  "description": "ប្រព័ន្ធចុះវត្តមានឌីជីថល កត់ត្រាហត្ថលេខា បង្កើត QR Code ចែករំលែក និងទាញយករបាយការណ៍ Excel / Word ជាមួយការរក្សាទុកលើ Cloud។",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

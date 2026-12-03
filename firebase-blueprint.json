@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "AttendanceSession": {
+      "title": "AttendanceSession",
+      "description": "A digital attendance session / meeting room owned by an organizer.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the organizer who created the session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Meeting or event title.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "date": {
+          "type": "string",
+          "description": "Date and location label for the meeting.",
+          "maxLength": 120
+        },
+        "organizerName": {
+          "type": "string",
+          "description": "Name of the organizer.",
+          "maxLength": 120
+        },
+        "organizerRole": {
+          "type": "string",
+          "description": "Role or position of the organizer.",
+          "maxLength": 120
+        },
+        "organizerSignature": {
+          "type": "string",
+          "description": "Base64 PNG data URL of the organizer digital signature.",
+          "maxLength": 150000
+        },
+        "meetingReport": {
+          "type": "string",
+          "description": "Summary report of the meeting.",
+          "maxLength": 5000
+        },
+        "isPublicCheckIn": {
+          "type": "boolean",
+          "description": "Whether signed-in participants with the link can submit attendance entries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "date",
+        "isPublicCheckIn",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendanceEntry": {
+      "title": "AttendanceEntry",
+      "description": "An individual participant attendance record with digital signature.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Parent session document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionOwnerId": {
+          "type": "string",
+          "description": "Owner UID copied from the parent session for secure list queries.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submittedBy": {
+          "type": "string",
+          "description": "UID of the authenticated user who submitted this entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Participant full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "description": "Participant gender.",
+          "enum": ["ប្រុស", "ស្រី"]
+        },
+        "role": {
+          "type": "string",
+          "description": "Participant role or occupation.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Participant phone number.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "signature": {
+          "type": "string",
+          "description": "Base64 PNG data URL of the participant signature.",
+          "minLength": 1,
+          "maxLength": 150000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was last updated."
+        }
+      },
+      "required": [
+        "sessionId",
+        "sessionOwnerId",
+        "submittedBy",
+        "fullName",
+        "gender",
+        "role",
+        "phone",
+        "signature",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppendixPhoto": {
+      "title": "AppendixPhoto",
+      "description": "A meeting activity photo attached to the session appendix.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Parent session document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner UID of the session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Compressed image data URL.",
+          "minLength": 1,
+          "maxLength": 450000
+        },
+        "caption": {
+          "type": "string",
+          "description": "Caption describing the photo.",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when uploaded."
+        }
+      },
+      "required": [
+        "sessionId",
+        "ownerId",
+        "dataUrl",
+        "caption",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AttendanceSession" },
+      "description": "Attendance sessions created and managed by organizers."
+    },
+    "/sessions/{sessionId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/AttendanceEntry" },
+      "description": "Participant attendance records belonging to a session."
+    },
+    "/sessions/{sessionId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/AppendixPhoto" },
+      "description": "Appendix photos belonging to a session."
+    }
+  }
+}

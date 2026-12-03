@@ -1,0 +1,23 @@
+# Security Specification (`security_spec.md`)
+
+## 1. Data Invariants
+1. **Default Deny**: All unauthenticated requests and unmatched paths are denied (`allow read, write: if false`).
+2. **Verified Identity**: Only authenticated users with verified emails (`request.auth != null && request.auth.token.email_verified == true`) can read or write protected Firestore resources.
+3. **Session Ownership**: Every `AttendanceSession` must have `ownerId == request.auth.uid` on creation, and `ownerId` and `createdAt` are immutable on updates.
+4. **Orphan Prevention & Relational Sync**: Every `AttendanceEntry` and `AppendixPhoto` must reference an existing parent `/sessions/{sessionId}` document via `exists()` / `get()`, match `sessionId` to the path parameter, and match `sessionOwnerId` / `ownerId` to the parent session's `ownerId`.
+5. **PII Isolation**: `AttendanceEntry` documents contain participant phone numbers (`phone`). `get` and `list` access is restricted strictly to the session owner (`sessionOwnerId == request.auth.uid`), the entry submitter (`submittedBy == request.auth.uid`), or a verified admin—never blanket `isSignedIn()` reads, and never `get()` inside `allow list`.
+6. **Temporal & Volumetric Integrity**: All `createdAt` and `updatedAt` fields must equal `request.time`. All string fields enforce explicit `.size()` bounds and strict `keys().hasAll(...)` / `keys().hasOnly(...)` schema enforcement.
+
+## 2. The "Dirty Dozen" Adversarial Payloads
+1. **Unauthenticated Session Creation**: `auth = null`, creating `/sessions/room_1` -> `PERMISSION_DENIED`.
+2. **Unverified Email Write**: `auth = { uid: 'u1', token: { email_verified: false } }`, creating `/sessions/room_1` -> `PERMISSION_DENIED`.
+3. **Owner Spoofing**: `auth.uid = 'u1'`, creating `/sessions/room_1` with `ownerId: 'u2'` -> `PERMISSION_DENIED`.
+4. **Shadow Field Injection on Session**: Creating `/sessions/room_1` with extra ghost field `isAdmin: true` -> `PERMISSION_DENIED`.
+5. **Client Timestamp Forgery**: Creating `/sessions/room_1` with `createdAt: Timestamp(2020-01-01)` instead of `request.time` -> `PERMISSION_DENIED`.
+6. **ID Poisoning (1.5KB ID)**: Creating `/sessions/${'a'.repeat(500)}` -> `PERMISSION_DENIED`.
+7. **Orphaned Entry Write**: Creating `/sessions/nonexistent/entries/e1` -> `PERMISSION_DENIED`.
+8. **Cross-Owner Entry Forgery**: `auth.uid = 'attacker'`, creating `/sessions/room_1/entries/e1` where `room_1.isPublicCheckIn == false` -> `PERMISSION_DENIED`.
+9. **Wrong `sessionOwnerId` Injection**: Submitting entry to public session `room_1` (owned by `owner1`) with `sessionOwnerId: 'attacker'` -> `PERMISSION_DENIED`.
+10. **PII Blanket Read / Scrape**: `auth.uid = 'other_user'`, attempting `get` or `list` on `/sessions/room_1/entries` owned by `owner1` -> `PERMISSION_DENIED`.
+11. **Invalid Gender Enum / Oversized Phone**: Updating `/sessions/room_1/entries/e1` with `gender: 'Other'` or 200-char phone -> `PERMISSION_DENIED`.
+12. **Immutable Field Tampering**: Updating `/sessions/room_1` to change `ownerId` or `createdAt` -> `PERMISSION_DENIED`.

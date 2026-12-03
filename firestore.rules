@@ -1,0 +1,223 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'nday7887@gmail.com'
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'date', 'isPublicCheckIn', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'date', 'organizerName', 'organizerRole',
+          'organizerSignature', 'meetingReport', 'isPublicCheckIn', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.date is string && data.date.size() <= 120
+        && isOptionalString(data, 'organizerName', 120)
+        && isOptionalString(data, 'organizerRole', 120)
+        && isOptionalString(data, 'organizerSignature', 150000)
+        && isOptionalString(data, 'meetingReport', 5000)
+        && data.isPublicCheckIn is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEntry(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'sessionOwnerId', 'submittedBy', 'fullName',
+          'gender', 'role', 'phone', 'signature', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'sessionOwnerId', 'submittedBy', 'fullName',
+          'gender', 'role', 'phone', 'signature', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sessionId) && data.sessionId == sessionId
+        && isValidId(data.sessionOwnerId)
+        && isValidId(data.submittedBy)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.gender is string && (data.gender == 'ប្រុស' || data.gender == 'ស្រី')
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 30
+        && data.signature is string && data.signature.size() >= 1 && data.signature.size() <= 150000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoto(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'ownerId', 'dataUrl', 'caption', 'createdAt'])
+        && data.keys().hasOnly(['sessionId', 'ownerId', 'dataUrl', 'caption', 'createdAt'])
+        && isValidId(data.sessionId) && data.sessionId == sessionId
+        && isValidId(data.ownerId)
+        && data.dataUrl is string && data.dataUrl.size() >= 1 && data.dataUrl.size() <= 450000
+        && data.caption is string && data.caption.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    // Admin registry (read-only to clients)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    // Attendance Sessions
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        existing().isPublicCheckIn == true ||
+        isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidSession(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidSession(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'date', 'organizerName', 'organizerRole',
+          'organizerSignature', 'meetingReport', 'isPublicCheckIn', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(sessionId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      // Participant Attendance Entries (contains phone PII)
+      match /entries/{entryId} {
+        allow get: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
+          existing().sessionOwnerId == request.auth.uid ||
+          existing().submittedBy == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow list: if isVerifiedUser() && (
+          resource.data.sessionOwnerId == request.auth.uid ||
+          resource.data.submittedBy == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(entryId)
+          && isValidEntry(incoming(), sessionId)
+          && incoming().submittedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
+          && (
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(entryId)
+          && isValidEntry(incoming(), sessionId)
+          && (
+            existing().sessionOwnerId == request.auth.uid ||
+            existing().submittedBy == request.auth.uid ||
+            isAdmin()
+          )
+          && incoming().sessionId == existing().sessionId
+          && incoming().sessionOwnerId == existing().sessionOwnerId
+          && incoming().submittedBy == existing().submittedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'gender', 'role', 'phone', 'signature', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
+          existing().sessionOwnerId == request.auth.uid ||
+          existing().submittedBy == request.auth.uid ||
+          isAdmin()
+        );
+      }
+
+      // Meeting Appendix Photos
+      match /photos/{photoId} {
+        allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
+          existing().ownerId == request.auth.uid || isAdmin()
+        );
+
+        allow list: if isVerifiedUser() && (
+          resource.data.ownerId == request.auth.uid || isAdmin()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(photoId)
+          && isValidPhoto(incoming(), sessionId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid;
+
+        allow update: if isValidId(sessionId)
+          && isValidId(photoId)
+          && isValidPhoto(incoming(), sessionId)
+          && (existing().ownerId == request.auth.uid || isAdmin())
+          && incoming().sessionId == existing().sessionId
+          && incoming().ownerId == existing().ownerId
+          && incoming().dataUrl == existing().dataUrl
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['caption']);
+
+        allow delete: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
+          existing().ownerId == request.auth.uid || isAdmin()
+        );
+      }
+    }
+  }
+}
