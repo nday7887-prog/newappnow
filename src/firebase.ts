@@ -1,13 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { classifyGoogleAuthError, type GoogleAuthErrorKind } from './utils/authHelpers';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -84,6 +87,42 @@ let activePopupPromise: Promise<User | null> | null = null;
 export interface GoogleSignInOutcome {
   user: User | null;
   errorMessage?: string;
+  errorKind?: GoogleAuthErrorKind;
+  unauthorizedDomain?: string;
+  redirectStarted?: boolean;
+}
+
+function isRunningInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function buildGoogleProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+export async function consumeGoogleRedirectResult(): Promise<GoogleSignInOutcome> {
+  try {
+    const result = await getRedirectResult(auth);
+    return { user: result?.user || null };
+  } catch (error: unknown) {
+    const classified = classifyGoogleAuthError(
+      error,
+      typeof window !== 'undefined' ? window.location.hostname : '',
+      isRunningInIframe()
+    );
+    return {
+      user: null,
+      errorKind: classified.kind,
+      errorMessage: classified.userMessage,
+      unauthorizedDomain: classified.unauthorizedDomain,
+    };
+  }
 }
 
 export async function signInWithGoogleSafe(): Promise<GoogleSignInOutcome> {
@@ -96,8 +135,7 @@ export async function signInWithGoogleSafe(): Promise<GoogleSignInOutcome> {
     }
   }
 
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+  const provider = buildGoogleProvider();
 
   const runSignIn = async (): Promise<User | null> => {
     const credential = await signInWithPopup(auth, provider);
@@ -110,34 +148,30 @@ export async function signInWithGoogleSafe(): Promise<GoogleSignInOutcome> {
     const user = await activePopupPromise;
     return { user };
   } catch (error: unknown) {
-    const errCode =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: string }).code)
-        : '';
-    const errMsg = error instanceof Error ? error.message : String(error);
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+    const inIframe = isRunningInIframe();
+    const classified = classifyGoogleAuthError(error, hostname, inIframe);
 
-    if (errCode === 'auth/popup-closed-by-user' || errCode === 'auth/cancelled-popup-request') {
-      return {
-        user: null,
-        errorMessage: 'ការចូលគណនី Google ត្រូវបានបោះបង់។',
-      };
-    }
-
-    if (
-      errCode === 'auth/popup-blocked' ||
-      errMsg.includes('Pending promise was never set') ||
-      errMsg.includes('INTERNAL ASSERTION FAILED')
-    ) {
-      return {
-        user: null,
-        errorMessage:
-          'កម្មវិធីរុករកបានទប់ស្កាត់ផ្ទាំង Popup Google Sign-In។ សូមអនុញ្ញាត Popup ឬបើកកម្មវិធីនៅក្នុងផ្ទាំងថ្មី ដើម្បីចូលគណនី។',
-      };
+    if (classified.shouldFallbackToRedirect) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return { user: null, redirectStarted: true };
+      } catch (redirectError: unknown) {
+        const redirectClassified = classifyGoogleAuthError(redirectError, hostname, inIframe);
+        return {
+          user: null,
+          errorKind: redirectClassified.kind,
+          errorMessage: redirectClassified.userMessage,
+          unauthorizedDomain: redirectClassified.unauthorizedDomain,
+        };
+      }
     }
 
     return {
       user: null,
-      errorMessage: 'មិនអាចភ្ជាប់គណនី Google បានទេនាពេលនេះ។ ទិន្នន័យរបស់អ្នកនៅតែរក្សាទុកក្នុងឧបករណ៍។',
+      errorKind: classified.kind,
+      errorMessage: classified.userMessage,
+      unauthorizedDomain: classified.unauthorizedDomain,
     };
   } finally {
     activePopupPromise = null;

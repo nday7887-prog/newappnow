@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Calendar,
+  Copy,
   FileBadge,
   FileSpreadsheet,
   FileText,
@@ -10,9 +12,11 @@ import {
   LogOut,
   QrCode,
   UserCheck,
+  X,
 } from 'lucide-react';
 import {
   auth,
+  consumeGoogleRedirectResult,
   signInWithGoogleSafe,
   signOutFirebase,
   testConnection,
@@ -126,6 +130,7 @@ function AttendanceAppContent() {
     | { mode: 'all' }
     | null
   >(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -140,20 +145,31 @@ function AttendanceAppContent() {
       setToast({ id: Date.now(), message, type });
       toastTimerRef.current = window.setTimeout(() => {
         setToast(null);
-      }, 3200);
+      }, type === 'error' ? 5500 : 3200);
     },
     []
   );
 
-  // Boot Firestore connection check & Auth listener
+  // Boot Firestore connection check, Auth listener, and redirect fallback result
   useEffect(() => {
     void testConnection();
+    void consumeGoogleRedirectResult().then((outcome) => {
+      if (outcome.user) {
+        setUnauthorizedDomain(null);
+        showToast(`បានចូលគណនី Google៖ ${outcome.user.email || ''}`, 'success');
+      } else if (outcome.unauthorizedDomain) {
+        setUnauthorizedDomain(outcome.unauthorizedDomain);
+        if (outcome.errorMessage) showToast(outcome.errorMessage, 'error');
+      } else if (outcome.errorMessage) {
+        showToast(outcome.errorMessage, 'error');
+      }
+    });
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
     });
     return () => unsubAuth();
-  }, []);
+  }, [showToast]);
 
   // Real-time BroadcastChannel sync across local browser tabs
   useEffect(() => {
@@ -478,12 +494,22 @@ function AttendanceAppContent() {
 
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
+    setUnauthorizedDomain(null);
     try {
       const outcome = await signInWithGoogleSafe();
+      if (outcome.redirectStarted) {
+        return;
+      }
       if (outcome.user) {
+        setUnauthorizedDomain(null);
         showToast(`បានចូលគណនី Google៖ ${outcome.user.email || ''}`, 'success');
-      } else if (outcome.errorMessage) {
-        showToast(outcome.errorMessage, 'error');
+      } else {
+        if (outcome.unauthorizedDomain) {
+          setUnauthorizedDomain(outcome.unauthorizedDomain);
+        }
+        if (outcome.errorMessage) {
+          showToast(outcome.errorMessage, 'error');
+        }
       }
     } finally {
       setIsSigningIn(false);
@@ -617,6 +643,51 @@ function AttendanceAppContent() {
 
       {/* Main Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+        {unauthorizedDomain && (
+          <div
+            role="alert"
+            className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1.5 text-xs sm:text-sm text-amber-950">
+                <p className="font-semibold">
+                  មិនទាន់អាចចូលគណនី Google លើដែន <span className="font-mono">{unauthorizedDomain}</span> បានទេ
+                </p>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  ដើម្បីប្រើ Google Sign-In លើតំណភ្ជាប់នេះ សូមចូលទៅកាន់{' '}
+                  <span className="font-semibold">
+                    Firebase Console → Authentication → Settings → Authorized domains
+                  </span>{' '}
+                  រួចបន្ថែមឈ្មោះដែននេះ។ ទិន្នន័យរបស់អ្នកនៅតែរក្សាទុកក្នុងឧបករណ៍បានធម្មតា។
+                </p>
+                <div className="pt-0.5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard
+                        ?.writeText(unauthorizedDomain)
+                        .then(() => showToast(`បានចម្លង ${unauthorizedDomain}`, 'success'))
+                        .catch(() => showToast(unauthorizedDomain, 'info'));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-medium transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>ចម្លង {unauthorizedDomain}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnauthorizedDomain(null)}
+              aria-label="បិទការណែនាំ"
+              className="p-1 text-amber-700 hover:bg-amber-100 rounded-lg transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {isParticipantMode ? (
           <div className="max-w-2xl mx-auto space-y-4">
             {/* Participant Mode Context Bar */}
