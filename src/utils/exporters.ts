@@ -1,11 +1,12 @@
 import type { AppLanguage, AppendixPhoto, AttendanceEntry, SessionMeta } from '../types/attendance';
 import {
+  buildDefaultExportFileName,
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
-  getFileDateSuffix,
   hasStructuredReportContent,
   resolveReportViewData,
+  sanitizeExportFileName,
 } from './attendanceLogic';
 import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
 
@@ -25,8 +26,9 @@ export async function exportAttendanceToExcel(params: {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language?: AppLanguage;
+  customFileName?: string;
 }): Promise<void> {
-  const { meta, entries, photos, language = 'km' } = params;
+  const { meta, entries, photos, language = 'km', customFileName } = params;
   const isEn = language === 'en';
   const resolved = resolveReportViewData(meta, language);
 
@@ -431,10 +433,11 @@ export async function exportAttendanceToExcel(params: {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(
-    blob,
-    `${isEn ? 'Attendance_List' : 'បញ្ជីវត្តមាន'}_${getFileDateSuffix()}.xlsx`
+  const baseFileName = sanitizeExportFileName(
+    customFileName || buildDefaultExportFileName(meta, language),
+    isEn ? 'Attendance_List' : 'បញ្ជីវត្តមាន'
   );
+  triggerDownload(blob, `${baseFileName}.xlsx`);
 }
 
 export function exportAttendanceToWord(params: {
@@ -442,11 +445,16 @@ export function exportAttendanceToWord(params: {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language?: AppLanguage;
+  customFileName?: string;
 }): void {
   const wordHtml = buildWordExportHtml(params);
   const blob = new Blob(['\ufeff', wordHtml], {
     type: 'application/msword;charset=utf-8',
   });
-  const suffix = params.language === 'en' ? '_EN' : '';
-  triggerDownload(blob, `បញ្ជីវត្តមាន${suffix}_${getFileDateSuffix()}.doc`);
+  const lang = params.language || 'km';
+  const baseFileName = sanitizeExportFileName(
+    params.customFileName || buildDefaultExportFileName(params.meta, lang),
+    lang === 'en' ? 'Attendance_Report' : 'បញ្ជីវត្តមាន'
+  );
+  triggerDownload(blob, `${baseFileName}.doc`);
 }

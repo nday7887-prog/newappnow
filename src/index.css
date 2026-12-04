@@ -35,21 +35,44 @@
   font-variant-numeric: tabular-nums;
 }
 
+@page {
+  size: A4 portrait;
+  margin: 14mm 15mm;
+}
+
 @media print {
   body * {
     visibility: hidden;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-modal-root,
+  .print-modal-card,
+  .print-modal-scroll {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    max-height: none !important;
+    max-width: none !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    display: block !important;
   }
   #official-report-printable-area,
   #official-report-printable-area * {
     visibility: visible;
   }
   #official-report-printable-area {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    padding: 0;
-    margin: 0;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
     box-shadow: none !important;
     border: none !important;
   }

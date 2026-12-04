@@ -10,6 +10,7 @@ import {
   FolderOpen,
   LayoutDashboard,
   LogOut,
+  Printer,
   QrCode,
   UserCheck,
   X,
@@ -157,6 +158,7 @@ function AttendanceAppContent() {
   const [qrOpen, setQrOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
+  const [previewIntendedFormat, setPreviewIntendedFormat] = useState<'word' | 'excel' | null>(null);
   const [editingEntry, setEditingEntry] = useState<AttendanceEntry | null>(null);
   const [confirmState, setConfirmState] = useState<
     | { mode: 'single'; entry: AttendanceEntry }
@@ -703,13 +705,35 @@ function AttendanceAppContent() {
     showToast(t.toastSignedOut, 'info');
   };
 
-  const handleExportExcel = async (exportLang: AppLanguage = language) => {
+  const handleOpenPreviewBeforeDownload = (format: 'word' | 'excel' | null) => {
+    if (format === 'excel' && entries.length === 0) {
+      showToast(t.toastNoDataExcel, 'error');
+      return;
+    }
+    if (format === 'word' && entries.length === 0 && !hasStructuredReportContent(meta)) {
+      showToast(t.toastNoDataWord, 'error');
+      return;
+    }
+    setPreviewIntendedFormat(format);
+    setReportPreviewOpen(true);
+  };
+
+  const handleExportExcel = async (
+    exportLang: AppLanguage = language,
+    customFileName?: string
+  ) => {
     if (entries.length === 0) {
       showToast(t.toastNoDataExcel, 'error');
       return;
     }
     try {
-      await exportAttendanceToExcel({ meta, entries, photos, language: exportLang });
+      await exportAttendanceToExcel({
+        meta,
+        entries,
+        photos,
+        language: exportLang,
+        customFileName,
+      });
       showToast(t.toastExcelSuccess, 'success');
     } catch (err) {
       console.error('Excel export error:', err);
@@ -717,7 +741,7 @@ function AttendanceAppContent() {
     }
   };
 
-  const handleExportWord = (exportLang: AppLanguage = language) => {
+  const handleExportWord = (exportLang: AppLanguage = language, customFileName?: string) => {
     if (entries.length === 0 && !hasStructuredReportContent(meta)) {
       showToast(t.toastNoDataWord, 'error');
       return;
@@ -727,6 +751,7 @@ function AttendanceAppContent() {
       entries,
       photos,
       language: exportLang,
+      customFileName,
     });
     showToast(
       exportLang === 'en' ? t.toastWordDownloadingEn : t.toastWordDownloadingKm,
@@ -1035,7 +1060,17 @@ function AttendanceAppContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleExportExcel(language)}
+                  onClick={() => handleOpenPreviewBeforeDownload(null)}
+                  data-testid="topbar-preview-a4-btn"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>{t.previewA4Btn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPreviewBeforeDownload('excel')}
+                  data-testid="topbar-download-excel-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
@@ -1043,7 +1078,8 @@ function AttendanceAppContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleExportWord(language)}
+                  onClick={() => handleOpenPreviewBeforeDownload('word')}
+                  data-testid="topbar-download-word-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FileText className="w-4 h-4" />
@@ -1141,7 +1177,7 @@ function AttendanceAppContent() {
               onAddPhoto={handleAddPhoto}
               onUpdatePhotoCaption={handleUpdatePhotoCaption}
               onRemovePhoto={handleRemovePhoto}
-              onOpenReportPreview={() => setReportPreviewOpen(true)}
+              onOpenReportPreview={() => handleOpenPreviewBeforeDownload(null)}
               onNotify={showToast}
             />
           </div>
@@ -1155,10 +1191,14 @@ function AttendanceAppContent() {
         entries={entries}
         photos={photos}
         language={language}
+        intendedFormat={previewIntendedFormat}
         onLanguageChange={handleLanguageChange}
-        onClose={() => setReportPreviewOpen(false)}
+        onClose={() => {
+          setReportPreviewOpen(false);
+          setPreviewIntendedFormat(null);
+        }}
         onExportWord={handleExportWord}
-        onExportExcel={(lang) => void handleExportExcel(lang)}
+        onExportExcel={(lang, customFileName) => void handleExportExcel(lang, customFileName)}
       />
 
       <QrShareModal

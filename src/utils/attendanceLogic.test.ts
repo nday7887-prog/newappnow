@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BLUEPRINT_LIMITS,
+  buildDefaultExportFileName,
   buildParticipantShareUrl,
   buildWordExportHtml,
   calculateAttendanceStats,
@@ -15,6 +16,7 @@ import {
   getDefaultKhmerDate,
   isValidBlueprintId,
   resolveReportViewData,
+  sanitizeExportFileName,
   sanitizeSessionMetaForSave,
   toKhmerDigits,
   validateAttendanceInput,
@@ -465,4 +467,41 @@ test('filterSavedSessions filters active vs trash and matches title, date, or ro
   assert.equal(filterSavedSessions(list, 'សិក្ខាសាលា', false).length, 0);
   assert.equal(filterSavedSessions(list, 'stem', true).length, 1);
   assert.equal(filterSavedSessions(list, '2026-12-05', false)[0]?.id, 'room_gamma');
+});
+
+test('buildDefaultExportFileName prefers reportTitle over room title and sanitizes unsafe characters', () => {
+  assert.equal(
+    buildDefaultExportFileName(
+      makeMeta({
+        title: 'បន្ទប់ទី១',
+        reportTitle: 'សិក្ខាសាលា៖ ផ្សព្វផ្សាយ/គម្រូរបាយការណ៍*២០២៦.doc',
+      }),
+      'km'
+    ),
+    'សិក្ខាសាលា៖ ផ្សព្វផ្សាយ គម្រូរបាយការណ៍ ២០២៦'
+  );
+
+  assert.equal(
+    buildDefaultExportFileName(
+      makeMeta({
+        title: 'កិច្ចប្រជុំប្រចាំខែ',
+        reportTitle: '',
+      }),
+      'km'
+    ),
+    'កិច្ចប្រជុំប្រចាំខែ'
+  );
+
+  assert.equal(
+    buildDefaultExportFileName(
+      makeMeta({
+        title: 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ',
+        reportTitle: '',
+      }),
+      'en'
+    ),
+    'Meeting Attendance List'
+  );
+
+  assert.equal(sanitizeExportFileName('   ...///:::.xlsx  ', 'Fallback'), 'Fallback');
 });

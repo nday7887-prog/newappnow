@@ -654,6 +654,33 @@ export function getFileDateSuffix(date: Date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+export function sanitizeExportFileName(rawName: string, fallback = 'បញ្ជីវត្តមាន'): string {
+  const withoutExt = String(rawName || '')
+    .trim()
+    .replace(/\.(docx?|xlsx?)$/i, '');
+  const cleaned = withoutExt
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 120)
+    .trim();
+  return cleaned || fallback;
+}
+
+export function buildDefaultExportFileName(
+  meta: SessionMeta,
+  language: AppLanguage = 'km'
+): string {
+  const fallback =
+    language === 'en' ? 'Meeting Attendance List' : 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
+  const rawReportTitle = (meta.reportTitle || meta.title || '').trim();
+  if (!rawReportTitle) {
+    return fallback;
+  }
+  const resolved = resolveReportViewData(meta, language);
+  return sanitizeExportFileName(resolved.title, fallback);
+}
+
 function formatLinesAsHtmlParagraphs(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return '';
