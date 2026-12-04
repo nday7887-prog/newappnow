@@ -6,14 +6,59 @@ import {
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
+  canViewFullOrganizerWorkspace,
+  createOfficialReportTemplateDefaults,
   filterAttendanceEntries,
+  filterSavedSessions,
+  formatReportDateForLanguage,
   generateSessionId,
   getDefaultKhmerDate,
   isValidBlueprintId,
+  resolveReportViewData,
   sanitizeSessionMetaForSave,
+  toKhmerDigits,
   validateAttendanceInput,
 } from './attendanceLogic';
-import type { AttendanceEntry, SessionMeta } from '../types/attendance';
+import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
+import type { AttendanceEntry, SessionListItem, SessionMeta } from '../types/attendance';
+
+function makeMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
+  return {
+    id: 'room_1',
+    ownerId: 'u1',
+    title: 'កិច្ចប្រជុំ',
+    reportTitle: '',
+    date: getDefaultKhmerDate(new Date('2026-12-03T00:00:00Z')),
+    organizerName: 'សុខា',
+    organizerRole: 'លេខាធិការ',
+    organizerSignature: '',
+    meetingReport: '',
+    institutionHeader: '',
+    reportLocation: '',
+    reportReference: '',
+    reportIntro: '',
+    reportObjectives: '',
+    reportProcess: '',
+    reportStrengths: '',
+    reportImprovements: '',
+    reportChallenges: '',
+    reportSolutions: '',
+    reportSuggestions: '',
+    reportNextSteps: '',
+    reportConclusion: '',
+    reportLunarDate: '',
+    reportSolarDate: '',
+    reportApprovalTitle: '',
+    reportApprovalName: '',
+    reportApprovalSignature: '',
+    reportReporterLabel: '',
+    isPublicCheckIn: true,
+    isDeleted: false,
+    createdAtMs: 100,
+    updatedAtMs: 200,
+    ...overrides,
+  };
+}
 
 const sampleEntries: AttendanceEntry[] = [
   {
@@ -116,6 +161,68 @@ test('validateAttendanceInput rejects empty fields and oversized values', () => 
   );
 });
 
+test('canViewFullOrganizerWorkspace restricts participants while allowing admin and organizer', () => {
+  // Participant who entered via QR link (not signed in) -> restricted
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: false,
+      userUid: null,
+      userEmail: null,
+      sessionOwnerId: 'local',
+      enteredViaParticipantLink: true,
+    }),
+    false
+  );
+
+  // Different signed-in user viewing someone else's session -> restricted
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: true,
+      userUid: 'other_user',
+      userEmail: 'other@example.com',
+      sessionOwnerId: 'owner_uid',
+      enteredViaParticipantLink: true,
+    }),
+    false
+  );
+
+  // Admin account -> full access even if entered via participant link
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: true,
+      userUid: 'admin_uid',
+      userEmail: 'nday7887@gmail.com',
+      sessionOwnerId: 'owner_uid',
+      enteredViaParticipantLink: true,
+    }),
+    true
+  );
+
+  // Organizer (session owner) -> full access even if testing their own QR link
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: true,
+      userUid: 'owner_uid',
+      userEmail: 'org@example.com',
+      sessionOwnerId: 'owner_uid',
+      enteredViaParticipantLink: true,
+    }),
+    true
+  );
+
+  // Fresh local organizer workspace (not entered via participant link) -> full access
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: false,
+      userUid: null,
+      userEmail: null,
+      sessionOwnerId: 'local',
+      enteredViaParticipantLink: false,
+    }),
+    true
+  );
+});
+
 test('calculateAttendanceStats computes total, male, and female counts accurately', () => {
   assert.deepEqual(calculateAttendanceStats(sampleEntries), {
     total: 4,
@@ -155,6 +262,11 @@ test('generateSessionId produces blueprint-compliant IDs', () => {
   assert.equal(isValidBlueprintId('invalid id with spaces!'), false);
 });
 
+test('toKhmerDigits converts ASCII digits to Khmer numerals', () => {
+  assert.equal(toKhmerDigits(95), '៩៥');
+  assert.equal(toKhmerDigits('2026'), '២០២៦');
+});
+
 test('buildParticipantShareUrl encodes session and mode=participant cleanly', () => {
   const urlStr = buildParticipantShareUrl('https://example.com/?foo=1', {
     sessionId: 'room_test_1',
@@ -168,47 +280,189 @@ test('buildParticipantShareUrl encodes session and mode=participant cleanly', ()
 });
 
 test('sanitizeSessionMetaForSave clamps oversized strings to blueprint limits', () => {
-  const rawMeta: SessionMeta = {
-    id: 'room_1',
-    ownerId: 'u1',
+  const rawMeta = makeMeta({
     title: 'ត'.repeat(300),
-    date: '2026',
     organizerName: 'ឈ'.repeat(200),
-    organizerRole: 'រ',
-    organizerSignature: '',
     meetingReport: 'ម'.repeat(6000),
-    isPublicCheckIn: true,
-    createdAtMs: 100,
-    updatedAtMs: 200,
-  };
+    reportObjectives: 'គ'.repeat(3000),
+  });
   const sanitized = sanitizeSessionMetaForSave(rawMeta);
   assert.equal(sanitized.title.length, BLUEPRINT_LIMITS.TITLE_MAX);
   assert.equal(sanitized.organizerName.length, BLUEPRINT_LIMITS.NAME_MAX);
   assert.equal(sanitized.meetingReport.length, BLUEPRINT_LIMITS.REPORT_MAX);
+  assert.equal(sanitized.reportObjectives.length, BLUEPRINT_LIMITS.SECTION_MAX);
 });
 
-test('buildWordExportHtml includes Cambodian official header, role summary with female counts, and escapes XSS', () => {
+test('buildWordExportHtml includes Cambodian official report structure, Khmer numerals, role summary, and escapes XSS', () => {
+  const templatePatch = createOfficialReportTemplateDefaults(makeMeta());
   const html = buildWordExportHtml({
-    meta: {
-      id: 'room_1',
-      ownerId: 'u1',
+    meta: makeMeta({
+      ...templatePatch,
       title: 'កិច្ចប្រជុំ <script>alert(1)</script>',
-      date: getDefaultKhmerDate(new Date('2026-12-03T00:00:00Z')),
-      organizerName: 'សុខា',
-      organizerRole: 'លេខាធិការ',
-      organizerSignature: '',
-      meetingReport: 'របាយការណ៍សង្ខេប',
-      isPublicCheckIn: true,
-      createdAtMs: 100,
-      updatedAtMs: 200,
-    },
+    }),
     entries: sampleEntries,
     photos: [],
   });
   assert.match(html, /ព្រះរាជាណាចក្រកម្ពុជា/);
+  assert.match(html, /របាយការណ៍/);
+  assert.match(html, /I\. គោលបំណង/);
+  assert.match(html, /II\. សមាសភាពចូលរួម/);
+  assert.match(html, /IX\. សេចក្តីសន្និដ្ឋាន/);
+  assert.match(html, /បានឃើញ និងឯកភាព/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-  assert.match(html, /សរុបអ្នកចូលរួម៖ 4 នាក់/);
-  assert.match(html, /សរុបតាមតួនាទី និងមុខរបរ/);
+  assert.match(html, /សរុបអ្នកចូលរួម៖ ៤ នាក់/);
+  assert.match(html, /តារាងសមាសភាពចូលរួម/);
   assert.match(html, /គ្រូបង្រៀន/);
-  assert.match(html, /2 នាក់/);
+  assert.match(html, /២ នាក់/);
+  assert.match(html, /'Khmer OS Muol Light'/);
+  assert.match(html, /font-size: 12pt/);
+  assert.match(html, /font-size: 11pt/);
+  assert.match(html, /'Khmer OS Battambang'/);
+  assert.match(html, /font-size: 10pt/);
+});
+
+test('bilingual Khmer and English switcher maps validation, gender, roles, templates, and Word export cleanly', () => {
+  assert.equal(getGenderDisplayLabel('ប្រុស', 'en'), 'Male');
+  assert.equal(getGenderDisplayLabel('ស្រី', 'en'), 'Female');
+  assert.equal(getGenderDisplayLabel('ស្រី', 'km'), 'ស្រី');
+
+  assert.equal(getLocalizedRoleLabel('គ្រូបង្រៀន ', 'en'), 'Teacher');
+  assert.equal(getLocalizedRoleLabel('វិស្វករ', 'en'), 'Engineer');
+  assert.equal(getLocalizedRoleLabel('Custom Role', 'en'), 'Custom Role');
+
+  const enInvalid = validateAttendanceInput(
+    {
+      fullName: ' ',
+      gender: 'ប្រុស',
+      role: 'Teacher',
+      phone: '012',
+      signature: 'data:image/png;base64,AAA',
+    },
+    'en'
+  );
+  assert.equal(enInvalid.valid, false);
+  assert.match(enInvalid.error || '', /Please enter full name!/);
+
+  const kmTemplatePatch = createOfficialReportTemplateDefaults(
+    makeMeta({ title: 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ' }),
+    'km'
+  );
+  const kmMeta = makeMeta({
+    title: 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ',
+    ...kmTemplatePatch,
+  });
+
+  // Switching standard Khmer template to English resolves standard headings, date, & template sections cleanly
+  assert.equal(formatReportDateForLanguage('ថ្ងៃទី4 ខែធ្នូ ឆ្នាំ2026', 'en'), 'December 4, 2026');
+  assert.equal(formatReportDateForLanguage('December 4, 2026', 'km'), 'ថ្ងៃទី4 ខែធ្នូ ឆ្នាំ2026');
+
+  const resolvedEn = resolveReportViewData(kmMeta, 'en');
+  assert.equal(resolvedEn.title, 'Meeting Attendance List');
+  assert.equal(resolvedEn.date, 'December 3, 2026');
+  assert.match(resolvedEn.reportIntro, /December 3, 2026/);
+  assert.equal(resolvedEn.institutionLines[0], 'Ministry of Education, Youth and Sport');
+  assert.match(resolvedEn.reportObjectives, /Participants will gain practical skills/);
+  assert.equal(resolvedEn.reportApprovalTitle, 'Management Committee');
+
+  const enHtml = buildWordExportHtml({
+    meta: kmMeta,
+    entries: sampleEntries,
+    photos: [],
+    language: 'en',
+  });
+
+  assert.match(enHtml, /KINGDOM OF CAMBODIA/);
+  assert.match(enHtml, /NATION RELIGION KING/);
+  assert.match(enHtml, /REPORT/);
+  assert.match(enHtml, /I\. Objectives:/);
+  assert.match(enHtml, /II\. Participant Composition/);
+  assert.match(enHtml, /IX\. Conclusion/);
+  assert.match(enHtml, /Seen and Approved/);
+  assert.match(enHtml, /Teacher/);
+  assert.match(enHtml, /Total 2/);
+  assert.match(enHtml, /Female/);
+  assert.match(enHtml, /Male/);
+
+  // Direct English template insertion preserves custom user edits while replacing defaults
+  const enTemplatePatch = createOfficialReportTemplateDefaults(
+    makeMeta({ title: 'Custom School Summit', reportObjectives: '' }),
+    'en'
+  );
+  assert.match(enTemplatePatch.reportObjectives || '', /Participants will gain practical skills/);
+});
+
+test('nation motto renders at 11pt, approver signature & reportTitle render in report and appendix', () => {
+  const sampleSig = 'data:image/png;base64,APPROVER_SIG_TEST';
+  const samplePhoto = 'data:image/jpeg;base64,PHOTO_TEST';
+  const baseMeta = makeMeta({
+    title: 'បន្ទប់ប្រជុំទី១',
+    reportTitle: 'សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ',
+    reportApprovalName: 'ឯកឧត្តម គណៈប្រធាន',
+    reportApprovalSignature: sampleSig,
+    reportObjectives: 'ពង្រឹងគុណភាពអប់រំ',
+  });
+  const resolved = resolveReportViewData(baseMeta, 'km');
+  assert.equal(resolved.title, 'សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ');
+  assert.equal(resolved.reportApprovalName, 'ឯកឧត្តម គណៈប្រធាន');
+
+  const html = buildWordExportHtml({
+    meta: baseMeta,
+    entries: sampleEntries,
+    photos: [
+      {
+        id: 'p1',
+        sessionId: 'room_1',
+        ownerId: 'u1',
+        dataUrl: samplePhoto,
+        caption: 'រូបភាពសកម្មភាពទី ១',
+        createdAtMs: 100,
+      },
+    ],
+    language: 'km',
+  });
+
+  // Nation motto specifically uses 11pt while Kingdom stays 12pt
+  assert.match(
+    html,
+    /font-size:\s*11pt;[^>]*>ជាតិ សាសនា ព្រះមហាក្សត្រ<\/p>/
+  );
+  assert.match(
+    html,
+    /font-size:\s*12pt;[^>]*>ព្រះរាជាណាចក្រកម្ពុជា<\/p>/
+  );
+  // Approver signature image & name in Word export
+  assert.ok(html.includes(sampleSig));
+  assert.ok(html.includes('ឯកឧត្តម គណៈប្រធាន'));
+  // Program / meeting title appears inside Appendix section as well as Official Report
+  const occurrences = html.split('សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ').length - 1;
+  assert.ok(occurrences >= 3, `Expected reportTitle in title tag, report, appendix, and attendance list; got ${occurrences}`);
+});
+
+test('sanitizeSessionMetaForSave clamps new reportTitle and approver fields', () => {
+  const sanitized = sanitizeSessionMetaForSave(
+    makeMeta({
+      reportTitle: 'ច'.repeat(250),
+      reportApprovalName: 'អ'.repeat(200),
+      reportApprovalSignature: 'x'.repeat(BLUEPRINT_LIMITS.SIGNATURE_MAX + 50),
+      isDeleted: true,
+    })
+  );
+  assert.equal(sanitized.reportTitle.length, BLUEPRINT_LIMITS.TITLE_MAX);
+  assert.equal(sanitized.reportApprovalName.length, BLUEPRINT_LIMITS.NAME_MAX);
+  assert.equal(sanitized.reportApprovalSignature.length, BLUEPRINT_LIMITS.SIGNATURE_MAX);
+  assert.equal(sanitized.isDeleted, true);
+});
+
+test('filterSavedSessions filters active vs trash and matches title, date, or room ID', () => {
+  const list: SessionListItem[] = [
+    { id: 'room_alpha', title: 'កិច្ចប្រជុំប្រចាំខែ', date: 'ថ្ងៃទី4 ខែធ្នូ ឆ្នាំ2026', updatedAtMs: 10, isDeleted: false },
+    { id: 'room_beta', title: 'សិក្ខាសាលា STEM', date: 'December 4, 2026', updatedAtMs: 20, isDeleted: true, deletedAtMs: 30 },
+    { id: 'room_gamma', title: 'ប្រជុំគណៈគ្រប់គ្រង', date: '2026-12-05', updatedAtMs: 40 },
+  ];
+  assert.equal(filterSavedSessions(list, '', false).length, 2);
+  assert.equal(filterSavedSessions(list, '', true).length, 1);
+  assert.equal(filterSavedSessions(list, 'alpha', false).length, 1);
+  assert.equal(filterSavedSessions(list, 'សិក្ខាសាលា', false).length, 0);
+  assert.equal(filterSavedSessions(list, 'stem', true).length, 1);
+  assert.equal(filterSavedSessions(list, '2026-12-05', false)[0]?.id, 'room_gamma');
 });

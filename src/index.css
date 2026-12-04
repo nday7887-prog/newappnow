@@ -11,6 +11,15 @@
     font-family: 'Moul', 'Kantumruy Pro', serif;
   }
 
+  .font-muol-light {
+    font-family: 'Khmer OS Muol Light', 'Moul', serif;
+    font-weight: 400;
+  }
+
+  .font-battambang {
+    font-family: 'Khmer OS Battambang', 'Battambang', 'Kantumruy Pro', sans-serif;
+  }
+
   .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
@@ -25,3 +34,28 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #official-report-printable-area,
+  #official-report-printable-area * {
+    visibility: visible;
+  }
+  #official-report-printable-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+}
+

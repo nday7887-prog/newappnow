@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Briefcase, CheckCircle2, Phone, User, UserPlus } from 'lucide-react';
-import type { Gender } from '../types/attendance';
+import type { AppLanguage, Gender } from '../types/attendance';
 import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
+import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 
 interface AttendanceFormProps {
   isParticipantMode: boolean;
   isCloudConnected: boolean;
+  language?: AppLanguage;
   onSubmitEntry: (data: {
     fullName: string;
     gender: Gender;
@@ -20,6 +22,7 @@ interface AttendanceFormProps {
 export function AttendanceForm({
   isParticipantMode,
   isCloudConnected,
+  language = 'km',
   onSubmitEntry,
   onNotify,
 }: AttendanceFormProps) {
@@ -28,47 +31,62 @@ export function AttendanceForm({
   const [role, setRole] = useState('');
   const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submittedSummary, setSubmittedSummary] = useState<string | null>(null);
+  const [submittedRecord, setSubmittedRecord] = useState<{
+    fullName: string;
+    gender: Gender;
+    role: string;
+  } | null>(null);
   const sigPadRef = useRef<SignaturePadHandle>(null);
+
+  const t = UI_COPY[language];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const signature = sigPadRef.current?.getDataUrl() || '';
 
-    const check = validateAttendanceInput({
-      fullName,
-      gender,
-      role,
-      phone,
-      signature,
-    });
+    const check = validateAttendanceInput(
+      {
+        fullName,
+        gender,
+        role,
+        phone,
+        signature,
+      },
+      language
+    );
 
     if (!check.valid) {
-      onNotify(check.error || 'សូមពិនិត្យទិន្នន័យឡើងវិញ!', 'error');
+      onNotify(check.error || t.checkFormError, 'error');
       return;
     }
 
     setSubmitting(true);
     try {
+      const cleanName = fullName.trim();
+      const cleanRole = role.trim();
       const ok = await onSubmitEntry({
-        fullName: fullName.trim(),
+        fullName: cleanName,
         gender,
-        role: role.trim(),
+        role: cleanRole,
         phone: phone.trim(),
         signature,
       });
 
       if (ok) {
-        const summary = `ឈ្មោះ៖ ${fullName.trim()} (${gender}) — ${role.trim()}`;
+        const recordSnapshot = {
+          fullName: cleanName,
+          gender,
+          role: cleanRole,
+        };
         setFullName('');
         setGender('ប្រុស');
         setRole('');
         setPhone('');
         sigPadRef.current?.clear();
-        onNotify('បានរក្សាទុកវត្តមានដោយជោគជ័យ!', 'success');
+        onNotify(t.entrySavedSuccess, 'success');
 
         if (isParticipantMode) {
-          setSubmittedSummary(summary);
+          setSubmittedRecord(recordSnapshot);
         }
       }
     } finally {
@@ -76,27 +94,29 @@ export function AttendanceForm({
     }
   };
 
-  if (isParticipantMode && submittedSummary) {
+  if (isParticipantMode && submittedRecord) {
+    const summaryText =
+      language === 'en'
+        ? `Name: ${submittedRecord.fullName} (${getGenderDisplayLabel(submittedRecord.gender, language)}) — ${submittedRecord.role}`
+        : `ឈ្មោះ៖ ${submittedRecord.fullName} (${submittedRecord.gender}) — ${submittedRecord.role}`;
     return (
       <section className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
         <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-200">
           <CheckCircle2 className="w-8 h-8" />
         </div>
         <div className="space-y-1.5">
-          <h3 className="text-lg font-semibold text-slate-900">ចុះវត្តមានបានជោគជ័យ!</h3>
-          <p className="text-sm font-medium text-indigo-700">{submittedSummary}</p>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            ចម្លើយ និងហត្ថលេខារបស់អ្នកត្រូវបានកត់ត្រាចូលក្នុងតារាងវត្តមានរួមរួចរាល់ហើយ។
-          </p>
+          <h3 className="text-lg font-semibold text-slate-900">{t.participantSuccessTitle}</h3>
+          <p className="text-sm font-medium text-indigo-700">{summaryText}</p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">{t.participantSuccessDesc}</p>
         </div>
         <div className="pt-2">
           <button
             type="button"
-            onClick={() => setSubmittedSummary(null)}
+            onClick={() => setSubmittedRecord(null)}
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4" />
-            <span>ផ្ញើចម្លើយថ្មីសម្រាប់អ្នកផ្សេងទៀត</span>
+            <span>{t.submitAnotherBtn}</span>
           </button>
         </div>
       </section>
@@ -108,23 +128,23 @@ export function AttendanceForm({
       <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <UserPlus className="w-5 h-5 text-indigo-600 shrink-0" />
-          <h2 className="text-base font-semibold text-slate-900">ទម្រង់ចុះឈ្មោះវត្តមាន</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t.formHeading}</h2>
         </div>
         <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
           {isParticipantMode
             ? isCloudConnected
-              ? 'ភ្ជាប់ Cloud · មិនបាច់ចូលគណនី'
-              : 'រក្សាទុកក្នុងឧបករណ៍ · មិនបាច់ចូលគណនី'
+              ? t.formCloudParticipantBadge
+              : t.formLocalParticipantBadge
             : isCloudConnected
-              ? 'សមកាលកម្ម Cloud'
-              : 'រក្សាទុកក្នុងឧបករណ៍'}
+              ? t.formCloudSyncBadge
+              : t.formLocalSyncBadge}
         </span>
       </div>
 
       <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3" noValidate>
         <div>
           <label htmlFor="fullName" className="block text-sm font-medium text-slate-700 mb-1">
-            ឈ្មោះពេញ <span className="text-rose-600">*</span>
+            {t.fullNameLabel} <span className="text-rose-600">*</span>
           </label>
           <div className="relative">
             <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -137,7 +157,7 @@ export function AttendanceForm({
               maxLength={BLUEPRINT_LIMITS.NAME_MAX}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="ឧទាហរណ៍៖ សុខ សំណាង"
+              placeholder={t.fullNamePlaceholder}
               className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
             />
           </div>
@@ -145,9 +165,9 @@ export function AttendanceForm({
 
         <div>
           <span className="block text-sm font-medium text-slate-700 mb-1">
-            ភេទ <span className="text-rose-600">*</span>
+            {t.genderLabel} <span className="text-rose-600">*</span>
           </span>
-          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="ភេទ">
+          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={t.genderLabel}>
             <button
               type="button"
               role="radio"
@@ -159,7 +179,7 @@ export function AttendanceForm({
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              ប្រុស
+              {t.maleLabel}
             </button>
             <button
               type="button"
@@ -172,14 +192,14 @@ export function AttendanceForm({
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              ស្រី
+              {t.femaleLabel}
             </button>
           </div>
         </div>
 
         <div>
           <label htmlFor="participantRole" className="block text-sm font-medium text-slate-700 mb-1">
-            តួនាទី ឬមុខរបរ <span className="text-rose-600">*</span>
+            {t.roleLabel} <span className="text-rose-600">*</span>
           </label>
           <div className="relative">
             <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -192,7 +212,7 @@ export function AttendanceForm({
               maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              placeholder="ឧទាហរណ៍៖ ប្រធានផ្នែក / គ្រូបង្រៀន"
+              placeholder={t.rolePlaceholder}
               className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
             />
           </div>
@@ -200,7 +220,7 @@ export function AttendanceForm({
 
         <div>
           <label htmlFor="participantPhone" className="block text-sm font-medium text-slate-700 mb-1">
-            លេខទូរស័ព្ទ <span className="text-rose-600">*</span>
+            {t.phoneLabel} <span className="text-rose-600">*</span>
           </label>
           <div className="relative">
             <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -213,7 +233,7 @@ export function AttendanceForm({
               maxLength={BLUEPRINT_LIMITS.PHONE_MAX}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="ឧទាហរណ៍៖ 012 345 678"
+              placeholder={t.phonePlaceholder}
               className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
             />
           </div>
@@ -221,10 +241,12 @@ export function AttendanceForm({
 
         <SignaturePad
           ref={sigPadRef}
-          label="ហត្ថលេខាឌីជីថល"
+          label={t.signatureLabel}
+          language={language}
           required
           heightClass="h-32"
           testId="participant-signature-canvas"
+          onNotify={onNotify}
         />
 
         <button
@@ -233,7 +255,7 @@ export function AttendanceForm({
           className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium text-sm rounded-lg flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
         >
           <CheckCircle2 className="w-4 h-4" />
-          <span>{submitting ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកវត្តមាន'}</span>
+          <span>{submitting ? t.savingBtn : t.saveAttendanceBtn}</span>
         </button>
       </form>
     </section>

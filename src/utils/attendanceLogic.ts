@@ -1,12 +1,15 @@
 import type {
+  AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
   AttendanceStats,
   Gender,
   GenderFilter,
   RoleSummary,
+  SessionListItem,
   SessionMeta,
 } from '../types/attendance';
+import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
 
 // Synchronized verbatim with firebase-blueprint.json
 export const BLUEPRINT_LIMITS = {
@@ -23,6 +26,12 @@ export const BLUEPRINT_LIMITS = {
   PHONE_MAX: 30,
   SIGNATURE_MAX: 150000,
   REPORT_MAX: 5000,
+  INSTITUTION_MAX: 500,
+  LOCATION_MAX: 300,
+  REFERENCE_MAX: 300,
+  SECTION_MAX: 2000,
+  PROCESS_MAX: 4000,
+  SHORT_LABEL_MAX: 200,
   PHOTO_DATA_MAX: 450000,
   CAPTION_MAX: 200,
 } as const;
@@ -42,8 +51,74 @@ export const KHMER_MONTHS = [
   'ធ្នូ',
 ] as const;
 
+const KHMER_DIGITS = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'] as const;
+
+export function toKhmerDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => KHMER_DIGITS[Number(d)] ?? d);
+}
+
+export const ENGLISH_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
 export function getDefaultKhmerDate(date: Date = new Date()): string {
   return `ថ្ងៃទី${date.getDate()} ខែ${KHMER_MONTHS[date.getMonth()]} ឆ្នាំ${date.getFullYear()}`;
+}
+
+export function getDefaultEnglishDate(date: Date = new Date()): string {
+  return `${ENGLISH_MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
+}
+
+const KHMER_DATE_PATTERN = /^ថ្ងៃទី\s*([0-9០-៩]+)\s+ខែ([^\s]+)\s+ឆ្នាំ\s*([0-9០-៩]+)$/;
+const ENGLISH_DATE_PATTERN = /^([A-Za-z]+)\s+([0-9]{1,2}),\s*([0-9]{4})$/;
+
+function toAsciiDigits(value: string): string {
+  return value.replace(/[០-៩]/g, (ch) => {
+    const idx = KHMER_DIGITS.indexOf(ch as (typeof KHMER_DIGITS)[number]);
+    return idx >= 0 ? String(idx) : ch;
+  });
+}
+
+export function formatReportDateForLanguage(dateStr: string, language: AppLanguage): string {
+  const trimmed = dateStr.trim();
+  if (!trimmed) {
+    return language === 'en' ? getDefaultEnglishDate() : getDefaultKhmerDate();
+  }
+  if (language === 'en') {
+    const kmMatch = trimmed.match(KHMER_DATE_PATTERN);
+    if (kmMatch) {
+      const day = Number(toAsciiDigits(kmMatch[1]));
+      const monthIdx = KHMER_MONTHS.indexOf(kmMatch[2] as (typeof KHMER_MONTHS)[number]);
+      const year = toAsciiDigits(kmMatch[3]);
+      if (monthIdx >= 0 && !Number.isNaN(day) && year) {
+        return `${ENGLISH_MONTHS[monthIdx]} ${day}, ${year}`;
+      }
+    }
+    return trimmed;
+  }
+  const enMatch = trimmed.match(ENGLISH_DATE_PATTERN);
+  if (enMatch) {
+    const monthIdx = ENGLISH_MONTHS.findIndex(
+      (m) => m.toLowerCase() === enMatch[1].toLowerCase()
+    );
+    const day = Number(enMatch[2]);
+    const year = enMatch[3];
+    if (monthIdx >= 0 && !Number.isNaN(day) && year) {
+      return `ថ្ងៃទី${day} ខែ${KHMER_MONTHS[monthIdx]} ឆ្នាំ${year}`;
+    }
+  }
+  return trimmed;
 }
 
 export function isValidBlueprintId(id: string): boolean {
@@ -70,58 +145,388 @@ export interface ValidationResult {
   error?: string;
 }
 
-export function validateAttendanceInput(input: {
-  fullName: string;
-  gender: Gender;
-  role: string;
-  phone: string;
-  signature: string;
-}): ValidationResult {
+export function validateAttendanceInput(
+  input: {
+    fullName: string;
+    gender: Gender;
+    role: string;
+    phone: string;
+    signature: string;
+  },
+  language: AppLanguage = 'km'
+): ValidationResult {
+  const isEn = language === 'en';
   const fullName = input.fullName.trim();
   const role = input.role.trim();
   const phone = input.phone.trim();
 
   if (!fullName) {
-    return { valid: false, error: 'សូមបញ្ចូលឈ្មោះពេញ!' };
+    return { valid: false, error: isEn ? 'Please enter full name!' : 'សូមបញ្ចូលឈ្មោះពេញ!' };
   }
   if (fullName.length > BLUEPRINT_LIMITS.NAME_MAX) {
-    return { valid: false, error: `ឈ្មោះពេញមិនត្រូវលើស ${BLUEPRINT_LIMITS.NAME_MAX} តួអក្សរទេ!` };
+    return {
+      valid: false,
+      error: isEn
+        ? `Full name cannot exceed ${BLUEPRINT_LIMITS.NAME_MAX} characters!`
+        : `ឈ្មោះពេញមិនត្រូវលើស ${BLUEPRINT_LIMITS.NAME_MAX} តួអក្សរទេ!`,
+    };
   }
   if (input.gender !== 'ប្រុស' && input.gender !== 'ស្រី') {
-    return { valid: false, error: 'សូមជ្រើសរើសភេទឱ្យបានត្រឹមត្រូវ!' };
+    return {
+      valid: false,
+      error: isEn ? 'Please select a valid gender!' : 'សូមជ្រើសរើសភេទឱ្យបានត្រឹមត្រូវ!',
+    };
   }
   if (!role) {
-    return { valid: false, error: 'សូមបញ្ចូលតួនាទី ឬមុខរបរ!' };
+    return {
+      valid: false,
+      error: isEn ? 'Please enter role or occupation!' : 'សូមបញ្ចូលតួនាទី ឬមុខរបរ!',
+    };
   }
   if (role.length > BLUEPRINT_LIMITS.ROLE_MAX) {
-    return { valid: false, error: `តួនាទីមិនត្រូវលើស ${BLUEPRINT_LIMITS.ROLE_MAX} តួអក្សរទេ!` };
+    return {
+      valid: false,
+      error: isEn
+        ? `Role cannot exceed ${BLUEPRINT_LIMITS.ROLE_MAX} characters!`
+        : `តួនាទីមិនត្រូវលើស ${BLUEPRINT_LIMITS.ROLE_MAX} តួអក្សរទេ!`,
+    };
   }
   if (!phone) {
-    return { valid: false, error: 'សូមបញ្ចូលលេខទូរស័ព្ទ!' };
+    return {
+      valid: false,
+      error: isEn ? 'Please enter phone number!' : 'សូមបញ្ចូលលេខទូរស័ព្ទ!',
+    };
   }
   if (phone.length > BLUEPRINT_LIMITS.PHONE_MAX) {
-    return { valid: false, error: `លេខទូរស័ព្ទមិនត្រូវលើស ${BLUEPRINT_LIMITS.PHONE_MAX} តួអក្សរទេ!` };
+    return {
+      valid: false,
+      error: isEn
+        ? `Phone number cannot exceed ${BLUEPRINT_LIMITS.PHONE_MAX} characters!`
+        : `លេខទូរស័ព្ទមិនត្រូវលើស ${BLUEPRINT_LIMITS.PHONE_MAX} តួអក្សរទេ!`,
+    };
   }
   if (!input.signature || input.signature.trim().length === 0) {
-    return { valid: false, error: 'សូមគូសហត្ថលេខាឌីជីថលជាមុនសិន!' };
+    return {
+      valid: false,
+      error: isEn
+        ? 'Please draw your digital signature first!'
+        : 'សូមគូសហត្ថលេខាឌីជីថលជាមុនសិន!',
+    };
   }
   if (input.signature.length > BLUEPRINT_LIMITS.SIGNATURE_MAX) {
-    return { valid: false, error: 'ទំហំហត្ថលេខាធំពេក សូមគូសម្តងទៀត!' };
+    return {
+      valid: false,
+      error: isEn
+        ? 'Signature image is too large, please sign again!'
+        : 'ទំហំហត្ថលេខាធំពេក សូមគូសម្តងទៀត!',
+    };
   }
   return { valid: true };
 }
 
+export const ADMIN_EMAIL = 'nday7887@gmail.com';
+
+export function canViewFullOrganizerWorkspace(params: {
+  isSignedInVerified: boolean;
+  userUid?: string | null;
+  userEmail?: string | null;
+  isAdminUser?: boolean;
+  sessionOwnerId: string;
+  enteredViaParticipantLink: boolean;
+}): boolean {
+  const isAdmin =
+    Boolean(params.isAdminUser) ||
+    (params.isSignedInVerified && params.userEmail === ADMIN_EMAIL);
+  if (isAdmin) return true;
+
+  if (
+    params.isSignedInVerified &&
+    params.userUid &&
+    (params.userUid === params.sessionOwnerId || params.sessionOwnerId === 'local')
+  ) {
+    return true;
+  }
+
+  if (params.enteredViaParticipantLink) return false;
+  if (params.sessionOwnerId && params.sessionOwnerId !== 'local') return false;
+  return true;
+}
+
 export function sanitizeSessionMetaForSave(meta: SessionMeta): SessionMeta {
-  const safeTitle = meta.title.trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX) || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
+  const safeTitle =
+    (meta.title || '').trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX) ||
+    'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
   return {
     ...meta,
     title: safeTitle,
-    date: meta.date.slice(0, BLUEPRINT_LIMITS.DATE_MAX),
-    organizerName: meta.organizerName.slice(0, BLUEPRINT_LIMITS.NAME_MAX),
-    organizerRole: meta.organizerRole.slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
-    organizerSignature: meta.organizerSignature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
-    meetingReport: meta.meetingReport.slice(0, BLUEPRINT_LIMITS.REPORT_MAX),
+    reportTitle: (meta.reportTitle || '').trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX),
+    date: (meta.date || '').slice(0, BLUEPRINT_LIMITS.DATE_MAX),
+    organizerName: (meta.organizerName || '').slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+    organizerRole: (meta.organizerRole || '').slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+    organizerSignature: (meta.organizerSignature || '').slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
+    meetingReport: (meta.meetingReport || '').slice(0, BLUEPRINT_LIMITS.REPORT_MAX),
+    institutionHeader: (meta.institutionHeader || '').slice(0, BLUEPRINT_LIMITS.INSTITUTION_MAX),
+    reportLocation: (meta.reportLocation || '').slice(0, BLUEPRINT_LIMITS.LOCATION_MAX),
+    reportReference: (meta.reportReference || '').slice(0, BLUEPRINT_LIMITS.REFERENCE_MAX),
+    reportIntro: (meta.reportIntro || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportObjectives: (meta.reportObjectives || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportProcess: (meta.reportProcess || '').slice(0, BLUEPRINT_LIMITS.PROCESS_MAX),
+    reportStrengths: (meta.reportStrengths || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportImprovements: (meta.reportImprovements || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportChallenges: (meta.reportChallenges || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportSolutions: (meta.reportSolutions || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportSuggestions: (meta.reportSuggestions || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportNextSteps: (meta.reportNextSteps || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportConclusion: (meta.reportConclusion || '').slice(0, BLUEPRINT_LIMITS.SECTION_MAX),
+    reportLunarDate: (meta.reportLunarDate || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
+    reportSolarDate: (meta.reportSolarDate || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
+    reportApprovalTitle: (meta.reportApprovalTitle || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
+    reportApprovalName: (meta.reportApprovalName || '').slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+    reportApprovalSignature: (meta.reportApprovalSignature || '').slice(
+      0,
+      BLUEPRINT_LIMITS.SIGNATURE_MAX
+    ),
+    reportReporterLabel: (meta.reportReporterLabel || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
+    isDeleted: Boolean(meta.isDeleted),
   };
+}
+
+const DEFAULT_SESSION_TITLE_KM = 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
+const DEFAULT_SESSION_TITLE_EN = 'Meeting Attendance List';
+
+function buildStaticOfficialTemplate(
+  language: AppLanguage,
+  titleText: string,
+  dateText: string,
+  locationOverride?: string
+): {
+  institutionHeader: string;
+  reportLocation: string;
+  reportReference: string;
+  reportIntro: string;
+  reportObjectives: string;
+  reportProcess: string;
+  reportStrengths: string;
+  reportImprovements: string;
+  reportChallenges: string;
+  reportSolutions: string;
+  reportSuggestions: string;
+  reportNextSteps: string;
+  reportConclusion: string;
+  reportLunarDate: string;
+  reportSolarDate: string;
+  reportApprovalTitle: string;
+  reportReporterLabel: string;
+} {
+  if (language === 'en') {
+    const loc = locationOverride?.trim() || 'At Target School Cluster Assembly Center';
+    return {
+      institutionHeader:
+        'Ministry of Education, Youth and Sport\nGeneral Department of Education\nPrimary Education Department',
+      reportLocation: loc,
+      reportReference: 'Reference Letter No. ....................................',
+      reportIntro: `${titleText} was held on ${dateText} ${loc} with the coordination and active participation of school management, facilitators, and relevant participants.`,
+      reportObjectives:
+        'Participants will gain practical skills to support priority tasks at target schools:\n- Understand clearly the operational guidelines and practical implementation steps for school management, teachers, and stakeholders\n- Identify key expected outputs for coaching and monitoring priority tasks in line with quality standards.',
+      reportProcess:
+        '❖ Day 1:\n1. Opening Ceremony of the Workshop / Meeting\n2. Welcome remarks, introductions, expectations, schedule, and ground rules\n3. Workshop objectives and core thematic presentations\n4. Day 1 wrap-up and reflection\n❖ Day 2:\n1. Review of Day 1 content and hands-on practice\n2. Data utilization and annual operational planning\n3. Summary remarks and closing ceremony.',
+      reportStrengths:
+        '- Participants attended actively, stayed engaged throughout, and respected the scheduled timetable.\n- Participants gained clear knowledge and practical skills for implementing their tasks.\n- Productive experience sharing and lively group discussions took place.',
+      reportImprovements:
+        '- Hands-on practice with digital tools was slightly slow for some participants, requiring additional guidance.\n- Time allocated for data entry practice was limited relative to the volume of content.',
+      reportChallenges:
+        '- Internet connectivity at some cluster venues was unstable, causing occasional difficulty accessing online tools.',
+      reportSolutions:
+        '- Technical staff and facilitators assisted participants directly with system usage and shared mobile hotspots during practical exercises.',
+      reportSuggestions:
+        '- Request leadership and technical units to continue regular mentoring visits and technical advisory support for target schools.',
+      reportNextSteps:
+        '- School management should organize cascade training (internal workshops) for teachers at their respective schools.\n- Finalize annual operational plans and performance agreements according to the schedule.',
+      reportConclusion:
+        'Overall, the workshop/meeting proceeded smoothly and achieved commendable outcomes. Through this capacity-building session, participants acquired clear knowledge, practical skills, and technical tools aimed at improving work quality.',
+      reportLunarDate: '',
+      reportSolarDate: `Date: ${dateText}`,
+      reportApprovalTitle: 'Management Committee',
+      reportReporterLabel: 'Prepared by',
+    };
+  }
+
+  const loc = locationOverride?.trim() || 'នៅទីតាំងប្រមូលផ្តុំនៃកម្រងសាលារៀនគោលដៅ';
+  return {
+    institutionHeader: 'ក្រសួងអប់រំ យុវជន និងកីឡា\nអគ្គនាយកដ្ឋានអប់រំ\nនាយកដ្ឋានបឋមសិក្សា',
+    reportLocation: loc,
+    reportReference: 'លិខិតឧទ្ទេសនាមលេខ ....................................។',
+    reportIntro: `${titleText} បានប្រព្រឹត្តទៅ${dateText} ${loc} ក្រោមការសម្របសម្រួល និងចូលរួមពីសំណាក់គណៈគ្រប់គ្រង អ្នកសម្របសម្រួល និងសិក្ខាកាមពាក់ព័ន្ធ។`,
+    reportObjectives:
+      'សិក្ខាកាមនឹងទទួលបានបំណិនល្អក្នុងការជួយធ្វើកិច្ចការអាទិភាព នៅតាមសាលារៀនគោលដៅ ៖\n- មានសមត្ថភាពយល់ដឹងច្បាស់អំពីខ្លឹមសារនៃសៀវភៅណែនាំប្រតិបត្តិ និងបំណិនក្នុងការអនុវត្តកិច្ចការអាទិភាពរបស់គណៈគ្រប់គ្រងសាលា គ្រូបង្រៀន និងអ្នកពាក់ព័ន្ធ\n- កំណត់បានអំពីលទ្ធផលរំពឹងទុកជាគន្លឹះៗ សម្រាប់ការបង្វឹកកិច្ចការអាទិភាព ដើម្បីឆ្លើយតបតាមស្តង់ដា។',
+    reportProcess:
+      '❖ នៅថ្ងៃទី១ ៖\n1. ពិធីបើកវគ្គសិក្ខាសាលា / កិច្ចប្រជុំ\n2. មតិស្វាគមន៍ និងការណែនាំខ្លួន ការរំពឹងទុក ពេលវេលា និងគោលការណ៍វគ្គ\n3. គោលបំណងនៃវគ្គសិក្ខាសាលា និងបទបង្ហាញខ្លឹមសារគោល\n4. បូកសរុប និងឆ្លុះបញ្ចាំងថ្ងៃទី១\n❖ នៅថ្ងៃទី២ ៖\n1. រំឭកខ្លឹមសារថ្ងៃទី១ និងអនុវត្តជាក់ស្តែង\n2. ការប្រើប្រាស់ទិន្នន័យ និងផែនការប្រតិបត្តិប្រចាំឆ្នាំ\n3. មតិបូកសរុប និងបិទកម្មវិធី។',
+    reportStrengths:
+      '- សិក្ខាកាមបានចូលរួមយ៉ាងសកម្ម ពេញលេញ និងគោរពពេលវេលាបានល្អតាមកម្មវិធីដែលបានគ្រោងទុក។\n- សិក្ខាកាមទទួលបានចំណេះដឹង និងបំណិនច្បាស់លាស់ក្នុងការអនុវត្តការងារ។\n- មានការផ្លាស់ប្តូរបទពិសោធន៍ និងពិភាក្សាក្រុមយ៉ាងផុលផុស។',
+    reportImprovements:
+      '- ការអនុវត្តជាក់ស្តែងលើប្រព័ន្ធឌីជីថលសម្រាប់សិក្ខាកាមមួយចំនួននៅមានភាពយឺតយ៉ាវបន្តិច ទាមទារការជួយជ្រោមជ្រែងបន្ថែម។\n- ពេលវេលាសម្រាប់ការហ្វឹកហាត់បញ្ចូលទិន្នន័យនៅមានកម្រិត បើធៀបនឹងបរិមាណខ្លឹមសារ។',
+    reportChallenges:
+      '- សេវាអ៊ីនធឺណិតនៅតាមទីតាំងប្រមូលផ្តុំមួយចំនួនមានភាពរអាក់រអួល ដែលធ្វើឱ្យការចូលប្រើប្រាស់ប្រព័ន្ធជួបការលំបាក។',
+    reportSolutions:
+      '- ក្រុមការងារបច្ចេកទេស និងគ្រូឧទ្ទេសបានជួយសម្របសម្រួលបង្ហាញពីរបៀបប្រើប្រាស់ប្រព័ន្ធ និងចែករំលែកបណ្តាញអ៊ីនធឺណិតបន្ថែមក្នុងពេលហ្វឹកហាត់។',
+    reportSuggestions:
+      '- ស្នើសុំឱ្យថ្នាក់ដឹកនាំ និងអង្គភាពជំនាញបន្តចុះគាំទ្រ និងផ្តល់ប្រឹក្សាបច្ចេកទេសដល់សាលារៀនជាប្រចាំ។',
+    reportNextSteps:
+      '- គណៈគ្រប់គ្រងត្រូវរៀបចំការបណ្តុះបណ្តាលបន្ត (សិក្ខាសាលាផ្ទៃក្នុង) ជូនដល់លោកគ្រូ អ្នកគ្រូនៅតាមអង្គភាពរបស់ខ្លួន។\n- រៀបចំផែនការប្រតិបត្តិប្រចាំឆ្នាំ និងកិច្ចព្រមព្រៀងលទ្ធផលការងារឱ្យបានរួចរាល់តាមកាលកំណត់។',
+    reportConclusion:
+      'ជារួម វគ្គសិក្ខាសាលាបានប្រព្រឹត្តទៅដោយរលូន និងទទួលបានលទ្ធផលគួរជាទីមោទនៈ។ តាមរយៈវគ្គបណ្តុះបណ្តាលនេះ អ្នកចូលរួមទទួលបាននូវចំណេះដឹង ជំនាញ និងឧបករណ៍បច្ចេកទេសច្បាស់លាស់ សំដៅលើកកម្ពស់គុណភាពការងារឱ្យកាន់តែប្រសើរឡើង។',
+    reportLunarDate: 'ថ្ងៃ............... ខែ......... ឆ្នាំមមី អដ្ឋស័ក ព.ស.២៥៧០',
+    reportSolarDate: `..............., ត្រូវនឹង${dateText}`,
+    reportApprovalTitle: 'គណៈគ្រប់គ្រងវគ្គ',
+    reportReporterLabel: 'អ្នកធ្វើរបាយការណ៍',
+  };
+}
+
+export function createOfficialReportTemplateDefaults(
+  meta: SessionMeta,
+  language: AppLanguage = 'km'
+): Partial<SessionMeta> {
+  const isEn = language === 'en';
+  const rawTitle = (meta.reportTitle || meta.title || '').trim();
+  const titleText =
+    isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_KM)
+      ? DEFAULT_SESSION_TITLE_EN
+      : !isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_EN)
+        ? DEFAULT_SESSION_TITLE_KM
+        : rawTitle || (isEn ? 'Capacity Building Workshop...' : 'សិក្ខាសាលាអភិវឌ្ឍសមត្ថភាព...');
+  const rawDate = meta.date?.trim() || '';
+  const dateText = rawDate
+    ? formatReportDateForLanguage(rawDate, language)
+    : isEn
+      ? getDefaultEnglishDate()
+      : getDefaultKhmerDate();
+  const defaults = buildStaticOfficialTemplate(language, titleText, dateText);
+
+  const kmDateText = rawDate
+    ? formatReportDateForLanguage(rawDate, 'km')
+    : getDefaultKhmerDate();
+  const enDateText = rawDate
+    ? formatReportDateForLanguage(rawDate, 'en')
+    : getDefaultEnglishDate();
+  const kmSample = buildStaticOfficialTemplate('km', titleText, kmDateText);
+  const enSample = buildStaticOfficialTemplate('en', titleText, enDateText);
+
+  const pickOrReplaceDefault = (
+    current: string,
+    targetVal: string,
+    otherDefault: string
+  ): string => {
+    const trimmed = current.trim();
+    if (!trimmed || trimmed === otherDefault.trim()) {
+      return targetVal;
+    }
+    return trimmed;
+  };
+
+  const otherSample = isEn ? kmSample : enSample;
+
+  return {
+    institutionHeader: pickOrReplaceDefault(
+      meta.institutionHeader,
+      defaults.institutionHeader,
+      otherSample.institutionHeader
+    ),
+    reportLocation: pickOrReplaceDefault(
+      meta.reportLocation,
+      defaults.reportLocation,
+      otherSample.reportLocation
+    ),
+    reportReference: pickOrReplaceDefault(
+      meta.reportReference,
+      defaults.reportReference,
+      otherSample.reportReference
+    ),
+    reportIntro: pickOrReplaceDefault(meta.reportIntro, defaults.reportIntro, otherSample.reportIntro),
+    reportObjectives: pickOrReplaceDefault(
+      meta.reportObjectives,
+      defaults.reportObjectives,
+      otherSample.reportObjectives
+    ),
+    reportProcess: pickOrReplaceDefault(
+      meta.reportProcess,
+      defaults.reportProcess,
+      otherSample.reportProcess
+    ),
+    reportStrengths: pickOrReplaceDefault(
+      meta.reportStrengths,
+      defaults.reportStrengths,
+      otherSample.reportStrengths
+    ),
+    reportImprovements: pickOrReplaceDefault(
+      meta.reportImprovements,
+      defaults.reportImprovements,
+      otherSample.reportImprovements
+    ),
+    reportChallenges: pickOrReplaceDefault(
+      meta.reportChallenges,
+      defaults.reportChallenges,
+      otherSample.reportChallenges
+    ),
+    reportSolutions: pickOrReplaceDefault(
+      meta.reportSolutions,
+      defaults.reportSolutions,
+      otherSample.reportSolutions
+    ),
+    reportSuggestions: pickOrReplaceDefault(
+      meta.reportSuggestions,
+      defaults.reportSuggestions,
+      otherSample.reportSuggestions
+    ),
+    reportNextSteps: pickOrReplaceDefault(
+      meta.reportNextSteps,
+      defaults.reportNextSteps,
+      otherSample.reportNextSteps
+    ),
+    reportConclusion: pickOrReplaceDefault(
+      meta.reportConclusion,
+      defaults.reportConclusion,
+      otherSample.reportConclusion
+    ),
+    reportLunarDate:
+      isEn && meta.reportLunarDate.trim() === kmSample.reportLunarDate.trim()
+        ? ''
+        : pickOrReplaceDefault(
+            meta.reportLunarDate,
+            defaults.reportLunarDate,
+            otherSample.reportLunarDate
+          ),
+    reportSolarDate: pickOrReplaceDefault(
+      meta.reportSolarDate,
+      defaults.reportSolarDate,
+      otherSample.reportSolarDate
+    ),
+    reportApprovalTitle: pickOrReplaceDefault(
+      meta.reportApprovalTitle,
+      defaults.reportApprovalTitle,
+      otherSample.reportApprovalTitle
+    ),
+    reportReporterLabel: pickOrReplaceDefault(
+      meta.reportReporterLabel,
+      defaults.reportReporterLabel,
+      otherSample.reportReporterLabel
+    ),
+  };
+}
+
+export function hasStructuredReportContent(meta: SessionMeta): boolean {
+  return Boolean(
+    meta.meetingReport.trim() ||
+      meta.reportIntro.trim() ||
+      meta.reportObjectives.trim() ||
+      meta.reportProcess.trim() ||
+      meta.reportStrengths.trim() ||
+      meta.reportImprovements.trim() ||
+      meta.reportChallenges.trim() ||
+      meta.reportSolutions.trim() ||
+      meta.reportSuggestions.trim() ||
+      meta.reportNextSteps.trim() ||
+      meta.reportConclusion.trim()
+  );
 }
 
 export function calculateAttendanceStats(entries: readonly AttendanceEntry[]): AttendanceStats {
@@ -194,6 +599,24 @@ export function filterAttendanceEntries(
   });
 }
 
+export function filterSavedSessions(
+  sessions: readonly SessionListItem[],
+  searchQuery: string,
+  showTrash: boolean
+): SessionListItem[] {
+  const q = searchQuery.trim().toLowerCase();
+  return sessions.filter((item) => {
+    const itemDeleted = Boolean(item.isDeleted);
+    if (itemDeleted !== showTrash) return false;
+    if (!q) return true;
+    return (
+      (item.title || '').toLowerCase().includes(q) ||
+      (item.date || '').toLowerCase().includes(q) ||
+      item.id.toLowerCase().includes(q)
+    );
+  });
+}
+
 export function buildParticipantShareUrl(
   baseHref: string,
   params: {
@@ -231,135 +654,497 @@ export function getFileDateSuffix(date: Date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function formatLinesAsHtmlParagraphs(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  return trimmed
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const escaped = escapeHtmlText(line);
+      if (line.startsWith('❖')) {
+        return `<p style="margin: 6px 0 3px 16px; font-weight: bold;">${escaped}</p>`;
+      }
+      if (line.startsWith('-') || line.startsWith('−')) {
+        return `<p style="margin: 2px 0 2px 24px;">${escaped}</p>`;
+      }
+      if (/^[0-9០-៩]+\./.test(line)) {
+        return `<p style="margin: 2px 0 2px 32px;">${escaped}</p>`;
+      }
+      return `<p style="margin: 3px 0; text-indent: 24px;">${escaped}</p>`;
+    })
+    .join('');
+}
+
+export interface ResolvedReportContent {
+  institutionLines: string[];
+  title: string;
+  date: string;
+  reportLocation: string;
+  reportReference: string;
+  reportIntro: string;
+  meetingReport: string;
+  reportObjectives: string;
+  reportProcess: string;
+  reportStrengths: string;
+  reportImprovements: string;
+  reportChallenges: string;
+  reportSolutions: string;
+  reportSuggestions: string;
+  reportNextSteps: string;
+  reportConclusion: string;
+  reportLunarDate: string;
+  reportSolarDate: string;
+  reportApprovalTitle: string;
+  reportApprovalName: string;
+  reportReporterLabel: string;
+  organizerName: string;
+  organizerRole: string;
+}
+
+export function resolveReportViewData(
+  meta: SessionMeta,
+  language: AppLanguage = 'km'
+): ResolvedReportContent {
+  const isEn = language === 'en';
+  const rawTitle = (meta.reportTitle || meta.title || '').trim();
+  const title =
+    isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_KM)
+      ? DEFAULT_SESSION_TITLE_EN
+      : !isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_EN)
+        ? DEFAULT_SESSION_TITLE_KM
+        : rawTitle || (isEn ? DEFAULT_SESSION_TITLE_EN : DEFAULT_SESSION_TITLE_KM);
+
+  const rawDate = meta.date.trim();
+  const date = rawDate ? formatReportDateForLanguage(rawDate, language) : '';
+
+  // Compare against static templates in the opposite language so standard template sections switch cleanly
+  const kmTitleSample = rawTitle || DEFAULT_SESSION_TITLE_KM;
+  const kmDateSample = rawDate ? formatReportDateForLanguage(rawDate, 'km') : getDefaultKhmerDate();
+  const enTitleSample =
+    !rawTitle || rawTitle === DEFAULT_SESSION_TITLE_KM ? DEFAULT_SESSION_TITLE_EN : rawTitle;
+  const enDateSample = rawDate ? formatReportDateForLanguage(rawDate, 'en') : getDefaultEnglishDate();
+
+  const kmTpl = buildStaticOfficialTemplate('km', kmTitleSample, kmDateSample, meta.reportLocation);
+  const enTpl = buildStaticOfficialTemplate('en', enTitleSample, enDateSample, meta.reportLocation);
+  const targetTpl = isEn ? enTpl : kmTpl;
+  const sourceTpl = isEn ? kmTpl : enTpl;
+
+  const mapIfDefault = (raw: string, targetDefault: string, sourceDefault: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed === sourceDefault.trim()) return targetDefault;
+    return trimmed;
+  };
+
+  const instRaw = meta.institutionHeader.trim();
+  const instSource =
+    !instRaw || instRaw === sourceTpl.institutionHeader.trim()
+      ? targetTpl.institutionHeader
+      : instRaw;
+  const institutionLines = instSource
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const kmLocDefault = 'នៅទីតាំងប្រមូលផ្តុំនៃកម្រងសាលារៀនគោលដៅ';
+  const enLocDefault = 'At Target School Cluster Assembly Center';
+  const rawLoc = meta.reportLocation.trim();
+  const reportLocation =
+    isEn && rawLoc === kmLocDefault
+      ? enLocDefault
+      : !isEn && rawLoc === enLocDefault
+        ? kmLocDefault
+        : rawLoc;
+
+  const kmIntroExact = buildStaticOfficialTemplate('km', kmTitleSample, kmDateSample).reportIntro;
+  const enIntroExact = buildStaticOfficialTemplate('en', enTitleSample, enDateSample).reportIntro;
+  const rawIntro = meta.reportIntro.trim();
+  const reportIntro =
+    isEn && rawIntro === kmIntroExact
+      ? enIntroExact
+      : !isEn && rawIntro === enIntroExact
+        ? kmIntroExact
+        : rawIntro;
+
+  const orgName = meta.organizerName.trim();
+  const orgRole = meta.organizerRole.trim()
+    ? getLocalizedRoleLabel(meta.organizerRole, language)
+    : '';
+
+  const lunarRaw = meta.reportLunarDate.trim();
+  const reportLunarDate = isEn
+    ? lunarRaw === kmTpl.reportLunarDate.trim()
+      ? ''
+      : lunarRaw
+    : lunarRaw || 'ថ្ងៃ............... ខែ......... ឆ្នាំ...... ព.ស.២៥៧០';
+
+  const solarRaw = meta.reportSolarDate.trim();
+  const reportSolarDate =
+    !solarRaw ||
+    solarRaw === sourceTpl.reportSolarDate.trim() ||
+    solarRaw === targetTpl.reportSolarDate.trim()
+      ? isEn
+        ? date || 'Date: ..........................'
+        : `..............., ត្រូវនឹង${date || 'ថ្ងៃទី...... ខែ...... ឆ្នាំ២០២៦'}`
+      : solarRaw;
+
+  const reportApprovalTitle =
+    mapIfDefault(
+      meta.reportApprovalTitle,
+      targetTpl.reportApprovalTitle,
+      sourceTpl.reportApprovalTitle
+    ) || (isEn ? 'Management Committee' : 'គណៈគ្រប់គ្រងវគ្គ');
+
+  const rawReporter = meta.reportReporterLabel.trim();
+  const mappedReporter = mapIfDefault(
+    rawReporter,
+    targetTpl.reportReporterLabel,
+    sourceTpl.reportReporterLabel
+  );
+  const reportReporterLabel =
+    mappedReporter ||
+    (isEn
+      ? orgRole
+        ? `Prepared by (${orgRole})`
+        : 'Prepared by'
+      : orgRole
+        ? `អ្នកធ្វើរបាយការណ៍ (${orgRole})`
+        : 'អ្នកធ្វើរបាយការណ៍');
+
+  return {
+    institutionLines,
+    title,
+    date,
+    reportLocation,
+    reportReference: mapIfDefault(
+      meta.reportReference,
+      targetTpl.reportReference,
+      sourceTpl.reportReference
+    ),
+    reportIntro,
+    meetingReport: meta.meetingReport.trim(),
+    reportObjectives: mapIfDefault(
+      meta.reportObjectives,
+      targetTpl.reportObjectives,
+      sourceTpl.reportObjectives
+    ),
+    reportProcess: mapIfDefault(meta.reportProcess, targetTpl.reportProcess, sourceTpl.reportProcess),
+    reportStrengths: mapIfDefault(
+      meta.reportStrengths,
+      targetTpl.reportStrengths,
+      sourceTpl.reportStrengths
+    ),
+    reportImprovements: mapIfDefault(
+      meta.reportImprovements,
+      targetTpl.reportImprovements,
+      sourceTpl.reportImprovements
+    ),
+    reportChallenges: mapIfDefault(
+      meta.reportChallenges,
+      targetTpl.reportChallenges,
+      sourceTpl.reportChallenges
+    ),
+    reportSolutions: mapIfDefault(
+      meta.reportSolutions,
+      targetTpl.reportSolutions,
+      sourceTpl.reportSolutions
+    ),
+    reportSuggestions: mapIfDefault(
+      meta.reportSuggestions,
+      targetTpl.reportSuggestions,
+      sourceTpl.reportSuggestions
+    ),
+    reportNextSteps: mapIfDefault(
+      meta.reportNextSteps,
+      targetTpl.reportNextSteps,
+      sourceTpl.reportNextSteps
+    ),
+    reportConclusion: mapIfDefault(
+      meta.reportConclusion,
+      targetTpl.reportConclusion,
+      sourceTpl.reportConclusion
+    ),
+    reportLunarDate,
+    reportSolarDate,
+    reportApprovalTitle,
+    reportApprovalName: (meta.reportApprovalName || '').trim(),
+    reportReporterLabel,
+    organizerName: orgName,
+    organizerRole: orgRole,
+  };
+}
+
 export function buildWordExportHtml(params: {
   meta: SessionMeta;
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
+  language?: AppLanguage;
 }): string {
-  const { meta, entries, photos } = params;
+  const { meta, entries, photos, language = 'km' } = params;
+  const isEnglish = language === 'en';
+  const resolved = resolveReportViewData(meta, language);
+
   const stats = calculateAttendanceStats(entries);
   const roleSummaries = calculateRoleSummaries(entries);
-  const title = meta.title || 'បញ្ជីវត្តមាន';
-  const dateStr = meta.date || '';
+
+  const orgSigHtml = meta.organizerSignature
+    ? `<div style="margin: 4px 0;"><img src="${meta.organizerSignature}" style="display: block; margin: 0 auto; max-height: 58px; width: auto;" /></div>`
+    : `<div style="height: 48px;"></div>`;
+
+  const approvalSigHtml = meta.reportApprovalSignature
+    ? `<div style="margin: 4px 0;"><img src="${meta.reportApprovalSignature}" style="display: block; margin: 0 auto; max-height: 58px; width: auto;" /></div>`
+    : `<div style="height: 52px;"></div>`;
+
+  const formatNum = (val: number) => (isEnglish ? String(val) : toKhmerDigits(val));
+
+  const bodyFont = isEnglish
+    ? "'Times New Roman', 'Battambang', Arial, sans-serif"
+    : "'Khmer OS Battambang', 'Battambang', 'Kantumruy Pro', sans-serif";
+  const headingFont = isEnglish
+    ? "'Times New Roman', Georgia, serif"
+    : "'Khmer OS Muol Light', 'Moul', serif";
+
+  const compositionLinesHtml =
+    roleSummaries.length > 0
+      ? roleSummaries
+          .map((r) => {
+            const label = getLocalizedRoleLabel(r.role, language);
+            return `
+          <tr>
+            <td style="padding: 2px 8px 2px 24px;">− ${escapeHtmlText(label)}</td>
+            <td style="padding: 2px 12px; width: 120px;">${isEnglish ? `Total ${formatNum(r.total)}` : `សរុប ${formatNum(r.total)}នាក់`}</td>
+            <td style="padding: 2px 8px; width: 110px;">${isEnglish ? `Female ${formatNum(r.female)}` : `ស្រី ${formatNum(r.female)}នាក់`}</td>
+          </tr>`;
+          })
+          .join('')
+      : `<tr><td colspan="3" style="padding: 2px 24px; color: #64748b;">${
+          isEnglish ? 'No participant composition data recorded yet' : 'មិនទាន់មានទិន្នន័យសមាសភាពចូលរួម'
+        }</td></tr>`;
+
+  const hasStructured = hasStructuredReportContent(meta);
+
+  let officialReportSectionHtml = '';
+  if (hasStructured) {
+    const sections: string[] = [];
+    if (resolved.reportReference) {
+      sections.push(
+        `<p style="margin: 6px 0;"><strong>${isEnglish ? 'Reference:' : 'យោង៖'}</strong> ${escapeHtmlText(resolved.reportReference)}</p>`
+      );
+    }
+    if (resolved.reportIntro) {
+      sections.push(formatLinesAsHtmlParagraphs(resolved.reportIntro));
+    } else if (resolved.meetingReport && !resolved.reportObjectives) {
+      sections.push(formatLinesAsHtmlParagraphs(resolved.meetingReport));
+    }
+
+    if (resolved.reportObjectives) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'I. Objectives:' : 'I. គោលបំណង៖'}</p>${formatLinesAsHtmlParagraphs(resolved.reportObjectives)}`
+      );
+    }
+
+    sections.push(`
+      <p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម'}</p>
+      <table style="width: 100%; border-collapse: collapse; font-family: ${bodyFont}; font-size: 10pt;">
+        <tbody>
+          ${compositionLinesHtml}
+          <tr>
+            <td style="padding: 4px 12px 2px 0; text-align: right; font-weight: bold;">${isEnglish ? 'Grand Total' : 'សរុបរួម'}</td>
+            <td style="padding: 4px 12px; font-weight: bold;">${isEnglish ? `${formatNum(stats.total)} participants` : `${formatNum(stats.total)}នាក់`}</td>
+            <td style="padding: 4px 8px; font-weight: bold;">${isEnglish ? `Female ${formatNum(stats.female)}` : `ស្រី ${formatNum(stats.female)}នាក់`}</td>
+          </tr>
+        </tbody>
+      </table>
+    `);
+
+    if (resolved.reportProcess) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'III. Workshop / Meeting Process' : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportProcess)}`
+      );
+    }
+
+    if (resolved.reportStrengths || resolved.reportImprovements) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'IV. Achievements' : 'IV. លទ្ធផលសម្រេចបាន'}</p>`
+      );
+      if (resolved.reportStrengths) {
+        sections.push(
+          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${isEnglish ? '1. Strengths' : '១. ចំណុចល្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportStrengths)}`
+        );
+      }
+      if (resolved.reportImprovements) {
+        sections.push(
+          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${isEnglish ? '2. Areas for Improvement' : '២. ចំណុចកែលម្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportImprovements)}`
+        );
+      }
+    }
+
+    if (resolved.reportChallenges) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'V. Challenges / Remaining Issues' : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportChallenges)}`
+      );
+    }
+    if (resolved.reportSolutions) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSolutions)}`
+      );
+    }
+    if (resolved.reportSuggestions) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VII. Suggestions' : 'VII. សំណូមពរ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSuggestions)}`
+      );
+    }
+    if (resolved.reportNextSteps) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportNextSteps)}`
+      );
+    }
+    if (resolved.reportConclusion) {
+      sections.push(
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន'}</p>${formatLinesAsHtmlParagraphs(resolved.reportConclusion)}`
+      );
+    }
+
+    officialReportSectionHtml = `
+      <div style="text-align: center; margin-bottom: 4px;">
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${isEnglish ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}</p>
+        <p style="font-family: ${headingFont}; font-size: ${isEnglish ? '12pt' : '11pt'}; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 2px 0 0 0;">${isEnglish ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}</p>
+      </div>
+      <div style="text-align: left; margin-bottom: 10px; font-family: ${headingFont}; font-size: 11pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} line-height: 1.55;">
+        ${resolved.institutionLines.map((line) => `<p style="margin: 0;">${escapeHtmlText(line)}</p>`).join('')}
+      </div>
+      <div style="text-align: center; margin-bottom: 10px; font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} line-height: 1.6;">
+        <p style="margin: 0 0 4px 0;">${isEnglish ? 'REPORT' : 'របាយការណ៍'}</p>
+        <p style="margin: 0 0 2px 0;">${escapeHtmlText(resolved.title)}</p>
+        ${resolved.date ? `<p style="margin: 0;">${escapeHtmlText(resolved.date)}</p>` : ''}
+        ${resolved.reportLocation ? `<p style="margin: 2px 0 0 0;">${escapeHtmlText(resolved.reportLocation)}</p>` : ''}
+      </div>
+      <div style="font-family: ${bodyFont}; font-size: 10pt; line-height: 1.65;">
+        ${sections.join('')}
+      </div>
+      <table style="width: 100%; margin-top: 22px; border: none; font-family: ${bodyFont}; font-size: 10pt;">
+        <tr>
+          <td style="width: 45%; text-align: center; vertical-align: top; padding-top: 24px;">
+            <p style="margin: 0; font-weight: bold;">${isEnglish ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}</p>
+            <p style="margin: 2px 0 0 0; font-weight: bold;">${escapeHtmlText(resolved.reportApprovalTitle)}</p>
+            ${approvalSigHtml}
+            <p style="margin: 0; font-weight: bold;">${resolved.reportApprovalName ? escapeHtmlText(resolved.reportApprovalName) : '..........................................'}</p>
+          </td>
+          <td style="width: 55%; text-align: center; vertical-align: top;">
+            ${resolved.reportLunarDate ? `<p style="margin: 0;">${escapeHtmlText(resolved.reportLunarDate)}</p>` : ''}
+            <p style="margin: 2px 0 4px 0;">${escapeHtmlText(resolved.reportSolarDate)}</p>
+            <p style="margin: 0; font-weight: bold;">${escapeHtmlText(resolved.reportReporterLabel)}</p>
+            ${orgSigHtml}
+            <p style="margin: 0; font-weight: bold;">${resolved.organizerName ? escapeHtmlText(resolved.organizerName) : '..........................................'}</p>
+          </td>
+        </tr>
+      </table>
+      <br clear="all" style="page-break-before: always;" />
+    `;
+  }
+
+  let photosAppendixHtml = '';
+  if (photos.length > 0) {
+    let photoRows = '';
+    for (let i = 0; i < photos.length; i += 2) {
+      const p1 = photos[i];
+      const p2 = photos[i + 1];
+      const cap1 = p1.caption;
+      const cap2 = p2 ? p2.caption : '';
+      photoRows += `
+        <tr>
+          <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #334155;">
+            <img src="${p1.dataUrl}" width="265" height="190" style="display: block; margin: 0 auto 4px auto;" />
+            ${cap1 ? `<p style="margin: 0; font-family: ${bodyFont}; font-size: 10pt; color: #334155;">${escapeHtmlText(cap1)}</p>` : ''}
+          </td>
+          <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #334155;">
+            ${
+              p2
+                ? `<img src="${p2.dataUrl}" width="265" height="190" style="display: block; margin: 0 auto 4px auto;" />
+                   ${cap2 ? `<p style="margin: 0; font-family: ${bodyFont}; font-size: 10pt; color: #334155;">${escapeHtmlText(cap2)}</p>` : ''}`
+                : ''
+            }
+          </td>
+        </tr>
+      `;
+    }
+    photosAppendixHtml = `
+      <div style="text-align: center; margin-bottom: 10px;">
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${isEnglish ? 'APPENDIX' : 'ឧបសម្ព័ន្ធ'}</p>
+        <p style="font-family: ${headingFont}; font-size: 11pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 3px 0 0 0;">${escapeHtmlText(resolved.title)}</p>
+        <p style="font-family: ${bodyFont}; font-size: 10pt; font-weight: bold; margin: 3px 0 0 0;">${isEnglish ? 'Activity & Workshop Photographs' : 'រូបភាពដំណើរការ និងសកម្មភាព'}</p>
+      </div>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tbody>${photoRows}</tbody>
+      </table>
+      <br clear="all" style="page-break-before: always;" />
+    `;
+  }
 
   const rowsHtml = entries
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const genderLabel = getGenderDisplayLabel(item.gender, language);
+      const roleLabel = getLocalizedRoleLabel(item.role, language);
+      return `
       <tr>
-        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${idx + 1}</td>
+        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${formatNum(idx + 1)}</td>
         <td style="border: 1px solid #334155; padding: 6px; font-weight: bold;">${escapeHtmlText(item.fullName)}</td>
-        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${escapeHtmlText(item.gender)}</td>
-        <td style="border: 1px solid #334155; padding: 6px;">${escapeHtmlText(item.role)}</td>
+        <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${escapeHtmlText(genderLabel)}</td>
+        <td style="border: 1px solid #334155; padding: 6px;">${escapeHtmlText(roleLabel)}</td>
         <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${escapeHtmlText(item.phone)}</td>
         <td style="border: 1px solid #334155; padding: 4px; text-align: center;">
           <img src="${item.signature}" style="display: block; margin: 0 auto; max-height: 54px; width: auto;" />
         </td>
-      </tr>
-    `
-    )
+      </tr>`;
+    })
     .join('');
 
   const roleSummaryTableHtml =
     roleSummaries.length > 0
       ? `
-      <div style="margin-top: 14px;">
-        <h3 style="font-size: 11pt; margin: 0 0 6px 0;">សរុបតាមតួនាទី និងមុខរបរ</h3>
-        <table style="width: 100%; border-collapse: collapse; font-size: 10pt;">
+      <div style="margin-top: 16px; font-family: ${bodyFont}; font-size: 10pt;">
+        <h3 style="font-size: 10pt; margin: 0 0 6px 0;">${
+          isEnglish
+            ? 'Participant Composition Summary (By Role / Occupation)'
+            : 'តារាងសមាសភាពចូលរួម (សរុបតាមតួនាទី និងមុខរបរ)'
+        }</h3>
+        <table style="width: 100%; border-collapse: collapse; font-family: ${bodyFont}; font-size: 10pt;">
           <thead>
             <tr style="background-color: #f1f5f9;">
-              <th style="border: 1px solid #334155; padding: 6px; width: 45px;">ល.រ</th>
-              <th style="border: 1px solid #334155; padding: 6px; text-align: left;">តួនាទី ឬមុខរបរ</th>
-              <th style="border: 1px solid #334155; padding: 6px; width: 85px;">ចំនួនសរុប</th>
-              <th style="border: 1px solid #334155; padding: 6px; width: 75px;">ប្រុស</th>
-              <th style="border: 1px solid #334155; padding: 6px; width: 75px;">ស្រី</th>
+              <th style="border: 1px solid #334155; padding: 6px; width: 45px;">${isEnglish ? 'No.' : 'ល.រ'}</th>
+              <th style="border: 1px solid #334155; padding: 6px; text-align: left;">${isEnglish ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}</th>
+              <th style="border: 1px solid #334155; padding: 6px; width: 85px;">${isEnglish ? 'Total' : 'សរុប'}</th>
+              <th style="border: 1px solid #334155; padding: 6px; width: 75px;">${isEnglish ? 'Male' : 'ប្រុស'}</th>
+              <th style="border: 1px solid #334155; padding: 6px; width: 75px;">${isEnglish ? 'Female' : 'ស្រី'}</th>
             </tr>
           </thead>
           <tbody>
             ${roleSummaries
-              .map(
-                (r, idx) => `
+              .map((r, idx) => {
+                const roleLabel = getLocalizedRoleLabel(r.role, language);
+                return `
               <tr>
-                <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${idx + 1}</td>
-                <td style="border: 1px solid #334155; padding: 5px;">${escapeHtmlText(r.role)}</td>
-                <td style="border: 1px solid #334155; padding: 5px; text-align: center; font-weight: bold;">${r.total} នាក់</td>
-                <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${r.male} នាក់</td>
-                <td style="border: 1px solid #334155; padding: 5px; text-align: center; font-weight: bold;">${r.female} នាក់</td>
-              </tr>`
-              )
+                <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${formatNum(idx + 1)}</td>
+                <td style="border: 1px solid #334155; padding: 5px;">${escapeHtmlText(roleLabel)}</td>
+                <td style="border: 1px solid #334155; padding: 5px; text-align: center; font-weight: bold;">${isEnglish ? formatNum(r.total) : `${formatNum(r.total)} នាក់`}</td>
+                <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${isEnglish ? formatNum(r.male) : `${formatNum(r.male)} នាក់`}</td>
+                <td style="border: 1px solid #334155; padding: 5px; text-align: center; font-weight: bold;">${isEnglish ? formatNum(r.female) : `${formatNum(r.female)} នាក់`}</td>
+              </tr>`;
+              })
               .join('')}
+            <tr style="background-color: #f8fafc; font-weight: bold;">
+              <td colspan="2" style="border: 1px solid #334155; padding: 5px; text-align: right;">${isEnglish ? 'Grand Total' : 'សរុបរួម'}</td>
+              <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${isEnglish ? formatNum(stats.total) : `${formatNum(stats.total)} នាក់`}</td>
+              <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${isEnglish ? formatNum(stats.male) : `${formatNum(stats.male)} នាក់`}</td>
+              <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${isEnglish ? formatNum(stats.female) : `${formatNum(stats.female)} នាក់`}</td>
+            </tr>
           </tbody>
         </table>
       </div>
     `
       : '';
-
-  const orgName = meta.organizerName.trim();
-  const orgRole = meta.organizerRole.trim();
-  const orgSigHtml = meta.organizerSignature
-    ? `<div style="margin: 6px 0;"><img src="${meta.organizerSignature}" style="display: block; margin: 0 auto; max-height: 60px; width: auto;" /></div>`
-    : `<div style="height: 55px;"></div>`;
-
-  const reportText = meta.meetingReport.trim();
-  let appendixHtml = '';
-
-  if (reportText || photos.length > 0) {
-    let photosTableHtml = '';
-    if (photos.length > 0) {
-      let photoRows = '';
-      for (let i = 0; i < photos.length; i += 2) {
-        const p1 = photos[i];
-        const p2 = photos[i + 1];
-        photoRows += `
-          <tr>
-            <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #cbd5e1;">
-              <img src="${p1.dataUrl}" width="260" height="185" style="display: block; margin: 0 auto 6px auto;" />
-              <p style="margin: 0; font-size: 10pt; font-style: italic; color: #334155;">${escapeHtmlText(p1.caption || `រូបភាពទី ${i + 1}`)}</p>
-            </td>
-            <td style="width: 50%; padding: 8px; text-align: center; vertical-align: top; border: 1px solid #cbd5e1;">
-              ${
-                p2
-                  ? `<img src="${p2.dataUrl}" width="260" height="185" style="display: block; margin: 0 auto 6px auto;" />
-                     <p style="margin: 0; font-size: 10pt; font-style: italic; color: #334155;">${escapeHtmlText(p2.caption || `រូបភាពទី ${i + 2}`)}</p>`
-                  : ''
-              }
-            </td>
-          </tr>
-        `;
-      }
-      photosTableHtml = `
-        <h3 style="font-size: 12pt; margin: 16px 0 8px 0;">ឧបសម្ព័ន្ធរូបភាពសកម្មភាពដំណើរប្រជុំ</h3>
-        <table style="width: 100%; border-collapse: collapse;">
-          <tbody>${photoRows}</tbody>
-        </table>
-      `;
-    }
-
-    const formattedReport = reportText
-      ? `<div style="margin-top: 10px;">
-           <h3 style="font-size: 12pt; margin: 0 0 6px 0;">របាយការណ៍សង្ខេបនៃដំណើរការប្រជុំ</h3>
-           <p style="font-size: 11pt; line-height: 1.6; white-space: pre-line; margin: 0;">${escapeHtmlText(reportText)}</p>
-         </div>`
-      : '';
-
-    appendixHtml = `
-      <br clear="all" style="page-break-before: always;" />
-      <div style="text-align: center; margin-bottom: 14px;">
-        <h2 style="font-size: 13.5pt; margin: 0;">របាយការណ៍ និងឧបសម្ព័ន្ធដំណើរប្រជុំ</h2>
-      </div>
-      ${formattedReport}
-      ${photosTableHtml}
-      <table style="width: 100%; margin-top: 24px; border: none;">
-        <tr>
-          <td style="width: 55%;"></td>
-          <td style="width: 45%; text-align: center; vertical-align: top;">
-            <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtmlText(orgRole)})` : 'អ្នករៀបចំបញ្ជីវត្តមាន'}</p>
-            ${orgSigHtml}
-            <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgName ? escapeHtmlText(orgName) : 'ហត្ថលេខា និងឈ្មោះ'}</p>
-          </td>
-        </tr>
-      </table>
-    `;
-  }
 
   return `
     <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -367,51 +1152,68 @@ export function buildWordExportHtml(params: {
           xmlns="http://www.w3.org/TR/REC-html40">
     <head>
       <meta charset="UTF-8">
-      <title>${escapeHtmlText(title)}</title>
+      <title>${escapeHtmlText(resolved.title)}</title>
       <style>
         @page { size: A4 portrait; margin: 1.5cm; }
-        body { font-family: 'Khmer OS Siemreap', 'Kantumruy Pro', Arial, sans-serif; }
+        body { font-family: ${bodyFont}; font-size: 10pt; color: #0f172a; }
       </style>
     </head>
     <body>
-      <div style="text-align: center; margin-bottom: 12px;">
-        <p style="font-family: 'Khmer OS Muol Light', 'Moul', serif; font-size: 13pt; margin: 0;">ព្រះរាជាណាចក្រកម្ពុជា</p>
-        <p style="font-family: 'Khmer OS Muol Light', 'Moul', serif; font-size: 12pt; margin: 2px 0 10px 0;">ជាតិ សាសនា ព្រះមហាក្សត្រ</p>
+      ${officialReportSectionHtml}
+      ${photosAppendixHtml}
+      <div style="text-align: center; margin-bottom: 10px;">
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${isEnglish ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}</p>
+        <p style="font-family: ${headingFont}; font-size: ${isEnglish ? '12pt' : '11pt'}; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 2px 0 8px 0;">${isEnglish ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}</p>
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0 0 4px 0;">${escapeHtmlText(resolved.title)}</p>
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${escapeHtmlText(resolved.date)}</p>
       </div>
-      <div style="text-align: center; margin-bottom: 14px;">
-        <h2 style="margin: 0 0 4px 0; font-size: 14pt;">${escapeHtmlText(title)}</h2>
-        <p style="margin: 0; font-size: 11pt; color: #475569;">${escapeHtmlText(dateStr)}</p>
-      </div>
-      <table style="width: 100%; border-collapse: collapse; font-size: 10.5pt;">
+      <table style="width: 100%; border-collapse: collapse; font-family: ${bodyFont}; font-size: 10pt;">
         <thead>
           <tr style="background-color: #e2e8f0;">
-            <th style="border: 1px solid #334155; padding: 8px; width: 45px;">ល.រ</th>
-            <th style="border: 1px solid #334155; padding: 8px;">ឈ្មោះ</th>
-            <th style="border: 1px solid #334155; padding: 8px; width: 65px;">ភេទ</th>
-            <th style="border: 1px solid #334155; padding: 8px;">តួនាទី ឬមុខរបរ</th>
-            <th style="border: 1px solid #334155; padding: 8px; width: 115px;">លេខទូរស័ព្ទ</th>
-            <th style="border: 1px solid #334155; padding: 8px; width: 130px;">ហត្ថលេខា</th>
+            <th style="border: 1px solid #334155; padding: 8px; width: 45px;">${isEnglish ? 'No.' : 'ល.រ'}</th>
+            <th style="border: 1px solid #334155; padding: 8px;">${isEnglish ? 'Full Name' : 'ឈ្មោះ'}</th>
+            <th style="border: 1px solid #334155; padding: 8px; width: 65px;">${isEnglish ? 'Gender' : 'ភេទ'}</th>
+            <th style="border: 1px solid #334155; padding: 8px;">${isEnglish ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}</th>
+            <th style="border: 1px solid #334155; padding: 8px; width: 115px;">${isEnglish ? 'Phone' : 'លេខទូរស័ព្ទ'}</th>
+            <th style="border: 1px solid #334155; padding: 8px; width: 130px;">${isEnglish ? 'Signature' : 'ហត្ថលេខា'}</th>
           </tr>
         </thead>
         <tbody>
           ${rowsHtml}
         </tbody>
       </table>
-      <p style="margin-top: 12px; font-size: 10.5pt; font-weight: bold;">
-        សរុបអ្នកចូលរួម៖ ${stats.total} នាក់ (ប្រុស៖ ${stats.male} នាក់, ស្រី៖ ${stats.female} នាក់)
+      <p style="margin-top: 12px; font-family: ${bodyFont}; font-size: 10pt; font-weight: bold;">
+        ${
+          isEnglish
+            ? `Total Participants: ${formatNum(stats.total)} (Male: ${formatNum(stats.male)}, Female: ${formatNum(stats.female)})`
+            : `សរុបអ្នកចូលរួម៖ ${formatNum(stats.total)} នាក់ (ប្រុស៖ ${formatNum(stats.male)} នាក់, ស្រី៖ ${formatNum(stats.female)} នាក់)`
+        }
       </p>
       ${roleSummaryTableHtml}
-      <table style="width: 100%; margin-top: 24px; border: none;">
+      <table style="width: 100%; margin-top: 24px; border: none; font-family: ${bodyFont}; font-size: 10pt;">
         <tr>
           <td style="width: 55%;"></td>
           <td style="width: 45%; text-align: center; vertical-align: top;">
-            <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtmlText(orgRole)})` : 'អ្នករៀបចំបញ្ជីវត្តមាន'}</p>
+            <p style="margin: 0; font-size: 10pt; font-weight: bold;">${
+              isEnglish
+                ? resolved.organizerRole
+                  ? `Attendance Organizer (${escapeHtmlText(resolved.organizerRole)})`
+                  : 'Attendance Organizer'
+                : resolved.organizerRole
+                  ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtmlText(resolved.organizerRole)})`
+                  : 'អ្នករៀបចំបញ្ជីវត្តមាន'
+            }</p>
             ${orgSigHtml}
-            <p style="margin: 0; font-size: 11pt; font-weight: bold;">${orgName ? escapeHtmlText(orgName) : 'ហត្ថលេខា និងឈ្មោះ'}</p>
+            <p style="margin: 0; font-size: 10pt; font-weight: bold;">${
+              resolved.organizerName
+                ? escapeHtmlText(resolved.organizerName)
+                : isEnglish
+                  ? 'Signature & Full Name'
+                  : 'ហត្ថលេខា និងឈ្មោះ'
+            }</p>
           </td>
         </tr>
       </table>
-      ${appendixHtml}
     </body>
     </html>
   `;

@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Edit3, X } from 'lucide-react';
-import type { AttendanceEntry, Gender } from '../types/attendance';
+import type { AppLanguage, AttendanceEntry, Gender } from '../types/attendance';
 import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
+import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 
 interface EditEntryModalProps {
   entry: AttendanceEntry | null;
+  language?: AppLanguage;
   onClose: () => void;
   onSave: (updated: AttendanceEntry) => Promise<void>;
   onNotify: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -13,6 +15,7 @@ interface EditEntryModalProps {
 
 export function EditEntryModal({
   entry,
+  language = 'km',
   onClose,
   onSave,
   onNotify,
@@ -34,18 +37,23 @@ export function EditEntryModal({
 
   if (!entry) return null;
 
+  const t = UI_COPY[language];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const sig = sigPadRef.current?.getDataUrl() || entry.signature;
-    const check = validateAttendanceInput({
-      fullName,
-      gender,
-      role,
-      phone,
-      signature: sig,
-    });
+    const check = validateAttendanceInput(
+      {
+        fullName,
+        gender,
+        role,
+        phone,
+        signature: sig,
+      },
+      language
+    );
     if (!check.valid) {
-      onNotify(check.error || 'សូមពិនិត្យទិន្នន័យឡើងវិញ!', 'error');
+      onNotify(check.error || t.checkFormError, 'error');
       return;
     }
 
@@ -80,13 +88,13 @@ export function EditEntryModal({
               <Edit3 className="w-5 h-5" />
             </div>
             <h2 id="edit-modal-title" className="text-base font-semibold text-slate-900">
-              កែប្រែទិន្នន័យអ្នកចូលរួម
+              {t.editModalTitle}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="បិទផ្ទាំងកែប្រែ"
+            aria-label={t.editCloseAria}
             className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
           >
             <X className="w-5 h-5" />
@@ -96,7 +104,7 @@ export function EditEntryModal({
         <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
           <div>
             <label htmlFor="editFullName" className="block text-xs font-semibold text-slate-700 mb-1">
-              ឈ្មោះពេញ <span className="text-rose-600">*</span>
+              {t.fullNameLabel} <span className="text-rose-600">*</span>
             </label>
             <input
               id="editFullName"
@@ -111,9 +119,9 @@ export function EditEntryModal({
 
           <div>
             <span className="block text-xs font-semibold text-slate-700 mb-1">
-              ភេទ <span className="text-rose-600">*</span>
+              {t.genderLabel} <span className="text-rose-600">*</span>
             </span>
-            <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="កែប្រែភេទ">
+            <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={t.genderLabel}>
               {(['ប្រុស', 'ស្រី'] as const).map((option) => (
                 <button
                   key={option}
@@ -127,7 +135,7 @@ export function EditEntryModal({
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  {option}
+                  {getGenderDisplayLabel(option, language)}
                 </button>
               ))}
             </div>
@@ -135,7 +143,7 @@ export function EditEntryModal({
 
           <div>
             <label htmlFor="editRole" className="block text-xs font-semibold text-slate-700 mb-1">
-              តួនាទី ឬមុខរបរ <span className="text-rose-600">*</span>
+              {t.roleLabel} <span className="text-rose-600">*</span>
             </label>
             <input
               id="editRole"
@@ -150,7 +158,7 @@ export function EditEntryModal({
 
           <div>
             <label htmlFor="editPhone" className="block text-xs font-semibold text-slate-700 mb-1">
-              លេខទូរស័ព្ទ <span className="text-rose-600">*</span>
+              {t.phoneLabel} <span className="text-rose-600">*</span>
             </label>
             <input
               id="editPhone"
@@ -165,10 +173,12 @@ export function EditEntryModal({
 
           <SignaturePad
             ref={sigPadRef}
-            label="ហត្ថលេខាឌីជីថល"
+            label={t.signatureLabel}
+            language={language}
             heightClass="h-32"
             initialValue={entry.signature}
             testId="edit-signature-canvas"
+            onNotify={onNotify}
           />
 
           <div className="flex items-center justify-end gap-2 pt-2">
@@ -177,14 +187,14 @@ export function EditEntryModal({
               onClick={onClose}
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              បោះបង់
+              {t.cancelBtn}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              {saving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុកការកែប្រែ'}
+              {saving ? t.savingBtn : t.saveChangesBtn}
             </button>
           </div>
         </form>

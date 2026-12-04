@@ -10,12 +10,14 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { AppendixPhoto, AttendanceEntry, SessionMeta } from '../types/attendance';
+import type { AppendixPhoto, AttendanceEntry, SessionListItem, SessionMeta } from '../types/attendance';
 import {
+  ADMIN_EMAIL,
   BLUEPRINT_LIMITS,
   getDefaultKhmerDate,
   sanitizeSessionMetaForSave,
@@ -38,14 +40,73 @@ export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): 
     id: sessionId,
     ownerId,
     title: 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ',
+    reportTitle: '',
     date: getDefaultKhmerDate(),
     organizerName: '',
     organizerRole: '',
     organizerSignature: '',
     meetingReport: '',
+    institutionHeader: '',
+    reportLocation: '',
+    reportReference: '',
+    reportIntro: '',
+    reportObjectives: '',
+    reportProcess: '',
+    reportStrengths: '',
+    reportImprovements: '',
+    reportChallenges: '',
+    reportSolutions: '',
+    reportSuggestions: '',
+    reportNextSteps: '',
+    reportConclusion: '',
+    reportLunarDate: '',
+    reportSolarDate: '',
+    reportApprovalTitle: '',
+    reportApprovalName: '',
+    reportApprovalSignature: '',
+    reportReporterLabel: '',
     isPublicCheckIn: true,
+    isDeleted: false,
     createdAtMs: now,
     updatedAtMs: now,
+  };
+}
+
+function hydrateSessionMeta(sessionId: string, raw: Partial<SessionMeta>, ownerIdFallback = 'local'): SessionMeta {
+  const base = createDefaultSessionMeta(sessionId, ownerIdFallback);
+  return {
+    ...base,
+    ...raw,
+    id: sessionId,
+    ownerId: raw.ownerId || ownerIdFallback,
+    title: raw.title || base.title,
+    reportTitle: raw.reportTitle || '',
+    date: raw.date ?? base.date,
+    organizerName: raw.organizerName || '',
+    organizerRole: raw.organizerRole || '',
+    organizerSignature: raw.organizerSignature || '',
+    meetingReport: raw.meetingReport || '',
+    institutionHeader: raw.institutionHeader || '',
+    reportLocation: raw.reportLocation || '',
+    reportReference: raw.reportReference || '',
+    reportIntro: raw.reportIntro || '',
+    reportObjectives: raw.reportObjectives || '',
+    reportProcess: raw.reportProcess || '',
+    reportStrengths: raw.reportStrengths || '',
+    reportImprovements: raw.reportImprovements || '',
+    reportChallenges: raw.reportChallenges || '',
+    reportSolutions: raw.reportSolutions || '',
+    reportSuggestions: raw.reportSuggestions || '',
+    reportNextSteps: raw.reportNextSteps || '',
+    reportConclusion: raw.reportConclusion || '',
+    reportLunarDate: raw.reportLunarDate || '',
+    reportSolarDate: raw.reportSolarDate || '',
+    reportApprovalTitle: raw.reportApprovalTitle || '',
+    reportApprovalName: raw.reportApprovalName || '',
+    reportApprovalSignature: raw.reportApprovalSignature || '',
+    reportReporterLabel: raw.reportReporterLabel || '',
+    isPublicCheckIn: Boolean(raw.isPublicCheckIn ?? true),
+    isDeleted: Boolean(raw.isDeleted ?? false),
   };
 }
 
@@ -53,7 +114,9 @@ export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): 
 export function loadLocalMeta(sessionId: string): SessionMeta | null {
   try {
     const raw = localStorage.getItem(`${LOCAL_META_PREFIX}${sessionId}`);
-    return raw ? (JSON.parse(raw) as SessionMeta) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SessionMeta>;
+    return hydrateSessionMeta(sessionId, parsed);
   } catch {
     return null;
   }
@@ -63,22 +126,111 @@ export function saveLocalMeta(meta: SessionMeta): void {
   try {
     localStorage.setItem(`${LOCAL_META_PREFIX}${meta.id}`, JSON.stringify(meta));
     const list = loadLocalSessionIndex();
+    const existingItem = list.find((s) => s.id === meta.id);
     const filtered = list.filter((s) => s.id !== meta.id);
-    filtered.unshift({ id: meta.id, title: meta.title, date: meta.date, updatedAtMs: meta.updatedAtMs });
-    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(filtered.slice(0, 30)));
+    const isDeleted = Boolean(meta.isDeleted);
+    filtered.unshift({
+      id: meta.id,
+      title: meta.title,
+      date: meta.date,
+      updatedAtMs: meta.updatedAtMs,
+      isDeleted,
+      deletedAtMs: isDeleted ? existingItem?.deletedAtMs || Date.now() : undefined,
+    });
+    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(filtered.slice(0, 50)));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadLocalSessionIndex(): { id: string; title: string; date: string; updatedAtMs: number }[] {
+export function loadLocalSessionIndex(): SessionListItem[] {
   try {
     const raw = localStorage.getItem(LOCAL_SESSION_INDEX_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? (parsed as SessionListItem[]) : [];
   } catch {
     return [];
   }
+}
+
+export function softDeleteLocalSession(sessionId: string): SessionListItem[] {
+  const existingMeta = loadLocalMeta(sessionId);
+  const now = Date.now();
+  if (existingMeta) {
+    try {
+      localStorage.setItem(
+        `${LOCAL_META_PREFIX}${sessionId}`,
+        JSON.stringify({ ...existingMeta, isDeleted: true, updatedAtMs: now })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  const list = loadLocalSessionIndex();
+  const hasItem = list.some((item) => item.id === sessionId);
+  const next: SessionListItem[] = hasItem
+    ? list.map((item) =>
+        item.id === sessionId ? { ...item, isDeleted: true, deletedAtMs: now } : item
+      )
+    : [
+        {
+          id: sessionId,
+          title: existingMeta?.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ',
+          date: existingMeta?.date || '',
+          updatedAtMs: now,
+          isDeleted: true,
+          deletedAtMs: now,
+        },
+        ...list,
+      ];
+  try {
+    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function restoreLocalSession(sessionId: string): SessionListItem[] {
+  const existingMeta = loadLocalMeta(sessionId);
+  const now = Date.now();
+  if (existingMeta) {
+    try {
+      localStorage.setItem(
+        `${LOCAL_META_PREFIX}${sessionId}`,
+        JSON.stringify({ ...existingMeta, isDeleted: false, updatedAtMs: now })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  const list = loadLocalSessionIndex();
+  const next = list.map((item) =>
+    item.id === sessionId ? { ...item, isDeleted: false, deletedAtMs: undefined } : item
+  );
+  try {
+    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function permanentlyDeleteLocalSession(sessionId: string): SessionListItem[] {
+  try {
+    localStorage.removeItem(`${LOCAL_META_PREFIX}${sessionId}`);
+    localStorage.removeItem(`${LOCAL_ENTRIES_PREFIX}${sessionId}`);
+    localStorage.removeItem(`${LOCAL_PHOTOS_PREFIX}${sessionId}`);
+  } catch {
+    // Ignore storage errors
+  }
+  const next = loadLocalSessionIndex().filter((item) => item.id !== sessionId);
+  try {
+    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
 }
 
 export function loadLocalEntries(sessionId: string): AttendanceEntry[] {
@@ -117,6 +269,57 @@ export function saveLocalPhotos(sessionId: string, photos: AppendixPhoto[]): voi
   }
 }
 
+export async function checkIsAdminAccount(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (user.email === ADMIN_EMAIL) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function mapCloudSessionData(sessionId: string, data: Record<string, unknown>, ownerFallback: string): SessionMeta {
+  return hydrateSessionMeta(
+    sessionId,
+    {
+      ownerId: String(data.ownerId || ownerFallback),
+      title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
+      reportTitle: String(data.reportTitle || ''),
+      date: String(data.date || ''),
+      organizerName: String(data.organizerName || ''),
+      organizerRole: String(data.organizerRole || ''),
+      organizerSignature: String(data.organizerSignature || ''),
+      meetingReport: String(data.meetingReport || ''),
+      institutionHeader: String(data.institutionHeader || ''),
+      reportLocation: String(data.reportLocation || ''),
+      reportReference: String(data.reportReference || ''),
+      reportIntro: String(data.reportIntro || ''),
+      reportObjectives: String(data.reportObjectives || ''),
+      reportProcess: String(data.reportProcess || ''),
+      reportStrengths: String(data.reportStrengths || ''),
+      reportImprovements: String(data.reportImprovements || ''),
+      reportChallenges: String(data.reportChallenges || ''),
+      reportSolutions: String(data.reportSolutions || ''),
+      reportSuggestions: String(data.reportSuggestions || ''),
+      reportNextSteps: String(data.reportNextSteps || ''),
+      reportConclusion: String(data.reportConclusion || ''),
+      reportLunarDate: String(data.reportLunarDate || ''),
+      reportSolarDate: String(data.reportSolarDate || ''),
+      reportApprovalTitle: String(data.reportApprovalTitle || ''),
+      reportApprovalName: String(data.reportApprovalName || ''),
+      reportApprovalSignature: String(data.reportApprovalSignature || ''),
+      reportReporterLabel: String(data.reportReporterLabel || ''),
+      isPublicCheckIn: Boolean(data.isPublicCheckIn ?? true),
+      isDeleted: Boolean(data.isDeleted ?? false),
+      createdAtMs: timestampToMs(data.createdAt),
+      updatedAtMs: timestampToMs(data.updatedAt),
+    },
+    ownerFallback
+  );
+}
+
 // Firestore Cloud Helpers (strictly respecting firebase-blueprint.json & firestore.rules)
 export async function fetchPublicCloudSession(sessionId: string): Promise<SessionMeta | null> {
   try {
@@ -124,19 +327,18 @@ export async function fetchPublicCloudSession(sessionId: string): Promise<Sessio
     if (!snap.exists()) return null;
     const data = snap.data();
     if (!data.isPublicCheckIn) return null;
-    return {
-      id: snap.id,
-      ownerId: String(data.ownerId || ''),
-      title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
-      date: String(data.date || ''),
-      organizerName: '',
-      organizerRole: '',
-      organizerSignature: '',
-      meetingReport: '',
-      isPublicCheckIn: true,
-      createdAtMs: timestampToMs(data.createdAt),
-      updatedAtMs: timestampToMs(data.updatedAt),
-    };
+    return hydrateSessionMeta(
+      snap.id,
+      {
+        ownerId: String(data.ownerId || ''),
+        title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
+        date: String(data.date || ''),
+        isPublicCheckIn: true,
+        createdAtMs: timestampToMs(data.createdAt),
+        updatedAtMs: timestampToMs(data.updatedAt),
+      },
+      String(data.ownerId || '')
+    );
   } catch {
     return null;
   }
@@ -152,32 +354,40 @@ export async function ensureCloudSession(
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      const data = snap.data();
-      return {
-        id: snap.id,
-        ownerId: String(data.ownerId || user.uid),
-        title: String(data.title || seedMeta.title),
-        date: String(data.date || ''),
-        organizerName: String(data.organizerName || ''),
-        organizerRole: String(data.organizerRole || ''),
-        organizerSignature: String(data.organizerSignature || ''),
-        meetingReport: String(data.meetingReport || ''),
-        isPublicCheckIn: Boolean(data.isPublicCheckIn ?? true),
-        createdAtMs: timestampToMs(data.createdAt),
-        updatedAtMs: timestampToMs(data.updatedAt),
-      };
+      return mapCloudSessionData(snap.id, snap.data() as Record<string, unknown>, user.uid);
     }
 
     const sanitized = sanitizeSessionMetaForSave(seedMeta);
     await setDoc(docRef, {
       ownerId: user.uid,
       title: sanitized.title,
+      reportTitle: sanitized.reportTitle,
       date: sanitized.date,
       organizerName: sanitized.organizerName,
       organizerRole: sanitized.organizerRole,
       organizerSignature: sanitized.organizerSignature,
       meetingReport: sanitized.meetingReport,
+      institutionHeader: sanitized.institutionHeader,
+      reportLocation: sanitized.reportLocation,
+      reportReference: sanitized.reportReference,
+      reportIntro: sanitized.reportIntro,
+      reportObjectives: sanitized.reportObjectives,
+      reportProcess: sanitized.reportProcess,
+      reportStrengths: sanitized.reportStrengths,
+      reportImprovements: sanitized.reportImprovements,
+      reportChallenges: sanitized.reportChallenges,
+      reportSolutions: sanitized.reportSolutions,
+      reportSuggestions: sanitized.reportSuggestions,
+      reportNextSteps: sanitized.reportNextSteps,
+      reportConclusion: sanitized.reportConclusion,
+      reportLunarDate: sanitized.reportLunarDate,
+      reportSolarDate: sanitized.reportSolarDate,
+      reportApprovalTitle: sanitized.reportApprovalTitle,
+      reportApprovalName: sanitized.reportApprovalName,
+      reportApprovalSignature: sanitized.reportApprovalSignature,
+      reportReporterLabel: sanitized.reportReporterLabel,
       isPublicCheckIn: true,
+      isDeleted: Boolean(sanitized.isDeleted),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -196,12 +406,33 @@ export async function updateCloudSessionMeta(
   try {
     await updateDoc(doc(db, 'sessions', sessionId), {
       title: sanitized.title,
+      reportTitle: sanitized.reportTitle,
       date: sanitized.date,
       organizerName: sanitized.organizerName,
       organizerRole: sanitized.organizerRole,
       organizerSignature: sanitized.organizerSignature,
       meetingReport: sanitized.meetingReport,
+      institutionHeader: sanitized.institutionHeader,
+      reportLocation: sanitized.reportLocation,
+      reportReference: sanitized.reportReference,
+      reportIntro: sanitized.reportIntro,
+      reportObjectives: sanitized.reportObjectives,
+      reportProcess: sanitized.reportProcess,
+      reportStrengths: sanitized.reportStrengths,
+      reportImprovements: sanitized.reportImprovements,
+      reportChallenges: sanitized.reportChallenges,
+      reportSolutions: sanitized.reportSolutions,
+      reportSuggestions: sanitized.reportSuggestions,
+      reportNextSteps: sanitized.reportNextSteps,
+      reportConclusion: sanitized.reportConclusion,
+      reportLunarDate: sanitized.reportLunarDate,
+      reportSolarDate: sanitized.reportSolarDate,
+      reportApprovalTitle: sanitized.reportApprovalTitle,
+      reportApprovalName: sanitized.reportApprovalName,
+      reportApprovalSignature: sanitized.reportApprovalSignature,
+      reportReporterLabel: sanitized.reportReporterLabel,
       isPublicCheckIn: sanitized.isPublicCheckIn,
+      isDeleted: Boolean(sanitized.isDeleted),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -209,24 +440,66 @@ export async function updateCloudSessionMeta(
   }
 }
 
+export async function setCloudSessionDeleted(
+  sessionId: string,
+  isDeleted: boolean
+): Promise<void> {
+  const path = `sessions/${sessionId}`;
+  try {
+    await updateDoc(doc(db, 'sessions', sessionId), {
+      isDeleted: Boolean(isDeleted),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCloudSessionPermanently(sessionId: string): Promise<void> {
+  const path = `sessions/${sessionId}`;
+  try {
+    await deleteDoc(doc(db, 'sessions', sessionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function createCloudEntry(
   sessionId: string,
-  entry: AttendanceEntry
+  entry: AttendanceEntry,
+  isPublicCheckIn = true
 ): Promise<void> {
   const path = `sessions/${sessionId}/entries/${entry.id}`;
   try {
-    await setDoc(doc(db, 'sessions', sessionId, 'entries', entry.id), {
+    const batch = writeBatch(db);
+    const fullName = entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX);
+    const role = entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+
+    batch.set(doc(db, 'sessions', sessionId, 'entries', entry.id), {
       sessionId,
       sessionOwnerId: entry.sessionOwnerId,
       submittedBy: entry.submittedBy,
-      fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+      fullName,
       gender: entry.gender,
-      role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+      role,
       phone: entry.phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
       signature: entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    batch.set(doc(db, 'sessions', sessionId, 'publicEntries', entry.id), {
+      sessionId,
+      sessionOwnerId: entry.sessionOwnerId,
+      isPublicCheckIn: Boolean(isPublicCheckIn),
+      fullName,
+      gender: entry.gender,
+      role,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -234,18 +507,48 @@ export async function createCloudEntry(
 
 export async function updateCloudEntry(
   sessionId: string,
-  entry: AttendanceEntry
+  entry: AttendanceEntry,
+  isPublicCheckIn = true
 ): Promise<void> {
   const path = `sessions/${sessionId}/entries/${entry.id}`;
   try {
-    await updateDoc(doc(db, 'sessions', sessionId, 'entries', entry.id), {
-      fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+    const fullName = entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX);
+    const role = entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+    const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
+    const pubSnap = await getDoc(pubRef).catch(() => null);
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'sessions', sessionId, 'entries', entry.id), {
+      fullName,
       gender: entry.gender,
-      role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+      role,
       phone: entry.phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
       signature: entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
       updatedAt: serverTimestamp(),
     });
+
+    if (pubSnap && pubSnap.exists()) {
+      batch.update(pubRef, {
+        fullName,
+        gender: entry.gender,
+        role,
+        isPublicCheckIn: Boolean(isPublicCheckIn),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(pubRef, {
+        sessionId,
+        sessionOwnerId: entry.sessionOwnerId,
+        isPublicCheckIn: Boolean(isPublicCheckIn),
+        fullName,
+        gender: entry.gender,
+        role,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -254,10 +557,89 @@ export async function updateCloudEntry(
 export async function deleteCloudEntry(sessionId: string, entryId: string): Promise<void> {
   const path = `sessions/${sessionId}/entries/${entryId}`;
   try {
-    await deleteDoc(doc(db, 'sessions', sessionId, 'entries', entryId));
+    const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entryId);
+    const pubSnap = await getDoc(pubRef).catch(() => null);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'sessions', sessionId, 'entries', entryId));
+    if (pubSnap && pubSnap.exists()) {
+      batch.delete(pubRef);
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function syncPublicEntriesBackfill(
+  sessionId: string,
+  isPublicCheckIn: boolean,
+  entries: readonly AttendanceEntry[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    let pending = 0;
+    for (const entry of entries) {
+      const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
+      const pubSnap = await getDoc(pubRef).catch(() => null);
+      if (!pubSnap || !pubSnap.exists()) {
+        batch.set(pubRef, {
+          sessionId,
+          sessionOwnerId: entry.sessionOwnerId,
+          isPublicCheckIn: Boolean(isPublicCheckIn),
+          fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+          gender: entry.gender,
+          role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        pending += 1;
+      }
+    }
+    if (pending > 0) {
+      await batch.commit();
+    }
+  } catch {
+    // Non-fatal background backfill
+  }
+}
+
+export function subscribePublicCloudEntries(
+  sessionId: string,
+  onEntries: (entries: AttendanceEntry[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const pubQuery = query(
+    collection(db, 'sessions', sessionId, 'publicEntries'),
+    where('isPublicCheckIn', '==', true)
+  );
+  return onSnapshot(
+    pubQuery,
+    (snap) => {
+      const items: AttendanceEntry[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        items.push({
+          id: docSnap.id,
+          sessionId: String(d.sessionId || sessionId),
+          sessionOwnerId: String(d.sessionOwnerId || ''),
+          submittedBy: 'public_qr',
+          fullName: String(d.fullName || ''),
+          gender: d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
+          role: String(d.role || ''),
+          phone: '',
+          signature: '',
+          createdAtMs: timestampToMs(d.createdAt),
+          updatedAtMs: timestampToMs(d.updatedAt),
+        });
+      });
+      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
+      onEntries(items);
+    },
+    (err) => {
+      onError(err);
+    }
+  );
 }
 
 export async function createCloudPhoto(
@@ -306,6 +688,7 @@ export function subscribeCloudSession(
   sessionId: string,
   user: User,
   sessionOwnerId: string,
+  isAdminUser: boolean,
   callbacks: {
     onMeta: (meta: SessionMeta) => void;
     onEntries: (entries: AttendanceEntry[]) => void;
@@ -313,26 +696,17 @@ export function subscribeCloudSession(
     onError: (err: unknown) => void;
   }
 ): Unsubscribe {
-  const isOwner = user.uid === sessionOwnerId || user.email === 'nday7887@gmail.com';
+  const isOwner = isAdminUser || user.uid === sessionOwnerId || user.email === ADMIN_EMAIL;
   const metaPath = `sessions/${sessionId}`;
+  let currentPublicCheckIn = true;
+
   const unsubMeta = onSnapshot(
     doc(db, 'sessions', sessionId),
     (snap) => {
       if (!snap.exists()) return;
-      const d = snap.data();
-      callbacks.onMeta({
-        id: snap.id,
-        ownerId: String(d.ownerId || sessionOwnerId),
-        title: String(d.title || ''),
-        date: String(d.date || ''),
-        organizerName: String(d.organizerName || ''),
-        organizerRole: String(d.organizerRole || ''),
-        organizerSignature: String(d.organizerSignature || ''),
-        meetingReport: String(d.meetingReport || ''),
-        isPublicCheckIn: Boolean(d.isPublicCheckIn ?? true),
-        createdAtMs: timestampToMs(d.createdAt),
-        updatedAtMs: timestampToMs(d.updatedAt),
-      });
+      const mapped = mapCloudSessionData(snap.id, snap.data() as Record<string, unknown>, sessionOwnerId);
+      currentPublicCheckIn = mapped.isPublicCheckIn;
+      callbacks.onMeta(mapped);
     },
     (err) => {
       callbacks.onError(err);
@@ -342,44 +716,50 @@ export function subscribeCloudSession(
 
   // Query entries filtered to satisfy firestore.rules allow list check
   const entriesPath = `sessions/${sessionId}/entries`;
-  const entriesQuery = isOwner
-    ? query(
-        collection(db, 'sessions', sessionId, 'entries'),
-        where('sessionOwnerId', '==', sessionOwnerId)
-      )
-    : query(
-        collection(db, 'sessions', sessionId, 'entries'),
-        where('submittedBy', '==', user.uid)
-      );
+  let unsubEntries: Unsubscribe;
 
-  const unsubEntries = onSnapshot(
-    entriesQuery,
-    (snap) => {
-      const items: AttendanceEntry[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data();
-        items.push({
-          id: docSnap.id,
-          sessionId: String(d.sessionId || sessionId),
-          sessionOwnerId: String(d.sessionOwnerId || sessionOwnerId),
-          submittedBy: String(d.submittedBy || user.uid),
-          fullName: String(d.fullName || ''),
-          gender: d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
-          role: String(d.role || ''),
-          phone: String(d.phone || ''),
-          signature: String(d.signature || ''),
-          createdAtMs: timestampToMs(d.createdAt),
-          updatedAtMs: timestampToMs(d.updatedAt),
+  if (isOwner) {
+    const entriesQuery = query(
+      collection(db, 'sessions', sessionId, 'entries'),
+      where('sessionOwnerId', '==', sessionOwnerId)
+    );
+    unsubEntries = onSnapshot(
+      entriesQuery,
+      (snap) => {
+        const items: AttendanceEntry[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          items.push({
+            id: docSnap.id,
+            sessionId: String(d.sessionId || sessionId),
+            sessionOwnerId: String(d.sessionOwnerId || sessionOwnerId),
+            submittedBy: String(d.submittedBy || user.uid),
+            fullName: String(d.fullName || ''),
+            gender: d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
+            role: String(d.role || ''),
+            phone: String(d.phone || ''),
+            signature: String(d.signature || ''),
+            createdAtMs: timestampToMs(d.createdAt),
+            updatedAtMs: timestampToMs(d.updatedAt),
+          });
         });
-      });
-      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
-      callbacks.onEntries(items);
-    },
-    (err) => {
-      callbacks.onError(err);
-      handleFirestoreError(err, OperationType.LIST, entriesPath);
-    }
-  );
+        items.sort((a, b) => a.createdAtMs - b.createdAtMs);
+        callbacks.onEntries(items);
+        void syncPublicEntriesBackfill(sessionId, currentPublicCheckIn, items);
+      },
+      (err) => {
+        callbacks.onError(err);
+        handleFirestoreError(err, OperationType.LIST, entriesPath);
+      }
+    );
+  } else {
+    // Non-owner verified participant: load public non-PII roster projection
+    unsubEntries = subscribePublicCloudEntries(
+      sessionId,
+      callbacks.onEntries,
+      callbacks.onError
+    );
+  }
 
   let unsubPhotos: Unsubscribe = () => {};
   if (isOwner) {
@@ -422,7 +802,7 @@ export function subscribeCloudSession(
 
 export function subscribeUserSessionsList(
   user: User,
-  onSessions: (sessions: { id: string; title: string; date: string; updatedAtMs: number }[]) => void,
+  onSessions: (sessions: SessionListItem[]) => void,
   onError: (err: unknown) => void
 ): Unsubscribe {
   const sessionsQuery = query(
@@ -432,14 +812,18 @@ export function subscribeUserSessionsList(
   return onSnapshot(
     sessionsQuery,
     (snap) => {
-      const list: { id: string; title: string; date: string; updatedAtMs: number }[] = [];
+      const list: SessionListItem[] = [];
       snap.forEach((docSnap) => {
         const d = docSnap.data();
+        const isDeleted = Boolean(d.isDeleted);
+        const updatedAtMs = timestampToMs(d.updatedAt);
         list.push({
           id: docSnap.id,
           title: String(d.title || 'បញ្ជីវត្តមាន'),
           date: String(d.date || ''),
-          updatedAtMs: timestampToMs(d.updatedAt),
+          updatedAtMs,
+          isDeleted,
+          deletedAtMs: isDeleted ? updatedAtMs : undefined,
         });
       });
       list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);

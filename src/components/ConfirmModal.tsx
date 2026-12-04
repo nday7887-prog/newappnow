@@ -1,11 +1,14 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import type { AppLanguage } from '../types/attendance';
+import { UI_COPY } from '../utils/i18n';
 
 interface ConfirmModalProps {
   open: boolean;
   title: string;
   description: string;
   confirmLabel?: string;
+  language?: AppLanguage;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -14,11 +17,13 @@ export function ConfirmModal({
   open,
   title,
   description,
-  confirmLabel = 'បញ្ជាក់ការលុប',
+  confirmLabel,
+  language = 'km',
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
   if (!open) return null;
+  const t = UI_COPY[language];
 
   return (
     <div
@@ -43,14 +48,14 @@ export function ConfirmModal({
             onClick={onCancel}
             className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
           >
-            បោះបង់
+            {t.cancelBtn}
           </button>
           <button
             type="button"
             onClick={onConfirm}
             className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
           >
-            {confirmLabel}
+            {confirmLabel || t.confirmDeleteBtn}
           </button>
         </div>
       </div>

@@ -29,14 +29,44 @@ export interface SessionMeta {
   id: string;
   ownerId: string;
   title: string;
+  reportTitle: string;
   date: string;
   organizerName: string;
   organizerRole: string;
   organizerSignature: string;
   meetingReport: string;
+  institutionHeader: string;
+  reportLocation: string;
+  reportReference: string;
+  reportIntro: string;
+  reportObjectives: string;
+  reportProcess: string;
+  reportStrengths: string;
+  reportImprovements: string;
+  reportChallenges: string;
+  reportSolutions: string;
+  reportSuggestions: string;
+  reportNextSteps: string;
+  reportConclusion: string;
+  reportLunarDate: string;
+  reportSolarDate: string;
+  reportApprovalTitle: string;
+  reportApprovalName: string;
+  reportApprovalSignature: string;
+  reportReporterLabel: string;
   isPublicCheckIn: boolean;
+  isDeleted?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface SessionListItem {
+  id: string;
+  title: string;
+  date: string;
+  updatedAtMs: number;
+  isDeleted?: boolean;
+  deletedAtMs?: number;
 }
 
 export interface AttendanceStats {
@@ -51,6 +81,10 @@ export interface RoleSummary {
   male: number;
   female: number;
 }
+
+export type AppLanguage = 'km' | 'en';
+
+export type ReportLanguage = AppLanguage;
 
 export interface ToastMessage {
   id: number;

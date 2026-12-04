@@ -40,20 +40,51 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
     function isValidSession(data) {
       return data.keys().hasAll(['ownerId', 'title', 'date', 'isPublicCheckIn', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerId', 'title', 'date', 'organizerName', 'organizerRole',
-          'organizerSignature', 'meetingReport', 'isPublicCheckIn', 'createdAt', 'updatedAt'
+          'ownerId', 'title', 'reportTitle', 'date', 'organizerName', 'organizerRole',
+          'organizerSignature', 'meetingReport',
+          'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
+          'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
+          'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
+          'reportConclusion', 'reportLunarDate', 'reportSolarDate',
+          'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
+          'reportReporterLabel', 'isPublicCheckIn', 'isDeleted', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'reportTitle', 200)
         && data.date is string && data.date.size() <= 120
         && isOptionalString(data, 'organizerName', 120)
         && isOptionalString(data, 'organizerRole', 120)
         && isOptionalString(data, 'organizerSignature', 150000)
         && isOptionalString(data, 'meetingReport', 5000)
+        && isOptionalString(data, 'institutionHeader', 500)
+        && isOptionalString(data, 'reportLocation', 300)
+        && isOptionalString(data, 'reportReference', 300)
+        && isOptionalString(data, 'reportIntro', 2000)
+        && isOptionalString(data, 'reportObjectives', 2000)
+        && isOptionalString(data, 'reportProcess', 4000)
+        && isOptionalString(data, 'reportStrengths', 2000)
+        && isOptionalString(data, 'reportImprovements', 2000)
+        && isOptionalString(data, 'reportChallenges', 2000)
+        && isOptionalString(data, 'reportSolutions', 2000)
+        && isOptionalString(data, 'reportSuggestions', 2000)
+        && isOptionalString(data, 'reportNextSteps', 2000)
+        && isOptionalString(data, 'reportConclusion', 2000)
+        && isOptionalString(data, 'reportLunarDate', 200)
+        && isOptionalString(data, 'reportSolarDate', 200)
+        && isOptionalString(data, 'reportApprovalTitle', 200)
+        && isOptionalString(data, 'reportApprovalName', 120)
+        && isOptionalString(data, 'reportApprovalSignature', 150000)
+        && isOptionalString(data, 'reportReporterLabel', 200)
         && data.isPublicCheckIn is bool
+        && isOptionalBool(data, 'isDeleted')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -75,6 +106,25 @@ service cloud.firestore {
         && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
         && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 30
         && data.signature is string && data.signature.size() >= 1 && data.signature.size() <= 150000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicEntry(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'sessionOwnerId', 'isPublicCheckIn',
+          'fullName', 'gender', 'role', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'sessionOwnerId', 'isPublicCheckIn',
+          'fullName', 'gender', 'role', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sessionId) && data.sessionId == sessionId
+        && isValidId(data.sessionOwnerId)
+        && data.isPublicCheckIn is bool
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.gender is string && (data.gender == 'ប្រុស' || data.gender == 'ស្រី')
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -126,15 +176,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'date', 'organizerName', 'organizerRole',
-          'organizerSignature', 'meetingReport', 'isPublicCheckIn', 'updatedAt'
+          'title', 'reportTitle', 'date', 'organizerName', 'organizerRole',
+          'organizerSignature', 'meetingReport',
+          'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
+          'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
+          'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
+          'reportConclusion', 'reportLunarDate', 'reportSolarDate',
+          'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
+          'reportReporterLabel', 'isPublicCheckIn', 'isDeleted', 'updatedAt'
         ]);
 
       allow delete: if isValidId(sessionId) && isVerifiedUser() && (
         existing().ownerId == request.auth.uid || isAdmin()
       );
 
-      // Participant Attendance Entries (contains phone PII - read/list/update/delete strictly restricted to owner/submitter/admin)
+      // Participant Attendance Entries (contains phone PII & signature - read/list/update/delete strictly restricted to owner/submitter/admin)
       match /entries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
           existing().sessionOwnerId == request.auth.uid ||
@@ -199,6 +255,70 @@ service cloud.firestore {
         );
       }
 
+      // Public Non-PII Attendance Roster Projection (no phone, no signature)
+      match /publicEntries/{entryId} {
+        allow get: if isValidId(sessionId) && isValidId(entryId) && (
+          existing().isPublicCheckIn == true ||
+          (isVerifiedUser() && (
+            existing().sessionOwnerId == request.auth.uid ||
+            isAdmin()
+          ))
+        );
+
+        allow list: if resource.data.isPublicCheckIn == true || (
+          isVerifiedUser() && (
+            resource.data.sessionOwnerId == request.auth.uid ||
+            isAdmin()
+          )
+        );
+
+        allow create: if isValidId(sessionId)
+          && isValidId(entryId)
+          && isValidPublicEntry(incoming(), sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId))
+          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
+          && incoming().isPublicCheckIn == get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn
+          && (
+            (
+              isVerifiedUser()
+              && (
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
+                isAdmin()
+              )
+            )
+            ||
+            (
+              request.auth == null
+              && get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
+              && incoming().isPublicCheckIn == true
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(entryId)
+          && isValidPublicEntry(incoming(), sessionId)
+          && (
+            existing().sessionOwnerId == request.auth.uid ||
+            isAdmin()
+          )
+          && incoming().sessionId == existing().sessionId
+          && incoming().sessionOwnerId == existing().sessionOwnerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'gender', 'role', 'isPublicCheckIn', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
+          existing().sessionOwnerId == request.auth.uid ||
+          isAdmin()
+        );
+      }
+
       // Meeting Appendix Photos
       match /photos/{photoId} {
         allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
@@ -209,8 +329,7 @@ service cloud.firestore {
           resource.data.ownerId == request.auth.uid || isAdmin()
         );
 
-        allow create: if isVerifiedUser()
-          && isValidId(sessionId)
+        allow create: if isValidId(sessionId)
           && isValidId(photoId)
           && isValidPhoto(incoming(), sessionId)
           && incoming().ownerId == request.auth.uid

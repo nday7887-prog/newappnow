@@ -22,27 +22,35 @@ import {
   testConnection,
 } from './firebase';
 import {
+  checkIsAdminAccount,
   createCloudEntry,
   createCloudPhoto,
   createDefaultSessionMeta,
   deleteCloudEntry,
   deleteCloudPhoto,
+  deleteCloudSessionPermanently,
   ensureCloudSession,
   fetchPublicCloudSession,
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
   loadLocalSessionIndex,
+  permanentlyDeleteLocalSession,
+  restoreLocalSession,
   saveLocalEntries,
   saveLocalMeta,
   saveLocalPhotos,
+  setCloudSessionDeleted,
+  softDeleteLocalSession,
   subscribeCloudSession,
+  subscribePublicCloudEntries,
   subscribeUserSessionsList,
   updateCloudEntry,
   updateCloudPhotoCaption,
   updateCloudSessionMeta,
 } from './services/attendanceService';
 import type {
+  AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
   Gender,
@@ -52,12 +60,15 @@ import type {
 import {
   BLUEPRINT_LIMITS,
   buildParticipantShareUrl,
+  canViewFullOrganizerWorkspace,
   createSeedDemoEntries,
   generateRecordId,
   generateSessionId,
+  hasStructuredReportContent,
   isValidBlueprintId,
 } from './utils/attendanceLogic';
 import { exportAttendanceToExcel, exportAttendanceToWord } from './utils/exporters';
+import { getStoredLanguage, saveStoredLanguage, UI_COPY } from './utils/i18n';
 import { AttendanceForm } from './components/AttendanceForm';
 import { AttendanceTable } from './components/AttendanceTable';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -65,6 +76,7 @@ import { EditEntryModal } from './components/EditEntryModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OrganizerAndReportSection } from './components/OrganizerAndReportSection';
 import { QrShareModal } from './components/QrShareModal';
+import { ReportPreviewModal } from './components/ReportPreviewModal';
 import { SessionsDrawerModal, type SessionListItem } from './components/SessionsDrawerModal';
 
 function getInitialUrlState(): {
@@ -95,9 +107,28 @@ function getInitialUrlState(): {
 function AttendanceAppContent() {
   const initial = useMemo(() => getInitialUrlState(), []);
 
+  const [language, setLanguage] = useState<AppLanguage>(() => getStoredLanguage());
+  const t = UI_COPY[language];
+
   const [sessionId, setSessionId] = useState<string>(initial.sessionId);
   const [isParticipantMode, setIsParticipantMode] = useState<boolean>(initial.isParticipant);
+  const [enteredViaParticipantLink, setEnteredViaParticipantLink] = useState<boolean>(() => {
+    if (initial.isParticipant) {
+      try {
+        sessionStorage.setItem(`qr_participant_${initial.sessionId}`, '1');
+      } catch {
+        // Ignore storage errors
+      }
+      return true;
+    }
+    try {
+      return sessionStorage.getItem(`qr_participant_${initial.sessionId}`) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [user, setUser] = useState<User | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
@@ -125,10 +156,12 @@ function AttendanceAppContent() {
   // Modals & notifications
   const [qrOpen, setQrOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<AttendanceEntry | null>(null);
   const [confirmState, setConfirmState] = useState<
     | { mode: 'single'; entry: AttendanceEntry }
     | { mode: 'all' }
+    | { mode: 'session_permanent'; session: SessionListItem }
     | null
   >(null);
   const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
@@ -137,6 +170,15 @@ function AttendanceAppContent() {
   const toastTimerRef = useRef<number | null>(null);
   const cloudMetaDebounceRef = useRef<number | null>(null);
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
+
+  const handleLanguageChange = useCallback((nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    saveStoredLanguage(nextLang);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const showToast = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -157,7 +199,7 @@ function AttendanceAppContent() {
     void consumeGoogleRedirectResult().then((outcome) => {
       if (outcome.user) {
         setUnauthorizedDomain(null);
-        showToast(`បានចូលគណនី Google៖ ${outcome.user.email || ''}`, 'success');
+        showToast(`${UI_COPY[getStoredLanguage()].toastSignedIn} ${outcome.user.email || ''}`, 'success');
       } else if (outcome.unauthorizedDomain) {
         setUnauthorizedDomain(outcome.unauthorizedDomain);
         if (outcome.errorMessage) showToast(outcome.errorMessage, 'error');
@@ -168,9 +210,23 @@ function AttendanceAppContent() {
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      void checkIsAdminAccount(firebaseUser).then(setIsAdminUser);
     });
     return () => unsubAuth();
   }, [showToast]);
+
+  const canViewFullDashboard = useMemo(
+    () =>
+      canViewFullOrganizerWorkspace({
+        isSignedInVerified: Boolean(user && user.emailVerified),
+        userUid: user?.uid,
+        userEmail: user?.email,
+        isAdminUser,
+        sessionOwnerId: meta.ownerId,
+        enteredViaParticipantLink,
+      }),
+    [user, isAdminUser, meta.ownerId, enteredViaParticipantLink]
+  );
 
   // Real-time BroadcastChannel sync across local browser tabs
   useEffect(() => {
@@ -201,18 +257,23 @@ function AttendanceAppContent() {
   }, [sessionId]);
 
   // Subscribe to Firestore when authenticated with verified Google account,
-  // or load public session info for guest QR participants without requiring login
+  // or load public session info & non-PII public roster for QR participants
   useEffect(() => {
     if (!authReady) return;
 
     if (!user || !user.emailVerified) {
-      setSavedSessions(loadLocalSessionIndex());
-      if (!isParticipantMode) {
+      if (!isParticipantMode && !enteredViaParticipantLink) {
+        if (!loadLocalMeta(sessionId)) {
+          saveLocalMeta(createDefaultSessionMeta(sessionId, 'local'));
+        }
+        setSavedSessions(loadLocalSessionIndex());
         setIsCloudConnected(false);
         return;
       }
+      setSavedSessions(loadLocalSessionIndex());
 
       let activeGuest = true;
+      let unsubPublicEntries: (() => void) | null = null;
       setLoadingSession(true);
       void fetchPublicCloudSession(sessionId)
         .then((publicMeta) => {
@@ -226,6 +287,21 @@ function AttendanceAppContent() {
               isPublicCheckIn: true,
             }));
             setIsCloudConnected(true);
+            if (!isParticipantMode) {
+              unsubPublicEntries = subscribePublicCloudEntries(
+                sessionId,
+                (publicList) => {
+                  if (activeGuest) {
+                    setEntries(publicList);
+                    setLoadingSession(false);
+                  }
+                },
+                () => {
+                  if (activeGuest) setLoadingSession(false);
+                }
+              );
+              return;
+            }
           } else {
             setIsCloudConnected(false);
           }
@@ -239,6 +315,7 @@ function AttendanceAppContent() {
 
       return () => {
         activeGuest = false;
+        unsubPublicEntries?.();
       };
     }
 
@@ -257,7 +334,7 @@ function AttendanceAppContent() {
         setIsCloudConnected(true);
         setLoadingSession(false);
 
-        unsubSession = subscribeCloudSession(sessionId, user, cloudMeta.ownerId, {
+        unsubSession = subscribeCloudSession(sessionId, user, cloudMeta.ownerId, isAdminUser, {
           onMeta: (m) => {
             setMeta(m);
             saveLocalMeta(m);
@@ -292,7 +369,7 @@ function AttendanceAppContent() {
       unsubSession?.();
       unsubSessionsList?.();
     };
-  }, [authReady, user, sessionId, isParticipantMode]);
+  }, [authReady, user, isAdminUser, sessionId, isParticipantMode, enteredViaParticipantLink]);
 
   const shareUrl = useMemo(() => {
     return buildParticipantShareUrl(window.location.href, {
@@ -311,6 +388,9 @@ function AttendanceAppContent() {
           updatedAtMs: Date.now(),
         };
         saveLocalMeta(next);
+        if (!isCloudConnected || !user) {
+          setSavedSessions(loadLocalSessionIndex());
+        }
         syncChannelRef.current?.postMessage({
           type: 'meta',
           sessionId: next.id,
@@ -361,10 +441,10 @@ function AttendanceAppContent() {
 
       if (isCloudConnected) {
         try {
-          await createCloudEntry(sessionId, newEntry);
+          await createCloudEntry(sessionId, newEntry, meta.isPublicCheckIn);
         } catch (err) {
           console.error('Failed to save cloud entry:', err);
-          showToast('មិនអាចផ្ញើទិន្នន័យទៅ Cloud បានទេ សូមព្យាយាមម្តងទៀត!', 'error');
+          showToast(t.toastCloudSaveError, 'error');
           return false;
         }
       }
@@ -382,7 +462,7 @@ function AttendanceAppContent() {
 
       return true;
     },
-    [sessionId, meta.ownerId, user, isCloudConnected, showToast]
+    [sessionId, meta.ownerId, meta.isPublicCheckIn, user, isCloudConnected, showToast, t.toastCloudSaveError]
   );
 
   const handleSaveEditedEntry = useCallback(
@@ -399,15 +479,26 @@ function AttendanceAppContent() {
       });
 
       if (isCloudConnected && user) {
-        await updateCloudEntry(sessionId, updated);
+        await updateCloudEntry(sessionId, updated, meta.isPublicCheckIn);
       }
-      showToast('បានកែប្រែទិន្នន័យដោយជោគជ័យ!', 'success');
+      showToast(t.toastEntryUpdated, 'success');
     },
-    [sessionId, isCloudConnected, user, showToast]
+    [sessionId, meta.isPublicCheckIn, isCloudConnected, user, showToast, t.toastEntryUpdated]
   );
 
   const handleConfirmDelete = useCallback(async () => {
     if (!confirmState) return;
+    if (confirmState.mode === 'session_permanent') {
+      const targetId = confirmState.session.id;
+      const nextList = permanentlyDeleteLocalSession(targetId);
+      setSavedSessions(nextList);
+      if (isCloudConnected && user) {
+        await deleteCloudSessionPermanently(targetId);
+      }
+      showToast(t.toastSessionDeletedForever, 'success');
+      setConfirmState(null);
+      return;
+    }
     if (confirmState.mode === 'all') {
       const toDelete = [...entries];
       setEntries([]);
@@ -420,7 +511,7 @@ function AttendanceAppContent() {
       if (isCloudConnected && user) {
         await Promise.all(toDelete.map((item) => deleteCloudEntry(sessionId, item.id)));
       }
-      showToast('បានលុបទិន្នន័យទាំងអស់រួចរាល់!', 'success');
+      showToast(t.toastAllDeleted, 'success');
     } else {
       const targetId = confirmState.entry.id;
       setEntries((prev) => {
@@ -436,10 +527,20 @@ function AttendanceAppContent() {
       if (isCloudConnected && user) {
         await deleteCloudEntry(sessionId, targetId);
       }
-      showToast('បានលុបអ្នកចូលរួមចេញពីតារាង!', 'success');
+      showToast(t.toastSingleDeleted, 'success');
     }
     setConfirmState(null);
-  }, [confirmState, entries, sessionId, isCloudConnected, user, showToast]);
+  }, [
+    confirmState,
+    entries,
+    sessionId,
+    isCloudConnected,
+    user,
+    showToast,
+    t.toastAllDeleted,
+    t.toastSingleDeleted,
+    t.toastSessionDeletedForever,
+  ]);
 
   const handleAddPhoto = useCallback(
     async (photo: AppendixPhoto) => {
@@ -488,9 +589,9 @@ function AttendanceAppContent() {
       if (isCloudConnected && user) {
         await deleteCloudPhoto(sessionId, photoId);
       }
-      showToast('បានលុបរូបភាពឧបសម្ព័ន្ធ!', 'info');
+      showToast(t.toastPhotoRemoved, 'info');
     },
-    [sessionId, isCloudConnected, user, showToast]
+    [sessionId, isCloudConnected, user, showToast, t.toastPhotoRemoved]
   );
 
   const handleSwitchSession = useCallback((nextSessionId: string) => {
@@ -500,6 +601,9 @@ function AttendanceAppContent() {
     setEntries(loadLocalEntries(nextSessionId));
     setPhotos(loadLocalPhotos(nextSessionId));
     try {
+      setEnteredViaParticipantLink(
+        sessionStorage.getItem(`qr_participant_${nextSessionId}`) === '1'
+      );
       const url = new URL(window.location.href);
       url.searchParams.set('session', nextSessionId);
       window.history.replaceState({}, '', url.toString());
@@ -513,9 +617,46 @@ function AttendanceAppContent() {
     const freshMeta = createDefaultSessionMeta(newId, user?.uid || 'local');
     saveLocalMeta(freshMeta);
     setSavedSessions(loadLocalSessionIndex());
+    setEnteredViaParticipantLink(false);
     handleSwitchSession(newId);
-    showToast(`បានបង្កើតបន្ទប់ប្រជុំថ្មី៖ ${newId}`, 'success');
-  }, [user, handleSwitchSession, showToast]);
+    showToast(`${t.toastNewRoom} ${newId}`, 'success');
+  }, [user, handleSwitchSession, showToast, t.toastNewRoom]);
+
+  const handleSoftDeleteSession = useCallback(
+    async (target: SessionListItem) => {
+      const nextList = softDeleteLocalSession(target.id);
+      setSavedSessions(nextList);
+      if (isCloudConnected && user) {
+        await setCloudSessionDeleted(target.id, true);
+      }
+      if (target.id === sessionId) {
+        const nextActive = nextList.find((s) => !s.isDeleted && s.id !== target.id);
+        if (nextActive) {
+          handleSwitchSession(nextActive.id);
+        } else {
+          const newId = generateSessionId();
+          const freshMeta = createDefaultSessionMeta(newId, user?.uid || 'local');
+          saveLocalMeta(freshMeta);
+          setSavedSessions(loadLocalSessionIndex());
+          handleSwitchSession(newId);
+        }
+      }
+      showToast(t.toastSessionMovedToTrash, 'info');
+    },
+    [isCloudConnected, user, sessionId, handleSwitchSession, showToast, t.toastSessionMovedToTrash]
+  );
+
+  const handleRestoreSession = useCallback(
+    async (target: SessionListItem) => {
+      const nextList = restoreLocalSession(target.id);
+      setSavedSessions(nextList);
+      if (isCloudConnected && user) {
+        await setCloudSessionDeleted(target.id, false);
+      }
+      showToast(t.toastSessionRestored, 'success');
+    },
+    [isCloudConnected, user, showToast, t.toastSessionRestored]
+  );
 
   const handleToggleParticipantMode = useCallback((enabled: boolean) => {
     setIsParticipantMode(enabled);
@@ -543,7 +684,7 @@ function AttendanceAppContent() {
       }
       if (outcome.user) {
         setUnauthorizedDomain(null);
-        showToast(`បានចូលគណនី Google៖ ${outcome.user.email || ''}`, 'success');
+        showToast(`${t.toastSignedIn} ${outcome.user.email || ''}`, 'success');
       } else {
         if (outcome.unauthorizedDomain) {
           setUnauthorizedDomain(outcome.unauthorizedDomain);
@@ -559,30 +700,38 @@ function AttendanceAppContent() {
 
   const handleGoogleSignOut = async () => {
     await signOutFirebase();
-    showToast('បានចាកចេញពីគណនី Google', 'info');
+    showToast(t.toastSignedOut, 'info');
   };
 
-  const handleExportExcel = async () => {
+  const handleExportExcel = async (exportLang: AppLanguage = language) => {
     if (entries.length === 0) {
-      showToast('មិនមានទិន្នន័យសម្រាប់ទាញយកទេ សូមបញ្ចូលវត្តមានជាមុនសិន!', 'error');
+      showToast(t.toastNoDataExcel, 'error');
       return;
     }
     try {
-      await exportAttendanceToExcel({ meta, entries, photos });
-      showToast('បានទាញយកឯកសារ Excel (.xlsx) ដោយជោគជ័យ!', 'success');
+      await exportAttendanceToExcel({ meta, entries, photos, language: exportLang });
+      showToast(t.toastExcelSuccess, 'success');
     } catch (err) {
       console.error('Excel export error:', err);
-      showToast('មានបញ្ហាក្នុងការបង្កើតឯកសារ Excel!', 'error');
+      showToast(t.toastExcelError, 'error');
     }
   };
 
-  const handleExportWord = () => {
-    if (entries.length === 0) {
-      showToast('មិនមានទិន្នន័យសម្រាប់ទាញយកទេ សូមបញ្ចូលវត្តមានជាមុនសិន!', 'error');
+  const handleExportWord = (exportLang: AppLanguage = language) => {
+    if (entries.length === 0 && !hasStructuredReportContent(meta)) {
+      showToast(t.toastNoDataWord, 'error');
       return;
     }
-    exportAttendanceToWord({ meta, entries, photos });
-    showToast('កំពុងទាញយកឯកសារ Word (.doc)...', 'success');
+    exportAttendanceToWord({
+      meta,
+      entries,
+      photos,
+      language: exportLang,
+    });
+    showToast(
+      exportLang === 'en' ? t.toastWordDownloadingEn : t.toastWordDownloadingKm,
+      'success'
+    );
   };
 
   const handleSeedDemo = async () => {
@@ -592,14 +741,14 @@ function AttendanceAppContent() {
     if (isCloudConnected && user) {
       await Promise.all(demoEntries.map((item) => createCloudEntry(sessionId, item)));
     }
-    showToast('បានបញ្ចូលទិន្នន័យគំរូសាកល្បងរួចរាល់!', 'success');
+    showToast(t.toastDemoSeeded, 'success');
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Clean 3-Zone Top Navigation Bar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-8">
           {/* Zone 1: Single text element Brand wordmark */}
           <a
             href={`?session=${sessionId}`}
@@ -607,15 +756,15 @@ function AttendanceAppContent() {
               e.preventDefault();
               handleToggleParticipantMode(false);
             }}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            ប្រព័ន្ធចុះវត្តមានឌីជីថល
+            {t.brandTitle}
           </a>
 
-          {/* Zone 2: Concise single-line navigation links (hidden in participant QR mode) */}
-          {!isParticipantMode && (
+          {/* Zone 2: Concise single-line navigation links (visible to admin / organizer only) */}
+          {!isParticipantMode && canViewFullDashboard && (
             <nav
-              aria-label="ម៉ឺនុយចម្បង"
+              aria-label={t.navLabel}
               className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600"
             >
               <button
@@ -623,50 +772,82 @@ function AttendanceAppContent() {
                 onClick={() => handleToggleParticipantMode(false)}
                 className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 text-indigo-700 font-semibold"
               >
-                ផ្ទាំងគ្រប់គ្រង
+                {t.navDashboard}
               </button>
               <button
                 type="button"
                 onClick={() => handleToggleParticipantMode(true)}
                 className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
               >
-                ទម្រង់អ្នកចូលរួម
+                {t.navParticipantForm}
               </button>
               <button
                 type="button"
                 onClick={() => setSessionsOpen(true)}
                 className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
               >
-                បញ្ជីប្រជុំ
+                {t.navSessions}
               </button>
               <button
                 type="button"
                 onClick={() => setQrOpen(true)}
                 className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
               >
-                QR និងតំណភ្ជាប់
+                {t.navQrLink}
               </button>
             </nav>
           )}
 
-          {/* Zone 3: Primary Account Action (organizers only; participants do not need to sign in) */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Language Switcher + Account Action */}
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div
+              role="group"
+              aria-label={t.languageSwitcherLabel}
+              data-testid="global-language-switcher"
+              className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={language === 'km'}
+                onClick={() => handleLanguageChange('km')}
+                className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  language === 'km'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.khmerShort}
+              </button>
+              <button
+                type="button"
+                aria-pressed={language === 'en'}
+                onClick={() => handleLanguageChange('en')}
+                className={`px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  language === 'en'
+                    ? 'bg-white text-indigo-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.englishShort}
+              </button>
+            </div>
+
             {isParticipantMode ? (
-              <span className="text-xs font-medium text-emerald-700 whitespace-nowrap">
-                មិនចាំបាច់ចូលគណនីទេ
+              <span className="hidden sm:inline text-xs font-medium text-emerald-700 whitespace-nowrap">
+                {t.noSignInRequired}
               </span>
             ) : user ? (
-              <div className="flex items-center gap-2.5">
-                <span className="hidden sm:inline text-xs font-medium text-slate-700 truncate max-w-[160px]">
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline text-xs font-medium text-slate-700 truncate max-w-[140px]">
                   {user.displayName || user.email}
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleGoogleSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] sm:text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>ចាកចេញ</span>
+                  <span>{t.signOut}</span>
                 </button>
               </div>
             ) : (
@@ -674,10 +855,13 @@ function AttendanceAppContent() {
                 type="button"
                 disabled={isSigningIn}
                 onClick={() => void handleGoogleSignIn()}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                <UserCheck className="w-4 h-4" />
-                <span>{isSigningIn ? 'កំពុងភ្ជាប់...' : 'ចូលគណនី Google'}</span>
+                <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="sm:hidden">{isSigningIn ? t.signingIn : t.signInShort}</span>
+                <span className="hidden sm:inline">
+                  {isSigningIn ? t.signingIn : t.signInGoogle}
+                </span>
               </button>
             )}
           </div>
@@ -695,14 +879,16 @@ function AttendanceAppContent() {
               <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-1.5 text-xs sm:text-sm text-amber-950">
                 <p className="font-semibold">
-                  មិនទាន់អាចចូលគណនី Google លើដែន <span className="font-mono">{unauthorizedDomain}</span> បានទេ
+                  {t.unauthorizedDomainTitlePrefix}{' '}
+                  <span className="font-mono">{unauthorizedDomain}</span>{' '}
+                  {t.unauthorizedDomainTitleSuffix}
                 </p>
                 <p className="text-xs text-amber-900 leading-relaxed">
-                  ដើម្បីប្រើ Google Sign-In លើតំណភ្ជាប់នេះ សូមចូលទៅកាន់{' '}
+                  {t.unauthorizedDomainDescPrefix}{' '}
                   <span className="font-semibold">
                     Firebase Console → Authentication → Settings → Authorized domains
                   </span>{' '}
-                  រួចបន្ថែមឈ្មោះដែននេះ។ ទិន្នន័យរបស់អ្នកនៅតែរក្សាទុកក្នុងឧបករណ៍បានធម្មតា។
+                  {t.unauthorizedDomainDescSuffix}
                 </p>
                 <div className="pt-0.5 flex flex-wrap items-center gap-2">
                   <button
@@ -710,13 +896,15 @@ function AttendanceAppContent() {
                     onClick={() => {
                       void navigator.clipboard
                         ?.writeText(unauthorizedDomain)
-                        .then(() => showToast(`បានចម្លង ${unauthorizedDomain}`, 'success'))
+                        .then(() => showToast(`${t.copyDomainBtn} ${unauthorizedDomain}`, 'success'))
                         .catch(() => showToast(unauthorizedDomain, 'info'));
                     }}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-medium transition-colors"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>ចម្លង {unauthorizedDomain}</span>
+                    <span>
+                      {t.copyDomainBtn} {unauthorizedDomain}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -724,7 +912,7 @@ function AttendanceAppContent() {
             <button
               type="button"
               onClick={() => setUnauthorizedDomain(null)}
-              aria-label="បិទការណែនាំ"
+              aria-label={t.closeNoticeAria}
               className="p-1 text-amber-700 hover:bg-amber-100 rounded-lg transition-colors shrink-0"
             >
               <X className="w-4 h-4" />
@@ -736,7 +924,7 @@ function AttendanceAppContent() {
             {/* Participant Mode Context Bar */}
             <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs text-slate-600">
-                <span className="font-semibold text-indigo-700">ទម្រង់ចុះវត្តមាន</span>
+                <span className="font-semibold text-indigo-700">{t.participantModeLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono">{sessionId}</span>
               </div>
@@ -746,7 +934,7 @@ function AttendanceAppContent() {
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
-                <span>ត្រឡប់ទៅផ្ទាំងគ្រប់គ្រងរួម</span>
+                <span>{t.backToDashboard}</span>
               </button>
             </div>
 
@@ -755,11 +943,11 @@ function AttendanceAppContent() {
               <div className="h-2 bg-indigo-600" />
               <div className="p-6 space-y-2">
                 <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
-                  {meta.title || 'ទម្រង់ចុះវត្តមានសម្រាប់អ្នកចូលរួម'}
+                  {meta.title || t.participantFormDefaultTitle}
                 </h1>
                 <p className="text-sm text-slate-600">{meta.date}</p>
                 <p className="text-xs text-rose-600 pt-2 border-t border-slate-100">
-                  * សំណួរដែលមានសញ្ញាផ្កាយត្រូវបំពេញជាចាំបាច់
+                  {t.requiredFieldsNote}
                 </p>
               </div>
             </div>
@@ -767,8 +955,46 @@ function AttendanceAppContent() {
             <AttendanceForm
               isParticipantMode
               isCloudConnected={isCloudConnected}
+              language={language}
               onSubmitEntry={handleSubmitEntry}
               onNotify={showToast}
+            />
+          </div>
+        ) : !canViewFullDashboard ? (
+          <div className="max-w-5xl mx-auto space-y-4">
+            {/* Participant Restricted Dashboard Header */}
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span className="font-semibold text-indigo-700">{t.participantViewBadge}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">{sessionId}</span>
+                </div>
+                <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
+                  {meta.title || t.defaultSessionTitle}
+                </h1>
+                {meta.date && <p className="text-xs text-slate-600">{meta.date}</p>}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleToggleParticipantMode(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>{t.backToParticipantForm}</span>
+              </button>
+            </div>
+
+            <AttendanceTable
+              entries={entries}
+              loading={loadingSession}
+              readOnly
+              language={language}
+              onEdit={() => {}}
+              onDeleteSingle={() => {}}
+              onClearAll={() => {}}
+              onSeedDemo={() => {}}
             />
           </div>
         ) : (
@@ -777,14 +1003,10 @@ function AttendanceAppContent() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-medium text-slate-700">
-                  បន្ទប់ប្រជុំ៖ <span className="font-mono">{sessionId}</span>
+                  {t.meetingRoomLabel} <span className="font-mono">{sessionId}</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>
-                  {isCloudConnected
-                    ? 'បានភ្ជាប់ Cloud Firestore'
-                    : 'រក្សាទុកក្នុងឧបករណ៍ (Local)'}
-                </span>
+                <span>{isCloudConnected ? t.cloudConnected : t.localSaved}</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -794,14 +1016,14 @@ function AttendanceAppContent() {
                   className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FolderOpen className="w-4 h-4" />
-                  <span>បញ្ជីប្រជុំ</span>
+                  <span>{t.navSessions}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleToggleParticipantMode(true)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <span>សាកល្បងទម្រង់</span>
+                  <span>{t.previewFormBtn}</span>
                 </button>
                 <button
                   type="button"
@@ -809,23 +1031,23 @@ function AttendanceAppContent() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <QrCode className="w-4 h-4" />
-                  <span>QR & Link</span>
+                  <span>{t.qrLinkBtn}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleExportExcel()}
+                  onClick={() => void handleExportExcel(language)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
-                  <span>ទាញយក Excel</span>
+                  <span>{t.downloadExcelBtn}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleExportWord}
+                  onClick={() => handleExportWord(language)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>ទាញយក Word</span>
+                  <span>{t.downloadWordBtn}</span>
                 </button>
               </div>
             </div>
@@ -838,7 +1060,7 @@ function AttendanceAppContent() {
                     htmlFor="eventTitle"
                     className="block text-xs font-semibold text-slate-600 mb-1"
                   >
-                    ចំណងជើងកម្មវិធី / កិច្ចប្រជុំ
+                    {t.eventTitleLabel}
                   </label>
                   <div className="relative">
                     <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -851,7 +1073,7 @@ function AttendanceAppContent() {
                       value={meta.title}
                       onChange={(e) => handleMetaChange({ title: e.target.value }, false)}
                       onBlur={() => handleMetaChange({}, true)}
-                      placeholder="បញ្ចូលចំណងជើងកម្មវិធី ឬកិច្ចប្រជុំ..."
+                      placeholder={t.eventTitlePlaceholder}
                       className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
                     />
                   </div>
@@ -862,7 +1084,7 @@ function AttendanceAppContent() {
                     htmlFor="eventDate"
                     className="block text-xs font-semibold text-slate-600 mb-1"
                   >
-                    កាលបរិច្ឆេទ និងទីកន្លែង
+                    {t.eventDateLabel}
                   </label>
                   <div className="relative">
                     <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -875,7 +1097,7 @@ function AttendanceAppContent() {
                       value={meta.date}
                       onChange={(e) => handleMetaChange({ date: e.target.value }, false)}
                       onBlur={() => handleMetaChange({}, true)}
-                      placeholder="ថ្ងៃទី... ខែ... ឆ្នាំ..."
+                      placeholder={t.eventDatePlaceholder}
                       className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
                     />
                   </div>
@@ -889,6 +1111,7 @@ function AttendanceAppContent() {
                 <AttendanceForm
                   isParticipantMode={false}
                   isCloudConnected={isCloudConnected}
+                  language={language}
                   onSubmitEntry={handleSubmitEntry}
                   onNotify={showToast}
                 />
@@ -898,6 +1121,7 @@ function AttendanceAppContent() {
                 <AttendanceTable
                   entries={entries}
                   loading={loadingSession}
+                  language={language}
                   onEdit={(entry) => setEditingEntry(entry)}
                   onDeleteSingle={(entry) => setConfirmState({ mode: 'single', entry })}
                   onClearAll={() => setConfirmState({ mode: 'all' })}
@@ -906,14 +1130,18 @@ function AttendanceAppContent() {
               </div>
             </div>
 
-            {/* Organizer Signature & Meeting Report / Photo Appendix */}
+            {/* Organizer Signature & Official Report / Photo Appendix */}
             <OrganizerAndReportSection
               meta={meta}
+              entries={entries}
               photos={photos}
+              language={language}
+              onLanguageChange={handleLanguageChange}
               onMetaChange={handleMetaChange}
               onAddPhoto={handleAddPhoto}
               onUpdatePhotoCaption={handleUpdatePhotoCaption}
               onRemovePhoto={handleRemovePhoto}
+              onOpenReportPreview={() => setReportPreviewOpen(true)}
               onNotify={showToast}
             />
           </div>
@@ -921,11 +1149,24 @@ function AttendanceAppContent() {
       </main>
 
       {/* Modals */}
+      <ReportPreviewModal
+        open={reportPreviewOpen}
+        meta={meta}
+        entries={entries}
+        photos={photos}
+        language={language}
+        onLanguageChange={handleLanguageChange}
+        onClose={() => setReportPreviewOpen(false)}
+        onExportWord={handleExportWord}
+        onExportExcel={(lang) => void handleExportExcel(lang)}
+      />
+
       <QrShareModal
         open={qrOpen}
         sessionId={sessionId}
         eventTitle={meta.title}
         shareUrl={shareUrl}
+        language={language}
         onClose={() => setQrOpen(false)}
         onCreateNewRoom={handleCreateNewRoom}
         onPreviewParticipantMode={() => handleToggleParticipantMode(true)}
@@ -936,13 +1177,20 @@ function AttendanceAppContent() {
         open={sessionsOpen}
         currentSessionId={sessionId}
         sessions={savedSessions}
+        language={language}
         onSelectSession={handleSwitchSession}
         onCreateNewSession={handleCreateNewRoom}
+        onSoftDeleteSession={(item) => void handleSoftDeleteSession(item)}
+        onRestoreSession={(item) => void handleRestoreSession(item)}
+        onPermanentDeleteSession={(item) =>
+          setConfirmState({ mode: 'session_permanent', session: item })
+        }
         onClose={() => setSessionsOpen(false)}
       />
 
       <EditEntryModal
         entry={editingEntry}
+        language={language}
         onClose={() => setEditingEntry(null)}
         onSave={handleSaveEditedEntry}
         onNotify={showToast}
@@ -950,15 +1198,20 @@ function AttendanceAppContent() {
 
       <ConfirmModal
         open={Boolean(confirmState)}
+        language={language}
         title={
           confirmState?.mode === 'all'
-            ? 'លុបទិន្នន័យវត្តមានទាំងអស់?'
-            : 'លុបអ្នកចូលរួមនេះ?'
+            ? t.confirmDeleteAllTitle
+            : confirmState?.mode === 'session_permanent'
+              ? t.confirmPermDeleteSessionTitle
+              : t.confirmDeleteSingleTitle
         }
         description={
           confirmState?.mode === 'all'
-            ? 'សកម្មភាពនេះនឹងលុបឈ្មោះអ្នកចូលរួមទាំងអស់ចេញពីតារាង ហើយមិនអាចត្រឡប់វិញបានទេ។'
-            : `តើអ្នកពិតជាចង់លុប "${confirmState?.mode === 'single' ? confirmState.entry.fullName : ''}" ចេញពីតារាងវត្តមានមែនទេ?`
+            ? t.confirmDeleteAllDesc
+            : confirmState?.mode === 'session_permanent'
+              ? `${t.confirmPermDeleteSessionDescPrefix}${confirmState.session.title || confirmState.session.id}${t.confirmPermDeleteSessionDescSuffix}`
+              : `${t.confirmDeleteSingleDescPrefix}${confirmState?.mode === 'single' ? confirmState.entry.fullName : ''}${t.confirmDeleteSingleDescSuffix}`
         }
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => setConfirmState(null)}

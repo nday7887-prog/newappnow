@@ -8,9 +8,9 @@ import path from 'node:path';
  * Validates that DRAFT_firestore.rules / firestore.rules enforces every invariant
  * specified in security_spec.md and firebase-blueprint.json.
  */
-const rulesPath = fs.existsSync(path.resolve(process.cwd(), 'firestore.rules'))
-  ? path.resolve(process.cwd(), 'firestore.rules')
-  : path.resolve(process.cwd(), 'DRAFT_firestore.rules');
+const draftPath = path.resolve(process.cwd(), 'DRAFT_firestore.rules');
+const prodPath = path.resolve(process.cwd(), 'firestore.rules');
+const rulesPath = fs.existsSync(draftPath) ? draftPath : prodPath;
 
 const rulesContent = fs.readFileSync(rulesPath, 'utf8');
 const blueprint = JSON.parse(
@@ -22,7 +22,7 @@ test('Rules enforce rules_version = 2 and global default-deny safety net', () =>
   assert.match(rulesContent, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
 });
 
-test('Rules verify email_verified == true and restrict guest QR check-ins to create-only on public sessions', () => {
+test('Rules verify email_verified == true and restrict guest QR check-ins to create-only on entries', () => {
   assert.match(rulesContent, /request\.auth\.token\.email_verified\s*==\s*true/);
   assert.match(rulesContent, /incoming\(\)\.submittedBy\s*==\s*'public_qr'/);
   assert.doesNotMatch(rulesContent, /allow\s+(read|list|write)\s*:\s*if\s+isSignedIn\(\)\s*;/);
@@ -32,6 +32,7 @@ test('Rules enforce path ID hardening and validation helpers on create & update'
   assert.match(rulesContent, /function isValidId\(id\)/);
   assert.match(rulesContent, /isValidSession\(incoming\(\)\)/);
   assert.match(rulesContent, /isValidEntry\(incoming\(\), sessionId\)/);
+  assert.match(rulesContent, /isValidPublicEntry\(incoming\(\), sessionId\)/);
   assert.match(rulesContent, /isValidPhoto\(incoming\(\), sessionId\)/);
 });
 
@@ -42,14 +43,17 @@ test('Rules enforce temporal integrity using request.time and immutable fields',
   assert.match(rulesContent, /incoming\(\)\.createdAt\s*==\s*existing\(\)\.createdAt/);
 });
 
-test('Rules enforce PII isolation without get() inside allow list', () => {
+test('Rules enforce PII isolation without get() inside allow list and keep phone/signature out of publicEntries', () => {
   const listBlocks = rulesContent.match(/allow list:[\s\S]*?;/g) || [];
-  assert.ok(listBlocks.length >= 3, 'Expected list rules for sessions, entries, and photos');
+  assert.ok(listBlocks.length >= 4, 'Expected list rules for sessions, entries, publicEntries, and photos');
   for (const block of listBlocks) {
     assert.doesNotMatch(block, /\bget\s*\(/, 'allow list must not call get()');
     assert.doesNotMatch(block, /\bexists\s*\(/, 'allow list must not call exists()');
     assert.match(block, /resource\.data\./, 'allow list must evaluate resource.data');
   }
+  const publicProps = Object.keys(blueprint.entities.PublicAttendanceEntry.properties);
+  assert.equal(publicProps.includes('phone'), false);
+  assert.equal(publicProps.includes('signature'), false);
 });
 
 test('Rules enforce strict key checks and blueprint limits synchronously', () => {

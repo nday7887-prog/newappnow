@@ -9,16 +9,19 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import type { AttendanceEntry, GenderFilter } from '../types/attendance';
+import type { AppLanguage, AttendanceEntry, GenderFilter } from '../types/attendance';
 import {
   calculateAttendanceStats,
   calculateRoleSummaries,
   filterAttendanceEntries,
 } from '../utils/attendanceLogic';
+import { getGenderDisplayLabel, getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
 
 interface AttendanceTableProps {
   entries: readonly AttendanceEntry[];
   loading: boolean;
+  readOnly?: boolean;
+  language?: AppLanguage;
   onEdit: (entry: AttendanceEntry) => void;
   onDeleteSingle: (entry: AttendanceEntry) => void;
   onClearAll: () => void;
@@ -28,6 +31,8 @@ interface AttendanceTableProps {
 export function AttendanceTable({
   entries,
   loading,
+  readOnly = false,
+  language = 'km',
   onEdit,
   onDeleteSingle,
   onClearAll,
@@ -37,12 +42,15 @@ export function AttendanceTable({
   const [genderFilter, setGenderFilter] = useState<GenderFilter>('ALL');
   const [roleFilter, setRoleFilter] = useState('');
 
+  const t = UI_COPY[language];
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
   const filtered = useMemo(
     () => filterAttendanceEntries(entries, searchQuery, genderFilter, roleFilter),
     [entries, searchQuery, genderFilter, roleFilter]
   );
+
+  const countSuffix = t.personUnit ? ` ${t.personUnit}` : '';
 
   return (
     <div className="space-y-4">
@@ -53,7 +61,7 @@ export function AttendanceTable({
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs text-slate-500 font-medium">សរុបរួម</p>
+            <p className="text-xs text-slate-500 font-medium">{t.statTotal}</p>
             <p data-testid="stat-total" className="text-xl font-semibold text-slate-900 tabular-nums">
               {stats.total}
             </p>
@@ -65,7 +73,7 @@ export function AttendanceTable({
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs text-slate-500 font-medium">ប្រុស</p>
+            <p className="text-xs text-slate-500 font-medium">{t.statMale}</p>
             <p data-testid="stat-male" className="text-xl font-semibold text-slate-900 tabular-nums">
               {stats.male}
             </p>
@@ -77,7 +85,7 @@ export function AttendanceTable({
             <UserCheck className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs text-slate-500 font-medium">ស្រី</p>
+            <p className="text-xs text-slate-500 font-medium">{t.statFemale}</p>
             <p data-testid="stat-female" className="text-xl font-semibold text-slate-900 tabular-nums">
               {stats.female}
             </p>
@@ -89,19 +97,22 @@ export function AttendanceTable({
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">តារាងវត្តមានរួម</h2>
+            <h2 className="text-base font-semibold text-slate-900">{t.tableTitle}</h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-              បង្ហាញ {filtered.length} នាក់ ក្នុងចំណោម {stats.total} នាក់
+              {t.showingPrefix} {filtered.length} {t.showingMiddle} {stats.total} {t.showingSuffix}
               {roleFilter && (
                 <>
                   {' '}
-                  · តួនាទី៖ <span className="font-medium text-indigo-700">{roleFilter}</span>{' '}
+                  · {t.roleFilterLabel}{' '}
+                  <span className="font-medium text-indigo-700">
+                    {getLocalizedRoleLabel(roleFilter, language)}
+                  </span>{' '}
                   <button
                     type="button"
                     onClick={() => setRoleFilter('')}
                     className="text-indigo-700 hover:underline font-medium"
                   >
-                    (បង្ហាញទាំងអស់)
+                    {t.showAllBtn}
                   </button>
                 </>
               )}
@@ -122,7 +133,7 @@ export function AttendanceTable({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {option === 'ALL' ? 'ទាំងអស់' : option}
+                  {option === 'ALL' ? t.filterAll : getGenderDisplayLabel(option, language)}
                 </button>
               ))}
             </div>
@@ -130,7 +141,7 @@ export function AttendanceTable({
             {/* Search Input */}
             <div className="relative flex-1 sm:flex-initial">
               <label htmlFor="tableSearch" className="sr-only">
-                ស្វែងរកឈ្មោះអ្នកចូលរួម
+                {t.searchAria}
               </label>
               <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400 pointer-events-none">
                 <Search className="w-3.5 h-3.5" />
@@ -140,26 +151,26 @@ export function AttendanceTable({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ស្វែងរកឈ្មោះ ឬលេខ..."
+                placeholder={t.searchPlaceholder}
                 className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white w-full sm:w-44"
               />
             </div>
 
-            {stats.total > 0 && (
+            {!readOnly && stats.total > 0 && (
               <button
                 type="button"
                 onClick={onClearAll}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>លុបទាំងអស់</span>
+                <span>{t.clearAllBtn}</span>
               </button>
             )}
           </div>
         </div>
 
         {loading ? (
-          <div className="p-6 space-y-3" aria-busy="true" aria-label="កំពុងផ្ទុកទិន្នន័យ">
+          <div className="p-6 space-y-3" aria-busy="true" aria-label={t.loadingDataAria}>
             {[1, 2, 3].map((row) => (
               <div key={row} className="h-11 bg-slate-100 rounded-lg animate-pulse" />
             ))}
@@ -171,24 +182,24 @@ export function AttendanceTable({
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-800">
-                {stats.total === 0
-                  ? 'មិនទាន់មានទិន្នន័យវត្តមាននៅឡើយទេ'
-                  : 'រកមិនឃើញឈ្មោះដែលអ្នកស្វែងរកទេ'}
+                {stats.total === 0 ? t.emptyTitle : t.noSearchMatchTitle}
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
                 {stats.total === 0
-                  ? 'សូមបំពេញព័ត៌មាន និងចុះហត្ថលេខានៅក្នុងទម្រង់ខាងឆ្វេង ដើម្បីបញ្ចូលក្នុងតារាង។'
-                  : 'សូមសាកល្បងពាក្យស្វែងរកផ្សេង ឬប្តូរតម្រងភេទ។'}
+                  ? readOnly
+                    ? t.emptyReadOnlyDesc
+                    : t.emptyEditableDesc
+                  : t.noSearchMatchDesc}
               </p>
             </div>
-            {stats.total === 0 && (
+            {!readOnly && stats.total === 0 && (
               <button
                 type="button"
                 onClick={onSeedDemo}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                <span>បញ្ចូលទិន្នន័យគំរូសាកល្បង</span>
+                <span>{t.seedDemoBtn}</span>
               </button>
             )}
           </div>
@@ -210,41 +221,49 @@ export function AttendanceTable({
                             item.gender === 'ស្រី' ? 'text-rose-700' : 'text-sky-700'
                           }`}
                         >
-                          · {item.gender}
+                          · {getGenderDisplayLabel(item.gender, language)}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 mt-1">{item.role}</p>
-                      <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
-                        {item.phone}
+                      <p className="text-xs text-slate-600 mt-1">
+                        {getLocalizedRoleLabel(item.role, language)}
                       </p>
+                      {!readOnly && (
+                        <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
+                          {item.phone}
+                        </p>
+                      )}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEdit(item)}
-                        aria-label={`កែប្រែ ${item.fullName}`}
-                        className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSingle(item)}
-                        aria-label={`លុប ${item.fullName}`}
-                        className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onEdit(item)}
+                          aria-label={`${t.editAriaPrefix} ${item.fullName}`}
+                          className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSingle(item)}
+                          aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
+                          className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {!readOnly && item.signature && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
+                      <span className="text-xs text-slate-500">{t.signatureShort}</span>
+                      <img
+                        src={item.signature}
+                        alt={`${t.signatureShort} ${item.fullName}`}
+                        className="h-10 w-auto max-w-[140px] object-contain bg-white rounded border border-slate-200 px-1"
+                      />
                     </div>
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
-                    <span className="text-xs text-slate-500">ហត្ថលេខា</span>
-                    <img
-                      src={item.signature}
-                      alt={`ហត្ថលេខារបស់ ${item.fullName}`}
-                      className="h-10 w-auto max-w-[140px] object-contain bg-white rounded border border-slate-200 px-1"
-                    />
-                  </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -254,13 +273,17 @@ export function AttendanceTable({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4 text-center w-12">ល.រ</th>
-                    <th className="py-3 px-4">ឈ្មោះ</th>
-                    <th className="py-3 px-4 text-center w-20">ភេទ</th>
-                    <th className="py-3 px-4">តួនាទី / មុខរបរ</th>
-                    <th className="py-3 px-4">លេខទូរស័ព្ទ</th>
-                    <th className="py-3 px-4 text-center">ហត្ថលេខា</th>
-                    <th className="py-3 px-4 text-center w-24">សកម្មភាព</th>
+                    <th className="py-3 px-4 text-center w-12">{t.colNo}</th>
+                    <th className="py-3 px-4">{t.colName}</th>
+                    <th className="py-3 px-4 text-center w-20">{t.colGender}</th>
+                    <th className="py-3 px-4">{t.colRole}</th>
+                    {!readOnly && (
+                      <>
+                        <th className="py-3 px-4">{t.colPhone}</th>
+                        <th className="py-3 px-4 text-center">{t.colSignature}</th>
+                        <th className="py-3 px-4 text-center w-24">{t.colActions}</th>
+                      </>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -278,40 +301,48 @@ export function AttendanceTable({
                             item.gender === 'ស្រី' ? 'text-rose-700' : 'text-sky-700'
                           }`}
                         >
-                          {item.gender}
+                          {getGenderDisplayLabel(item.gender, language)}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-slate-700">{item.role}</td>
-                      <td className="py-3 px-4 text-slate-700 font-mono text-xs tabular-nums">
-                        {item.phone}
+                      <td className="py-3 px-4 text-slate-700">
+                        {getLocalizedRoleLabel(item.role, language)}
                       </td>
-                      <td className="py-2 px-4 text-center">
-                        <img
-                          src={item.signature}
-                          alt={`ហត្ថលេខារបស់ ${item.fullName}`}
-                          className="h-11 w-auto max-w-[110px] object-contain mx-auto bg-white rounded border border-slate-200 p-0.5"
-                        />
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onEdit(item)}
-                            aria-label={`កែប្រែ ${item.fullName}`}
-                            className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteSingle(item)}
-                            aria-label={`លុប ${item.fullName}`}
-                            className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                      {!readOnly && (
+                        <>
+                          <td className="py-3 px-4 text-slate-700 font-mono text-xs tabular-nums">
+                            {item.phone}
+                          </td>
+                          <td className="py-2 px-4 text-center">
+                            {item.signature && (
+                              <img
+                                src={item.signature}
+                                alt={`${t.signatureShort} ${item.fullName}`}
+                                className="h-11 w-auto max-w-[110px] object-contain mx-auto bg-white rounded border border-slate-200 p-0.5"
+                              />
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onEdit(item)}
+                                aria-label={`${t.editAriaPrefix} ${item.fullName}`}
+                                className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteSingle(item)}
+                                aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
+                                className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -332,11 +363,12 @@ export function AttendanceTable({
             <div className="flex items-center gap-2.5">
               <Briefcase className="w-4 h-4 text-indigo-600 shrink-0" />
               <h3 id="role-summary-heading" className="text-sm font-semibold text-slate-900">
-                សរុបតាមតួនាទី និងមុខរបរ
+                {t.roleSummaryTitle}
               </h3>
             </div>
             <span className="text-xs text-slate-500 tabular-nums">
-              {roleSummaries.length} តួនាទី · ស្រីសរុប {stats.female} នាក់
+              {roleSummaries.length} {t.roleCountSuffix} · {t.totalFemaleSummary} {stats.female}
+              {countSuffix}
             </span>
           </div>
 
@@ -344,11 +376,11 @@ export function AttendanceTable({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th className="py-2.5 px-4 text-center w-12">ល.រ</th>
-                  <th className="py-2.5 px-4">តួនាទី ឬមុខរបរ</th>
-                  <th className="py-2.5 px-4 text-right w-24">សរុប</th>
-                  <th className="py-2.5 px-4 text-right w-20">ប្រុស</th>
-                  <th className="py-2.5 px-4 text-right w-24">ស្រី</th>
+                  <th className="py-2.5 px-4 text-center w-12">{t.colNo}</th>
+                  <th className="py-2.5 px-4">{t.colRoleAlt}</th>
+                  <th className="py-2.5 px-4 text-right w-24">{t.colTotal}</th>
+                  <th className="py-2.5 px-4 text-right w-20">{t.statMale}</th>
+                  <th className="py-2.5 px-4 text-right w-24">{t.statFemale}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -370,17 +402,20 @@ export function AttendanceTable({
                           onClick={() => setRoleFilter(isActive ? '' : item.role)}
                           className="text-left font-medium text-slate-900 hover:text-indigo-700 transition-colors"
                         >
-                          {item.role}
+                          {getLocalizedRoleLabel(item.role, language)}
                         </button>
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-slate-900 tabular-nums">
-                        {item.total} នាក់
+                        {item.total}
+                        {countSuffix}
                       </td>
                       <td className="py-2.5 px-4 text-right text-sky-700 tabular-nums">
-                        {item.male} នាក់
+                        {item.male}
+                        {countSuffix}
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-rose-700 tabular-nums">
-                        {item.female} នាក់
+                        {item.female}
+                        {countSuffix}
                       </td>
                     </tr>
                   );
@@ -389,14 +424,19 @@ export function AttendanceTable({
               <tfoot>
                 <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
                   <td colSpan={2} className="py-2.5 px-4">
-                    សរុបរួមទាំងអស់
+                    {t.grandTotalRow}
                   </td>
-                  <td className="py-2.5 px-4 text-right tabular-nums">{stats.total} នាក់</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums">
+                    {stats.total}
+                    {countSuffix}
+                  </td>
                   <td className="py-2.5 px-4 text-right text-sky-700 tabular-nums">
-                    {stats.male} នាក់
+                    {stats.male}
+                    {countSuffix}
                   </td>
                   <td className="py-2.5 px-4 text-right text-rose-700 tabular-nums">
-                    {stats.female} នាក់
+                    {stats.female}
+                    {countSuffix}
                   </td>
                 </tr>
               </tfoot>

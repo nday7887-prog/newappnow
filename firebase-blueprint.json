@@ -2,7 +2,7 @@
   "entities": {
     "AttendanceSession": {
       "title": "AttendanceSession",
-      "description": "A digital attendance session / meeting room owned by an organizer.",
+      "description": "A digital attendance session / meeting room owned by an organizer, including official report template fields.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -20,7 +20,7 @@
         },
         "date": {
           "type": "string",
-          "description": "Date and location label for the meeting.",
+          "description": "Date and duration label for the meeting.",
           "maxLength": 120
         },
         "organizerName": {
@@ -40,12 +40,116 @@
         },
         "meetingReport": {
           "type": "string",
-          "description": "Summary report of the meeting.",
+          "description": "Legacy summary report of the meeting.",
           "maxLength": 5000
+        },
+        "institutionHeader": {
+          "type": "string",
+          "description": "Multi-line Ministry / Department header displayed at top-left of the official report.",
+          "maxLength": 500
+        },
+        "reportLocation": {
+          "type": "string",
+          "description": "Cluster / venue location line of the report.",
+          "maxLength": 300
+        },
+        "reportReference": {
+          "type": "string",
+          "description": "Reference letter line (យោង៖ ...).",
+          "maxLength": 300
+        },
+        "reportIntro": {
+          "type": "string",
+          "description": "Opening paragraph describing workshop/meeting context.",
+          "maxLength": 2000
+        },
+        "reportObjectives": {
+          "type": "string",
+          "description": "Section I: Objectives.",
+          "maxLength": 2000
+        },
+        "reportProcess": {
+          "type": "string",
+          "description": "Section III: Workshop/meeting proceedings by day.",
+          "maxLength": 4000
+        },
+        "reportStrengths": {
+          "type": "string",
+          "description": "Section IV.1: Strengths / achievements.",
+          "maxLength": 2000
+        },
+        "reportImprovements": {
+          "type": "string",
+          "description": "Section IV.2: Areas for improvement.",
+          "maxLength": 2000
+        },
+        "reportChallenges": {
+          "type": "string",
+          "description": "Section V: Challenges / remaining issues.",
+          "maxLength": 2000
+        },
+        "reportSolutions": {
+          "type": "string",
+          "description": "Section VI: Solutions.",
+          "maxLength": 2000
+        },
+        "reportSuggestions": {
+          "type": "string",
+          "description": "Section VII: Recommendations / requests.",
+          "maxLength": 2000
+        },
+        "reportNextSteps": {
+          "type": "string",
+          "description": "Section VIII: Next steps.",
+          "maxLength": 2000
+        },
+        "reportConclusion": {
+          "type": "string",
+          "description": "Section IX: Conclusion.",
+          "maxLength": 2000
+        },
+        "reportLunarDate": {
+          "type": "string",
+          "description": "Khmer lunar date line at report footer.",
+          "maxLength": 200
+        },
+        "reportSolarDate": {
+          "type": "string",
+          "description": "Gregorian date line at report footer.",
+          "maxLength": 200
+        },
+        "reportApprovalTitle": {
+          "type": "string",
+          "description": "Left-side approver title in official report footer.",
+          "maxLength": 200
+        },
+        "reportApprovalName": {
+          "type": "string",
+          "description": "Left-side approving authority name in official report footer.",
+          "maxLength": 120
+        },
+        "reportApprovalSignature": {
+          "type": "string",
+          "description": "Base64 PNG data URL of the approving authority digital signature.",
+          "maxLength": 150000
+        },
+        "reportReporterLabel": {
+          "type": "string",
+          "description": "Right-side reporter role label in official report footer.",
+          "maxLength": 200
+        },
+        "reportTitle": {
+          "type": "string",
+          "description": "Optional program or meeting title shown inside the official report and appendix.",
+          "maxLength": 200
         },
         "isPublicCheckIn": {
           "type": "boolean",
           "description": "Whether participants with the QR link can submit attendance entries without signing in."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Soft-delete flag indicating whether the session is in trash and recoverable."
         },
         "createdAt": {
           "type": "string",
@@ -69,7 +173,7 @@
     },
     "AttendanceEntry": {
       "title": "AttendanceEntry",
-      "description": "An individual participant attendance record with digital signature.",
+      "description": "An individual participant attendance record with phone PII and digital signature (restricted to owner/admin/submitter).",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -146,6 +250,68 @@
         "updatedAt"
       ]
     },
+    "PublicAttendanceEntry": {
+      "title": "PublicAttendanceEntry",
+      "description": "Non-PII public roster projection allowing QR participants to view the attendance list and role summary without exposing phone numbers or signatures.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Parent session document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionOwnerId": {
+          "type": "string",
+          "description": "Owner UID copied from the parent session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublicCheckIn": {
+          "type": "boolean",
+          "description": "Mirrors parent session's public check-in status so list rules evaluate without get()."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Participant full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "gender": {
+          "type": "string",
+          "description": "Participant gender.",
+          "enum": ["ប្រុស", "ស្រី"]
+        },
+        "role": {
+          "type": "string",
+          "description": "Participant role or occupation.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was last updated."
+        }
+      },
+      "required": [
+        "sessionId",
+        "sessionOwnerId",
+        "isPublicCheckIn",
+        "fullName",
+        "gender",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "AppendixPhoto": {
       "title": "AppendixPhoto",
       "description": "A meeting activity photo attached to the session appendix.",
@@ -198,7 +364,11 @@
     },
     "/sessions/{sessionId}/entries/{entryId}": {
       "schema": { "$ref": "#/entities/AttendanceEntry" },
-      "description": "Participant attendance records belonging to a session."
+      "description": "Private participant attendance records containing phone numbers and signatures."
+    },
+    "/sessions/{sessionId}/publicEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/PublicAttendanceEntry" },
+      "description": "Non-PII roster projection for participants viewing the attendance table and role summary."
     },
     "/sessions/{sessionId}/photos/{photoId}": {
       "schema": { "$ref": "#/entities/AppendixPhoto" },

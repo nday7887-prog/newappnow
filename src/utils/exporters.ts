@@ -1,10 +1,13 @@
-import type { AppendixPhoto, AttendanceEntry, SessionMeta } from '../types/attendance';
+import type { AppLanguage, AppendixPhoto, AttendanceEntry, SessionMeta } from '../types/attendance';
 import {
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
   getFileDateSuffix,
+  hasStructuredReportContent,
+  resolveReportViewData,
 } from './attendanceLogic';
+import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -21,16 +24,19 @@ export async function exportAttendanceToExcel(params: {
   meta: SessionMeta;
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
+  language?: AppLanguage;
 }): Promise<void> {
-  const { meta, entries, photos } = params;
+  const { meta, entries, photos, language = 'km' } = params;
+  const isEn = language === 'en';
+  const resolved = resolveReportViewData(meta, language);
+
   const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
-  const worksheet = workbook.addWorksheet('បញ្ជីវត្តមាន');
+  const worksheet = workbook.addWorksheet(isEn ? 'Attendance List' : 'បញ្ជីវត្តមាន');
 
   const stats = calculateAttendanceStats(entries);
   const roleSummaries = calculateRoleSummaries(entries);
-  const title = meta.title || 'បញ្ជីវត្តមាន';
-  const dateStr = meta.date || '';
+  const cellFontName = isEn ? 'Calibri' : 'Khmer OS Siemreap';
 
   worksheet.columns = [
     { key: 'no', width: 8 },
@@ -43,25 +49,27 @@ export async function exportAttendanceToExcel(params: {
 
   worksheet.mergeCells('A1:F1');
   const titleCell = worksheet.getCell('A1');
-  titleCell.value = title;
-  titleCell.font = { name: 'Khmer OS Siemreap', size: 15, bold: true };
+  titleCell.value = resolved.title;
+  titleCell.font = { name: cellFontName, size: 15, bold: true };
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
   worksheet.getRow(1).height = 32;
 
   worksheet.mergeCells('A2:F2');
   const dateCell = worksheet.getCell('A2');
-  dateCell.value = dateStr;
-  dateCell.font = { name: 'Khmer OS Siemreap', size: 11, color: { argb: 'FF475569' } };
+  dateCell.value = resolved.date;
+  dateCell.font = { name: cellFontName, size: 11, color: { argb: 'FF475569' } };
   dateCell.alignment = { vertical: 'middle', horizontal: 'center' };
   worksheet.getRow(2).height = 24;
 
   worksheet.getRow(3).height = 10;
 
   const headerRow = worksheet.getRow(4);
-  headerRow.values = ['ល.រ', 'ឈ្មោះ', 'ភេទ', 'តួនាទី ឬមុខរបរ', 'លេខទូរស័ព្ទ', 'ហត្ថលេខា'];
+  headerRow.values = isEn
+    ? ['No.', 'Full Name', 'Gender', 'Role / Occupation', 'Phone', 'Signature']
+    : ['ល.រ', 'ឈ្មោះ', 'ភេទ', 'តួនាទី ឬមុខរបរ', 'លេខទូរស័ព្ទ', 'ហត្ថលេខា'];
   headerRow.height = 28;
   headerRow.eachCell((cell) => {
-    cell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+    cell.font = { name: cellFontName, size: 11, bold: true };
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
@@ -81,11 +89,18 @@ export async function exportAttendanceToExcel(params: {
     const row = worksheet.getRow(rowNumber);
     row.height = 46;
 
-    row.values = [idx + 1, item.fullName, item.gender, item.role, item.phone, ''];
+    row.values = [
+      idx + 1,
+      item.fullName,
+      getGenderDisplayLabel(item.gender, language),
+      getLocalizedRoleLabel(item.role, language),
+      item.phone,
+      '',
+    ];
 
     row.eachCell((cell, colNumber) => {
       cell.font = {
-        name: 'Khmer OS Siemreap',
+        name: cellFontName,
         size: 11,
         bold: colNumber === 2,
       };
@@ -122,28 +137,33 @@ export async function exportAttendanceToExcel(params: {
   const summaryRowNum = 5 + entries.length + 1;
   worksheet.mergeCells(`A${summaryRowNum}:F${summaryRowNum}`);
   const summaryCell = worksheet.getCell(`A${summaryRowNum}`);
-  summaryCell.value = `សរុបអ្នកចូលរួម៖ ${stats.total} នាក់ (ប្រុស៖ ${stats.male} នាក់, ស្រី៖ ${stats.female} នាក់)`;
-  summaryCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+  summaryCell.value = isEn
+    ? `Total Participants: ${stats.total} (Male: ${stats.male}, Female: ${stats.female})`
+    : `សរុបអ្នកចូលរួម៖ ${stats.total} នាក់ (ប្រុស៖ ${stats.male} នាក់, ស្រី៖ ${stats.female} នាក់)`;
+  summaryCell.font = { name: cellFontName, size: 11, bold: true };
   summaryCell.alignment = { vertical: 'middle', horizontal: 'left' };
   worksheet.getRow(summaryRowNum).height = 26;
 
   let cursorRow = summaryRowNum + 2;
 
-  // Role & Occupation Summary Table (specifying female counts)
   if (roleSummaries.length > 0) {
     worksheet.mergeCells(`A${cursorRow}:E${cursorRow}`);
     const roleSectionTitle = worksheet.getCell(`A${cursorRow}`);
-    roleSectionTitle.value = 'សរុបតាមតួនាទី និងមុខរបរ';
-    roleSectionTitle.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+    roleSectionTitle.value = isEn
+      ? 'Summary by Role & Occupation'
+      : 'សរុបតាមតួនាទី និងមុខរបរ';
+    roleSectionTitle.font = { name: cellFontName, size: 11, bold: true };
     worksheet.getRow(cursorRow).height = 24;
     cursorRow++;
 
     const rHeaderRow = worksheet.getRow(cursorRow);
-    rHeaderRow.values = ['ល.រ', 'តួនាទី ឬមុខរបរ', 'ចំនួនសរុប', 'ប្រុស', 'ស្រី'];
+    rHeaderRow.values = isEn
+      ? ['No.', 'Role / Occupation', 'Total', 'Male', 'Female']
+      : ['ល.រ', 'តួនាទី ឬមុខរបរ', 'ចំនួនសរុប', 'ប្រុស', 'ស្រី'];
     rHeaderRow.height = 24;
     for (let col = 1; col <= 5; col++) {
       const cell = rHeaderRow.getCell(col);
-      cell.font = { name: 'Khmer OS Siemreap', size: 10.5, bold: true };
+      cell.font = { name: cellFontName, size: 10.5, bold: true };
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
@@ -161,12 +181,12 @@ export async function exportAttendanceToExcel(params: {
 
     roleSummaries.forEach((r, idx) => {
       const row = worksheet.getRow(cursorRow);
-      row.values = [idx + 1, r.role, r.total, r.male, r.female];
+      row.values = [idx + 1, getLocalizedRoleLabel(r.role, language), r.total, r.male, r.female];
       row.height = 22;
       for (let col = 1; col <= 5; col++) {
         const cell = row.getCell(col);
         cell.font = {
-          name: 'Khmer OS Siemreap',
+          name: cellFontName,
           size: 10.5,
           bold: col === 3 || col === 5,
         };
@@ -184,15 +204,19 @@ export async function exportAttendanceToExcel(params: {
     cursorRow += 1;
   }
 
-  const orgName = meta.organizerName.trim();
-  const orgRole = meta.organizerRole.trim();
   const orgSigDataUrl = meta.organizerSignature;
 
   let nextRow = cursorRow;
   worksheet.mergeCells(`D${nextRow}:F${nextRow}`);
   const orgHeaderCell = worksheet.getCell(`D${nextRow}`);
-  orgHeaderCell.value = orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${orgRole})` : 'អ្នករៀបចំបញ្ជីវត្តមាន';
-  orgHeaderCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+  orgHeaderCell.value = isEn
+    ? resolved.organizerRole
+      ? `Attendance Organizer (${resolved.organizerRole})`
+      : 'Attendance Organizer'
+    : resolved.organizerRole
+      ? `អ្នករៀបចំបញ្ជីវត្តមាន (${resolved.organizerRole})`
+      : 'អ្នករៀបចំបញ្ជីវត្តមាន';
+  orgHeaderCell.font = { name: cellFontName, size: 11, bold: true };
   orgHeaderCell.alignment = { vertical: 'middle', horizontal: 'center' };
   worksheet.getRow(nextRow).height = 22;
 
@@ -212,50 +236,124 @@ export async function exportAttendanceToExcel(params: {
   nextRow++;
   worksheet.mergeCells(`D${nextRow}:F${nextRow}`);
   const orgNameCell = worksheet.getCell(`D${nextRow}`);
-  orgNameCell.value = orgName || 'ហត្ថលេខា និងឈ្មោះ';
-  orgNameCell.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+  orgNameCell.value =
+    resolved.organizerName || (isEn ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ');
+  orgNameCell.font = { name: cellFontName, size: 11, bold: true };
   orgNameCell.alignment = { vertical: 'middle', horizontal: 'center' };
   worksheet.getRow(nextRow).height = 22;
 
-  const reportText = meta.meetingReport.trim();
-  if (reportText || photos.length > 0) {
-    const reportSheet = workbook.addWorksheet('របាយការណ៍ និងឧបសម្ព័ន្ធ');
-    reportSheet.columns = [{ width: 45 }, { width: 45 }];
+  const hasStructured = hasStructuredReportContent(meta);
+
+  if (hasStructured || photos.length > 0) {
+    const reportSheet = workbook.addWorksheet(
+      isEn ? 'Report & Appendix' : 'របាយការណ៍ និងឧបសម្ព័ន្ធ'
+    );
+    reportSheet.columns = [{ width: 48 }, { width: 48 }];
 
     reportSheet.mergeCells('A1:B1');
-    const rTitle = reportSheet.getCell('A1');
-    rTitle.value = 'របាយការណ៍សង្ខេប និងឧបសម្ព័ន្ធរូបភាពដំណើរប្រជុំ';
-    rTitle.font = { name: 'Khmer OS Siemreap', size: 14, bold: true };
-    rTitle.alignment = { vertical: 'middle', horizontal: 'center' };
-    reportSheet.getRow(1).height = 30;
+    const rNation = reportSheet.getCell('A1');
+    rNation.value = isEn
+      ? 'KINGDOM OF CAMBODIA — NATION RELIGION KING'
+      : 'ព្រះរាជាណាចក្រកម្ពុជា — ជាតិ សាសនា ព្រះមហាក្សត្រ';
+    rNation.font = {
+      name: isEn ? 'Times New Roman' : 'Khmer OS Muol Light',
+      size: 12,
+      bold: true,
+    };
+    rNation.alignment = { vertical: 'middle', horizontal: 'center' };
+    reportSheet.getRow(1).height = 28;
 
-    let rCursor = 3;
-    if (reportText) {
+    reportSheet.mergeCells('A2:B2');
+    const rTitle = reportSheet.getCell('A2');
+    rTitle.value = isEn ? `REPORT: ${resolved.title}` : `របាយការណ៍៖ ${resolved.title}`;
+    rTitle.font = { name: cellFontName, size: 13, bold: true };
+    rTitle.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    reportSheet.getRow(2).height = 30;
+
+    let rCursor = 4;
+    const appendTextBlock = (heading: string, body: string) => {
+      if (!body.trim()) return;
       reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
-      const rSub = reportSheet.getCell(`A${rCursor}`);
-      rSub.value = '១. ខ្លឹមសាររបាយការណ៍សង្ខេប៖';
-      rSub.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
-      reportSheet.getRow(rCursor).height = 24;
-
+      const hCell = reportSheet.getCell(`A${rCursor}`);
+      hCell.value = heading;
+      hCell.font = { name: cellFontName, size: 11, bold: true };
+      reportSheet.getRow(rCursor).height = 22;
       rCursor++;
+
       reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
-      const rBody = reportSheet.getCell(`A${rCursor}`);
-      rBody.value = reportText;
-      rBody.font = { name: 'Khmer OS Siemreap', size: 11 };
-      rBody.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+      const bCell = reportSheet.getCell(`A${rCursor}`);
+      bCell.value = body.trim();
+      bCell.font = { name: cellFontName, size: 10.5 };
+      bCell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
       const lineCount = Math.max(
-        3,
-        Math.ceil(reportText.length / 75) + (reportText.split('\n').length - 1)
+        2,
+        Math.ceil(body.trim().length / 80) + (body.trim().split('\n').length - 1)
       );
-      reportSheet.getRow(rCursor).height = lineCount * 20;
+      reportSheet.getRow(rCursor).height = lineCount * 19;
       rCursor += 2;
+    };
+
+    if (resolved.institutionLines.length > 0) {
+      appendTextBlock(
+        isEn ? 'Institutional Header' : 'ក្បាលលិខិតស្ថាប័ន',
+        resolved.institutionLines.join('\n')
+      );
     }
+    if (resolved.reportReference) {
+      appendTextBlock(isEn ? 'Reference:' : 'យោង៖', resolved.reportReference);
+    }
+    if (resolved.reportIntro) {
+      appendTextBlock(isEn ? 'Introduction' : 'សេចក្តីផ្តើម', resolved.reportIntro);
+    } else if (resolved.meetingReport && !resolved.reportObjectives) {
+      appendTextBlock(
+        isEn ? 'Meeting Summary' : 'ខ្លឹមសាររបាយការណ៍សង្ខេប',
+        resolved.meetingReport
+      );
+    }
+
+    appendTextBlock(isEn ? 'I. Objectives' : 'I. គោលបំណង', resolved.reportObjectives);
+
+    if (roleSummaries.length > 0) {
+      const compLines = roleSummaries
+        .map((r) =>
+          isEn
+            ? `− ${getLocalizedRoleLabel(r.role, language)}: Total ${r.total} (Female ${r.female})`
+            : `− ${r.role} : សរុប ${r.total} នាក់ (ស្រី ${r.female} នាក់)`
+        )
+        .concat(
+          isEn
+            ? `Grand Total: ${stats.total} participants (Female ${stats.female})`
+            : `សរុបរួម : ${stats.total} នាក់ (ស្រី ${stats.female} នាក់)`
+        )
+        .join('\n');
+      appendTextBlock(isEn ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម', compLines);
+    }
+
+    appendTextBlock(
+      isEn ? 'III. Workshop / Meeting Process' : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ',
+      resolved.reportProcess
+    );
+    appendTextBlock(isEn ? 'IV.1 Strengths' : 'IV.១ ចំណុចល្អ', resolved.reportStrengths);
+    appendTextBlock(
+      isEn ? 'IV.2 Areas for Improvement' : 'IV.២ ចំណុចកែលម្អ',
+      resolved.reportImprovements
+    );
+    appendTextBlock(
+      isEn ? 'V. Challenges / Remaining Issues' : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់',
+      resolved.reportChallenges
+    );
+    appendTextBlock(isEn ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ', resolved.reportSolutions);
+    appendTextBlock(isEn ? 'VII. Suggestions' : 'VII. សំណូមពរ', resolved.reportSuggestions);
+    appendTextBlock(isEn ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់', resolved.reportNextSteps);
+    appendTextBlock(isEn ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន', resolved.reportConclusion);
 
     if (photos.length > 0) {
       reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);
       const pHeader = reportSheet.getCell(`A${rCursor}`);
-      pHeader.value = '២. ឧបសម្ព័ន្ធរូបភាពសកម្មភាពដំណើរប្រជុំ៖';
-      pHeader.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+      pHeader.value = isEn
+        ? 'Activity & Workshop Photographs Appendix:'
+        : 'ឧបសម្ព័ន្ធរូបភាពសកម្មភាពដំណើរប្រជុំ៖';
+      pHeader.font = { name: cellFontName, size: 11, bold: true };
       reportSheet.getRow(rCursor).height = 24;
       rCursor++;
 
@@ -272,8 +370,8 @@ export async function exportAttendanceToExcel(params: {
           ext: { width: 290, height: 215 },
         });
         const cap1 = captionRow.getCell(1);
-        cap1.value = p1.caption || `រូបភាពទី ${i + 1}`;
-        cap1.font = { name: 'Khmer OS Siemreap', size: 10, italic: true };
+        cap1.value = p1.caption || (isEn ? `Photo ${i + 1}` : `រូបភាពទី ${i + 1}`);
+        cap1.font = { name: cellFontName, size: 10, italic: true };
         cap1.alignment = { vertical: 'middle', horizontal: 'center' };
 
         if (photos[i + 1]) {
@@ -284,8 +382,8 @@ export async function exportAttendanceToExcel(params: {
             ext: { width: 290, height: 215 },
           });
           const cap2 = captionRow.getCell(2);
-          cap2.value = p2.caption || `រូបភាពទី ${i + 2}`;
-          cap2.font = { name: 'Khmer OS Siemreap', size: 10, italic: true };
+          cap2.value = p2.caption || (isEn ? `Photo ${i + 2}` : `រូបភាពទី ${i + 2}`);
+          cap2.font = { name: cellFontName, size: 10, italic: true };
           cap2.alignment = { vertical: 'middle', horizontal: 'center' };
         }
 
@@ -294,12 +392,18 @@ export async function exportAttendanceToExcel(params: {
     }
 
     rCursor += 1;
-    reportSheet.mergeCells(`B${rCursor}:B${rCursor}`);
+    const approvalCell = reportSheet.getCell(`A${rCursor}`);
+    approvalCell.value = isEn
+      ? `Seen and Approved\n${resolved.reportApprovalTitle}`
+      : `បានឃើញ និងឯកភាព\n${resolved.reportApprovalTitle}`;
+    approvalCell.font = { name: cellFontName, size: 11, bold: true };
+    approvalCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+
     const rOrgHeader = reportSheet.getCell(`B${rCursor}`);
-    rOrgHeader.value = orgRole ? `អ្នករៀបចំបញ្ជីវត្តមាន (${orgRole})` : 'អ្នករៀបចំបញ្ជីវត្តមាន';
-    rOrgHeader.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+    rOrgHeader.value = resolved.reportReporterLabel;
+    rOrgHeader.font = { name: cellFontName, size: 11, bold: true };
     rOrgHeader.alignment = { vertical: 'middle', horizontal: 'center' };
-    reportSheet.getRow(rCursor).height = 22;
+    reportSheet.getRow(rCursor).height = 34;
 
     rCursor++;
     reportSheet.getRow(rCursor).height = 56;
@@ -315,10 +419,10 @@ export async function exportAttendanceToExcel(params: {
     }
 
     rCursor++;
-    reportSheet.mergeCells(`B${rCursor}:B${rCursor}`);
     const rOrgName = reportSheet.getCell(`B${rCursor}`);
-    rOrgName.value = orgName || 'ហត្ថលេខា និងឈ្មោះ';
-    rOrgName.font = { name: 'Khmer OS Siemreap', size: 11, bold: true };
+    rOrgName.value =
+      resolved.organizerName || (isEn ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ');
+    rOrgName.font = { name: cellFontName, size: 11, bold: true };
     rOrgName.alignment = { vertical: 'middle', horizontal: 'center' };
     reportSheet.getRow(rCursor).height = 22;
   }
@@ -327,17 +431,22 @@ export async function exportAttendanceToExcel(params: {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(blob, `បញ្ជីវត្តមាន_${getFileDateSuffix()}.xlsx`);
+  triggerDownload(
+    blob,
+    `${isEn ? 'Attendance_List' : 'បញ្ជីវត្តមាន'}_${getFileDateSuffix()}.xlsx`
+  );
 }
 
 export function exportAttendanceToWord(params: {
   meta: SessionMeta;
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
+  language?: AppLanguage;
 }): void {
   const wordHtml = buildWordExportHtml(params);
   const blob = new Blob(['\ufeff', wordHtml], {
     type: 'application/msword;charset=utf-8',
   });
-  triggerDownload(blob, `បញ្ជីវត្តមាន_${getFileDateSuffix()}.doc`);
+  const suffix = params.language === 'en' ? '_EN' : '';
+  triggerDownload(blob, `បញ្ជីវត្តមាន${suffix}_${getFileDateSuffix()}.doc`);
 }

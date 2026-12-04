@@ -1,13 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import { Copy, Download, ExternalLink, FileSpreadsheet, Plus, QrCode, X } from 'lucide-react';
+import type { AppLanguage } from '../types/attendance';
 import { getFileDateSuffix } from '../utils/attendanceLogic';
+import { UI_COPY } from '../utils/i18n';
 
 interface QrShareModalProps {
   open: boolean;
   sessionId: string;
   eventTitle: string;
   shareUrl: string;
+  language?: AppLanguage;
   onClose: () => void;
   onCreateNewRoom: () => void;
   onPreviewParticipantMode: () => void;
@@ -19,6 +22,7 @@ export function QrShareModal({
   sessionId,
   eventTitle,
   shareUrl,
+  language = 'km',
   onClose,
   onCreateNewRoom,
   onPreviewParticipantMode,
@@ -49,12 +53,14 @@ export function QrShareModal({
 
   if (!open) return null;
 
+  const t = UI_COPY[language];
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
-      onNotify('បានចម្លងតំណភ្ជាប់ (Link) រួចរាល់!', 'success');
+      onNotify(t.toastLinkCopied, 'success');
     } catch {
-      onNotify('សូមចម្លងតំណភ្ជាប់ពីប្រអប់ដោយផ្ទាល់!', 'info');
+      onNotify(t.toastLinkCopyFallback, 'info');
     }
   };
 
@@ -66,7 +72,7 @@ export function QrShareModal({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `QR_ចុះវត្តមាន_${getFileDateSuffix()}.png`;
+      a.download = `QR_${language === 'en' ? 'Attendance' : 'ចុះវត្តមាន'}_${getFileDateSuffix()}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
@@ -87,17 +93,15 @@ export function QrShareModal({
             </div>
             <div>
               <h2 id="qr-modal-title" className="text-base font-semibold text-slate-900">
-                QR Code និងតំណភ្ជាប់ចុះវត្តមាន
+                {t.qrModalTitle}
               </h2>
-              <p className="text-xs text-slate-500">
-                សម្រាប់ឱ្យអ្នកចូលរួមស្កែន ឬចុចបំពេញទម្រង់ (មិនចាំបាច់ចូលគណនី)
-              </p>
+              <p className="text-xs text-slate-500">{t.qrModalSubtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="បិទផ្ទាំង QR"
+            aria-label={t.qrCloseAria}
             className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
@@ -117,14 +121,14 @@ export function QrShareModal({
             className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>ទាញយករូបភាព QR</span>
+            <span>{t.downloadQrBtn}</span>
           </button>
         </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="shareLinkInput" className="text-xs font-medium text-slate-700">
-              តំណភ្ជាប់ទម្រង់អ្នកចូលរួម
+              {t.participantLinkLabel}
             </label>
             <button
               type="button"
@@ -132,7 +136,7 @@ export function QrShareModal({
               className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>បង្កើតកូដបន្ទប់ប្រជុំថ្មី</span>
+              <span>{t.createNewRoomCodeBtn}</span>
             </button>
           </div>
 
@@ -151,13 +155,13 @@ export function QrShareModal({
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               <Copy className="w-3.5 h-3.5" />
-              <span>ចម្លង Link</span>
+              <span>{t.copyLinkBtn}</span>
             </button>
             <a
               href={shareUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="បើកតំណភ្ជាប់ក្នុងផ្ទាំងថ្មី"
+              aria-label={t.openNewTabAria}
               className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors shrink-0"
             >
               <ExternalLink className="w-4 h-4" />
@@ -165,7 +169,7 @@ export function QrShareModal({
           </div>
 
           <p className="text-xs text-slate-500 font-mono">
-            លេខកូដបន្ទប់៖ {sessionId}
+            {t.roomCodeLabel} {sessionId}
           </p>
         </div>
 
@@ -176,14 +180,14 @@ export function QrShareModal({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>បើកសាកល្បងទម្រង់អ្នកចូលរួម</span>
+            <span>{t.openParticipantPreviewBtn}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
           >
-            បិទ
+            {t.closeBtn}
           </button>
         </div>
       </div>
