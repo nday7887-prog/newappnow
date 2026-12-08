@@ -429,6 +429,12 @@ export const UI_COPY = {
     voiceOn: 'បើកសំឡេង',
     voiceOff: 'បិទសំឡេង',
     voiceSuccessMessage: 'បានចុះឈ្មោះដោយជោគជ័យ',
+    // PWA Install
+    installAppBtn: 'ដំឡើងកម្មវិធី',
+    installIosBtn: 'ដំឡើងលើ iOS',
+    installIosTitle: 'ដំឡើងលើ iPhone / iPad',
+    installIosStep1: '១. ចុចប៊ូតុង Share (ចែករំលែក) នៅរបារខាងក្រោម ឬខាងលើនៃ Safari។',
+    installIosStep2: '២. អូសចុះក្រោម រួចជ្រើសរើស Add to Home Screen (បន្ថែមទៅអេក្រង់ដើម)។',
   },
   en: {
     brandTitle: 'Digital Attendance',
@@ -725,5 +731,11 @@ export const UI_COPY = {
     voiceOn: 'Sound On',
     voiceOff: 'Sound Off',
     voiceSuccessMessage: 'Checked in successfully',
+    // PWA Install
+    installAppBtn: 'Install App',
+    installIosBtn: 'Install on iOS',
+    installIosTitle: 'Install on iPhone / iPad',
+    installIosStep1: '1. Tap the Share button in the Safari toolbar.',
+    installIosStep2: '2. Scroll down and tap Add to Home Screen.',
   },
 } as const;

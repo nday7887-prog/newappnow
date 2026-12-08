@@ -85,6 +85,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { EditEntryModal } from './components/EditEntryModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OrganizerAndReportSection } from './components/OrganizerAndReportSection';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { QrShareModal } from './components/QrShareModal';
 import { ReportPreviewModal } from './components/ReportPreviewModal';
 import { SessionsDrawerModal, type SessionListItem } from './components/SessionsDrawerModal';
@@ -940,16 +941,21 @@ function AttendanceAppContent() {
       {/* Clean 3-Zone Top Navigation Bar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-8">
-          {/* Zone 1: Single text element Brand wordmark */}
+          {/* Zone 1: Brand Logo + Wordmark */}
           <a
             href={`?session=${sessionId}`}
             onClick={(e) => {
               e.preventDefault();
               handleToggleParticipantMode(false);
             }}
-            className="text-sm sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 text-sm sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            {t.brandTitle}
+            <img
+              src="/icon.svg"
+              alt=""
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg shrink-0"
+            />
+            <span>{t.brandTitle}</span>
           </a>
 
           {/* Zone 2: Concise single-line navigation links (visible to admin / organizer only) */}
@@ -989,8 +995,9 @@ function AttendanceAppContent() {
             </nav>
           )}
 
-          {/* Zone 3: Language Switcher + Account Action */}
+          {/* Zone 3: PWA Install + Language Switcher + Account Action */}
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <PWAInstallButton language={language} />
             <div
               role="group"
               aria-label={t.languageSwitcherLabel}
