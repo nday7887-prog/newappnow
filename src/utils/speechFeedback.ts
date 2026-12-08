@@ -239,8 +239,27 @@ export function prepareAudioFeedback(language?: AppLanguage): void {
   }
 }
 
+function getOutputStage(ctx: AudioContext): AudioNode {
+  if (typeof ctx.createDynamicsCompressor === 'function') {
+    try {
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(10, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.15, ctx.currentTime);
+      compressor.connect(ctx.destination);
+      return compressor;
+    } catch {
+      return ctx.destination;
+    }
+  }
+  return ctx.destination;
+}
+
 function scheduleChimeOnContext(ctx: AudioContext): number {
   const startBase = ctx.currentTime + 0.01;
+  const output = getOutputStage(ctx);
   const notes = [
     { freq: 523.25, start: 0, duration: 0.11 },
     { freq: 659.25, start: 0.08, duration: 0.12 },
@@ -254,11 +273,11 @@ function scheduleChimeOnContext(ctx: AudioContext): number {
     osc.frequency.setValueAtTime(freq, startBase + start);
 
     gain.gain.setValueAtTime(0.0001, startBase + start);
-    gain.gain.exponentialRampToValueAtTime(0.18, startBase + start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.42, startBase + start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, startBase + start + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(output);
     osc.start(startBase + start);
     osc.stop(startBase + start + duration + 0.03);
   });
@@ -275,9 +294,9 @@ function startBufferOnContext(
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
-    gain.gain.value = 1.3;
+    gain.gain.value = 1.65;
     source.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputStage(ctx));
 
     activeBufferSources.add(source);
     source.onended = () => {
