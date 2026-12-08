@@ -300,7 +300,7 @@ export function OrganizerAndReportSection({
                   value={meta.reportTitle}
                   onChange={(e) => onMetaChange({ reportTitle: e.target.value }, false)}
                   onBlur={() => onMetaChange({}, true)}
-                  placeholder={meta.title || t.reportProgramTitlePlaceholder}
+                  placeholder={t.reportProgramTitlePlaceholder}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>

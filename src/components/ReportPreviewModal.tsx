@@ -4,6 +4,7 @@ import type {
   AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
+  ExportScope,
   SessionMeta,
 } from '../types/attendance';
 import {
@@ -14,7 +15,7 @@ import {
   sanitizeExportFileName,
   toKhmerDigits,
 } from '../utils/attendanceLogic';
-import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
+import { getGenderDisplayLabel, getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
 
 interface ReportPreviewModalProps {
   open: boolean;
@@ -22,11 +23,12 @@ interface ReportPreviewModalProps {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
+  initialScope?: ExportScope;
   intendedFormat?: 'word' | 'excel' | null;
   onLanguageChange: (language: AppLanguage) => void;
   onClose: () => void;
-  onExportWord: (language: AppLanguage, customFileName?: string) => void;
-  onExportExcel: (language: AppLanguage, customFileName?: string) => void;
+  onExportWord: (language: AppLanguage, scope: ExportScope, customFileName?: string) => void;
+  onExportExcel: (language: AppLanguage, scope: ExportScope, customFileName?: string) => void;
 }
 
 function renderFormattedLines(text: string) {
@@ -75,18 +77,21 @@ export function ReportPreviewModal({
   entries,
   photos,
   language,
+  initialScope = 'both',
   intendedFormat = null,
   onLanguageChange,
   onClose,
   onExportWord,
   onExportExcel,
 }: ReportPreviewModalProps) {
+  const [activeScope, setActiveScope] = useState<ExportScope>(initialScope);
+
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
   const resolved = useMemo(() => resolveReportViewData(meta, language), [meta, language]);
   const defaultFileName = useMemo(
-    () => buildDefaultExportFileName(meta, language),
-    [meta, language]
+    () => buildDefaultExportFileName(meta, language, activeScope),
+    [meta, language, activeScope]
   );
 
   const [fileName, setFileName] = useState(defaultFileName);
@@ -94,10 +99,10 @@ export function ReportPreviewModal({
 
   useEffect(() => {
     if (open) {
-      setFileName(defaultFileName);
+      setActiveScope(initialScope);
       setHasCustomEditedName(false);
     }
-  }, [open]);
+  }, [open, initialScope]);
 
   useEffect(() => {
     if (open && !hasCustomEditedName) {
@@ -117,6 +122,9 @@ export function ReportPreviewModal({
   const fileExtHint =
     intendedFormat === 'excel' ? '.xlsx' : intendedFormat === 'word' ? '.doc' : '.doc / .xlsx';
 
+  const includeReport = activeScope === 'report' || activeScope === 'both';
+  const includeAttendance = activeScope === 'attendance' || activeScope === 'both';
+
   const handlePrintPdf = () => {
     const previousTitle = document.title;
     document.title = effectiveFileName;
@@ -128,6 +136,14 @@ export function ReportPreviewModal({
     window.print();
     window.setTimeout(restoreTitle, 1500);
   };
+
+  const scopeOptions: { id: ExportScope; label: string; desc: string }[] = [
+    { id: 'attendance', label: t.scopeAttendance, desc: t.scopeAttendanceDesc },
+    { id: 'report', label: t.scopeReport, desc: t.scopeReportDesc },
+    { id: 'both', label: t.scopeBoth, desc: t.scopeBothDesc },
+  ];
+
+  const activeScopeMeta = scopeOptions.find((s) => s.id === activeScope) || scopeOptions[2];
 
   return (
     <div
@@ -144,7 +160,7 @@ export function ReportPreviewModal({
               {isEnglishView ? t.previewTitleEn : t.previewTitleKm}
             </h3>
             <p className="text-xs text-slate-500">
-              {isEnglishView ? t.previewSubEn : t.previewSubKm}
+              {activeScopeMeta.desc}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -183,7 +199,7 @@ export function ReportPreviewModal({
             <button
               type="button"
               data-testid="preview-download-excel-btn"
-              onClick={() => onExportExcel(language, effectiveFileName)}
+              onClick={() => onExportExcel(language, activeScope, effectiveFileName)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors ${
                 intendedFormat === 'excel' ? 'ring-2 ring-emerald-300 ring-offset-1' : ''
               }`}
@@ -194,7 +210,7 @@ export function ReportPreviewModal({
             <button
               type="button"
               data-testid="preview-download-word-btn"
-              onClick={() => onExportWord(language, effectiveFileName)}
+              onClick={() => onExportWord(language, activeScope, effectiveFileName)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors ${
                 intendedFormat === 'word' ? 'ring-2 ring-blue-300 ring-offset-1' : ''
               }`}
@@ -222,15 +238,41 @@ export function ReportPreviewModal({
           </div>
         </div>
 
-        {/* Editable Export Filename Bar (Pre-download) */}
-        <div className="no-print px-4 sm:px-6 py-2.5 bg-slate-50 border-b border-slate-200 space-y-1.5">
-          {intendedFormat && (
-            <p className="text-xs font-medium text-indigo-700">
-              {intendedFormat === 'excel'
-                ? t.previewBeforeDownloadBannerExcel
-                : t.previewBeforeDownloadBannerWord}
-            </p>
-          )}
+        {/* 3-Section Download Scope Tabs + Editable Export Filename Bar */}
+        <div className="no-print px-4 sm:px-6 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label={t.downloadsSectionLabel}
+              className="inline-flex flex-wrap rounded-lg border border-slate-300 bg-white p-0.5 gap-0.5"
+            >
+              {scopeOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeScope === opt.id}
+                  data-testid={`preview-scope-${opt.id}`}
+                  onClick={() => setActiveScope(opt.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    activeScope === opt.id
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {intendedFormat && (
+              <p className="text-xs font-medium text-indigo-700">
+                {intendedFormat === 'excel'
+                  ? t.previewBeforeDownloadBannerExcel
+                  : t.previewBeforeDownloadBannerWord}
+              </p>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <label
               htmlFor="exportFileNameInput"
@@ -281,398 +323,616 @@ export function ReportPreviewModal({
             id="official-report-printable-area"
             data-testid="official-report-preview-sheet"
             data-report-language={isEnglishView ? 'en' : 'km'}
-            className={`max-w-[794px] mx-auto bg-white border border-slate-300 shadow-xs p-6 sm:p-10 text-slate-900 space-y-5 ${
+            data-preview-scope={activeScope}
+            className={`max-w-[794px] mx-auto bg-white border border-slate-300 shadow-xs p-6 sm:p-10 text-slate-900 space-y-6 ${
               isEnglishView ? 'font-serif' : ''
             }`}
           >
-            {/* Nation & Kingdom Header (Khmer OS Muol Light: 12pt / 11pt motto) */}
-            <div
-              data-testid="report-nation-header"
-              className={`text-center space-y-0.5 leading-[1.6] ${
-                isEnglishView ? 'font-serif font-bold' : 'font-muol-light'
-              }`}
-            >
-              <p className="text-[12pt]">
-                {isEnglishView ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}
-              </p>
-              <p
-                data-testid="report-nation-motto"
-                className={isEnglishView ? 'text-[12pt]' : 'text-[11pt]'}
-              >
-                {isEnglishView ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}
-              </p>
-            </div>
-
-            {/* Institutional Header (Top-Left, Khmer OS Muol Light 11pt) */}
-            <div
-              data-testid="report-institution-header"
-              className={`leading-[1.6] space-y-0.5 ${
-                isEnglishView
-                  ? 'font-serif font-semibold text-[11pt]'
-                  : 'font-muol-light text-[11pt]'
-              }`}
-            >
-              {resolved.institutionLines.map((line, i) => (
-                <p key={i}>{line}</p>
-              ))}
-            </div>
-
-            {/* Report Title, Date, Location (Khmer OS Muol Light 12pt) */}
-            <div
-              data-testid="report-title-block"
-              className={`text-center space-y-1 pt-1 leading-[1.6] ${
-                isEnglishView
-                  ? 'font-serif font-bold text-[12pt]'
-                  : 'font-muol-light text-[12pt]'
-              }`}
-            >
-              <p>{isEnglishView ? 'REPORT' : 'របាយការណ៍'}</p>
-              <p>{resolved.title}</p>
-              {resolved.date && <p>{resolved.date}</p>}
-              {resolved.reportLocation && <p>{resolved.reportLocation}</p>}
-            </div>
-
-            {/* Report Body Content Below (Khmer OS Battambang 10pt) */}
-            <div
-              data-testid="report-body-content"
-              className={`space-y-4 leading-[1.7] ${
-                isEnglishView ? 'font-serif text-[10pt]' : 'font-battambang text-[10pt]'
-              }`}
-            >
-              {/* Reference & Intro */}
-              {resolved.reportReference && (
-                <p>
-                  <span className="font-bold">
-                    {isEnglishView ? 'Reference: ' : 'យោង៖ '}
-                  </span>
-                  {resolved.reportReference}
-                </p>
-              )}
-
-              {resolved.reportIntro
-                ? renderFormattedLines(resolved.reportIntro)
-                : resolved.meetingReport
-                  ? renderFormattedLines(resolved.meetingReport)
-                  : null}
-
-              {/* I. Objectives */}
-              {resolved.reportObjectives && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'I. Objectives:' : 'I. គោលបំណង៖'}
+            {/* SECTION A: OFFICIAL REPORT & PHOTO APPENDIX */}
+            {includeReport && (
+              <div data-testid="preview-report-section" className="space-y-5">
+                {/* Nation & Kingdom Header (Khmer OS Muol Light: 12pt / 11pt motto) */}
+                <div
+                  data-testid="report-nation-header"
+                  className={`text-center space-y-0.5 leading-[1.6] ${
+                    isEnglishView ? 'font-serif font-bold' : 'font-muol-light'
+                  }`}
+                >
+                  <p className="text-[12pt]">
+                    {isEnglishView ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}
                   </p>
-                  {renderFormattedLines(resolved.reportObjectives)}
+                  <p
+                    data-testid="report-nation-motto"
+                    className={isEnglishView ? 'text-[12pt]' : 'text-[11pt]'}
+                  >
+                    {isEnglishView ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}
+                  </p>
                 </div>
-              )}
 
-              {/* II. Participant Composition (Auto-calculated from live attendance) */}
-              <div className="space-y-1">
-                <p className="font-bold">
-                  {isEnglishView ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម'}
-                </p>
-                {roleSummaries.length > 0 ? (
-                  <div className="pl-5 space-y-0.5">
-                    {roleSummaries.map((r) => {
-                      const roleLabel = getLocalizedRoleLabel(r.role, language);
-                      return (
-                        <div
-                          key={r.role}
-                          className="grid grid-cols-12 gap-2 items-baseline"
-                        >
-                          <span className="col-span-6 sm:col-span-7">− {roleLabel}</span>
+                {/* Institutional Header (Top-Left, Khmer OS Muol Light 11pt) */}
+                <div
+                  data-testid="report-institution-header"
+                  className={`leading-[1.6] space-y-0.5 ${
+                    isEnglishView
+                      ? 'font-serif font-semibold text-[11pt]'
+                      : 'font-muol-light text-[11pt]'
+                  }`}
+                >
+                  {resolved.institutionLines.map((line, i) => (
+                    <p key={i}>{line}</p>
+                  ))}
+                </div>
+
+                {/* Report Title, Date, Location (Khmer OS Muol Light 12pt) */}
+                <div
+                  data-testid="report-title-block"
+                  className={`text-center space-y-1 pt-1 leading-[1.6] ${
+                    isEnglishView
+                      ? 'font-serif font-bold text-[12pt]'
+                      : 'font-muol-light text-[12pt]'
+                  }`}
+                >
+                  <p>{isEnglishView ? 'REPORT' : 'របាយការណ៍'}</p>
+                  <p>{resolved.title}</p>
+                  {resolved.date && <p>{resolved.date}</p>}
+                  {resolved.reportLocation && <p>{resolved.reportLocation}</p>}
+                </div>
+
+                {/* Report Body Content Below (Khmer OS Battambang 10pt) */}
+                <div
+                  data-testid="report-body-content"
+                  className={`space-y-4 leading-[1.7] ${
+                    isEnglishView ? 'font-serif text-[10pt]' : 'font-battambang text-[10pt]'
+                  }`}
+                >
+                  {resolved.reportReference && (
+                    <p>
+                      <span className="font-bold">
+                        {isEnglishView ? 'Reference: ' : 'យោង៖ '}
+                      </span>
+                      {resolved.reportReference}
+                    </p>
+                  )}
+
+                  {resolved.reportIntro
+                    ? renderFormattedLines(resolved.reportIntro)
+                    : resolved.meetingReport
+                      ? renderFormattedLines(resolved.meetingReport)
+                      : null}
+
+                  {resolved.reportObjectives && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'I. Objectives:' : 'I. គោលបំណង៖'}
+                      </p>
+                      {renderFormattedLines(resolved.reportObjectives)}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <p className="font-bold">
+                      {isEnglishView ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម'}
+                    </p>
+                    {roleSummaries.length > 0 ? (
+                      <div className="pl-5 space-y-0.5">
+                        {roleSummaries.map((r) => {
+                          const roleLabel = getLocalizedRoleLabel(r.role, language);
+                          return (
+                            <div
+                              key={r.role}
+                              className="grid grid-cols-12 gap-2 items-baseline"
+                            >
+                              <span className="col-span-6 sm:col-span-7">− {roleLabel}</span>
+                              <span className="col-span-3 sm:col-span-2 tabular-nums">
+                                {isEnglishView
+                                  ? `Total ${formatNum(r.total)}`
+                                  : `សរុប ${formatNum(r.total)}នាក់`}
+                              </span>
+                              <span className="col-span-3 text-right sm:text-left tabular-nums">
+                                {isEnglishView
+                                  ? `Female ${formatNum(r.female)}`
+                                  : `ស្រី ${formatNum(r.female)}នាក់`}
+                              </span>
+                            </div>
+                          );
+                        })}
+                        <div className="grid grid-cols-12 gap-2 items-baseline font-bold pt-1 border-t border-slate-200 mt-1">
+                          <span className="col-span-6 sm:col-span-7 text-right pr-3">
+                            {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
+                          </span>
                           <span className="col-span-3 sm:col-span-2 tabular-nums">
                             {isEnglishView
-                              ? `Total ${formatNum(r.total)}`
-                              : `សរុប ${formatNum(r.total)}នាក់`}
+                              ? `${formatNum(stats.total)} participants`
+                              : `${formatNum(stats.total)}នាក់`}
                           </span>
                           <span className="col-span-3 text-right sm:text-left tabular-nums">
                             {isEnglishView
-                              ? `Female ${formatNum(r.female)}`
-                              : `ស្រី ${formatNum(r.female)}នាក់`}
+                              ? `Female ${formatNum(stats.female)}`
+                              : `ស្រី ${formatNum(stats.female)}នាក់`}
                           </span>
                         </div>
-                      );
-                    })}
-                    <div className="grid grid-cols-12 gap-2 items-baseline font-bold pt-1 border-t border-slate-200 mt-1">
-                      <span className="col-span-6 sm:col-span-7 text-right pr-3">
-                        {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
-                      </span>
-                      <span className="col-span-3 sm:col-span-2 tabular-nums">
-                        {isEnglishView
-                          ? `${formatNum(stats.total)} participants`
-                          : `${formatNum(stats.total)}នាក់`}
-                      </span>
-                      <span className="col-span-3 text-right sm:text-left tabular-nums">
-                        {isEnglishView
-                          ? `Female ${formatNum(stats.female)}`
-                          : `ស្រី ${formatNum(stats.female)}នាក់`}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="pl-6 text-slate-500 italic">
-                    {isEnglishView
-                      ? 'No participant composition data recorded yet'
-                      : 'មិនទាន់មានទិន្នន័យសមាសភាពចូលរួមនៅឡើយទេ'}
-                  </p>
-                )}
-              </div>
-
-              {/* III. Process */}
-              {resolved.reportProcess && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView
-                      ? 'III. Workshop / Meeting Process'
-                      : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
-                  </p>
-                  {renderFormattedLines(resolved.reportProcess)}
-                </div>
-              )}
-
-              {/* IV. Results */}
-              {(resolved.reportStrengths || resolved.reportImprovements) && (
-                <div className="space-y-1.5">
-                  <p className="font-bold">
-                    {isEnglishView ? 'IV. Achievements' : 'IV. លទ្ធផលសម្រេចបាន'}
-                  </p>
-                  {resolved.reportStrengths && (
-                    <div className="space-y-1">
-                      <p className="font-bold pl-4">
-                        {isEnglishView ? '1. Strengths' : '១. ចំណុចល្អ'}
-                      </p>
-                      {renderFormattedLines(resolved.reportStrengths)}
-                    </div>
-                  )}
-                  {resolved.reportImprovements && (
-                    <div className="space-y-1">
-                      <p className="font-bold pl-4">
-                        {isEnglishView ? '2. Areas for Improvement' : '២. ចំណុចកែលម្អ'}
-                      </p>
-                      {renderFormattedLines(resolved.reportImprovements)}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* V - IX */}
-              {resolved.reportChallenges && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView
-                      ? 'V. Challenges / Remaining Issues'
-                      : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់'}
-                  </p>
-                  {renderFormattedLines(resolved.reportChallenges)}
-                </div>
-              )}
-              {resolved.reportSolutions && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ'}
-                  </p>
-                  {renderFormattedLines(resolved.reportSolutions)}
-                </div>
-              )}
-              {resolved.reportSuggestions && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'VII. Suggestions' : 'VII. សំណូមពរ'}
-                  </p>
-                  {renderFormattedLines(resolved.reportSuggestions)}
-                </div>
-              )}
-              {resolved.reportNextSteps && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់'}
-                  </p>
-                  {renderFormattedLines(resolved.reportNextSteps)}
-                </div>
-              )}
-              {resolved.reportConclusion && (
-                <div className="space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន'}
-                  </p>
-                  {renderFormattedLines(resolved.reportConclusion)}
-                </div>
-              )}
-
-              {/* Dual Signature Footer */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 items-start">
-                <div className="text-center space-y-1">
-                  <p className="font-bold">
-                    {isEnglishView ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}
-                  </p>
-                  <p className="font-bold">{resolved.reportApprovalTitle}</p>
-                  {meta.reportApprovalSignature ? (
-                    <img
-                      src={meta.reportApprovalSignature}
-                      alt={
-                        isEnglishView
-                          ? 'Approver Signature'
-                          : 'ហត្ថលេខាអ្នកឯកភាព'
-                      }
-                      data-testid="preview-approver-signature-img"
-                      className="h-14 mx-auto object-contain"
-                    />
-                  ) : (
-                    <div className="h-14" />
-                  )}
-                  <p className={resolved.reportApprovalName ? 'font-bold' : ''}>
-                    {resolved.reportApprovalName || '..........................................'}
-                  </p>
-                </div>
-                <div className="text-center space-y-1">
-                  {resolved.reportLunarDate && <p>{resolved.reportLunarDate}</p>}
-                  <p>{resolved.reportSolarDate}</p>
-                  <p className="font-bold">{resolved.reportReporterLabel}</p>
-                  {meta.organizerSignature ? (
-                    <img
-                      src={meta.organizerSignature}
-                      alt={
-                        isEnglishView
-                          ? 'Reporter Signature'
-                          : 'ហត្ថលេខាអ្នកធ្វើរបាយការណ៍'
-                      }
-                      className="h-14 mx-auto object-contain"
-                    />
-                  ) : (
-                    <div className="h-14" />
-                  )}
-                  <p className="font-bold">
-                    {resolved.organizerName || '..........................................'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Page 4 Style Photo Appendix */}
-              {photos.length > 0 && (
-                <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-4">
-                  <div className="text-center space-y-0.5">
-                    <p
-                      className={
-                        isEnglishView
-                          ? 'font-serif font-bold text-[12pt]'
-                          : 'font-muol-light text-[12pt]'
-                      }
-                    >
-                      {isEnglishView ? 'APPENDIX' : 'ឧបសម្ព័ន្ធ'}
-                    </p>
-                    <p
-                      data-testid="report-appendix-program-title"
-                      className={
-                        isEnglishView
-                          ? 'font-serif font-bold text-[11pt]'
-                          : 'font-muol-light text-[11pt]'
-                      }
-                    >
-                      {resolved.title}
-                    </p>
-                    <p className="font-bold">
-                      {isEnglishView
-                        ? 'Activity & Workshop Photographs'
-                        : 'រូបភាពដំណើរការ និងសកម្មភាព'}
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-0 border border-slate-400">
-                    {photos.map((photo, idx) => (
-                      <div
-                        key={photo.id}
-                        className="p-2.5 border border-slate-300 flex flex-col items-center text-center"
-                      >
-                        <img
-                          src={photo.dataUrl}
-                          alt={
-                            photo.caption ||
-                            (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
-                          }
-                          className="w-full h-44 object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                        {photo.caption && (
-                          <p className="text-slate-600 mt-1.5">{photo.caption}</p>
-                        )}
                       </div>
-                    ))}
+                    ) : (
+                      <p className="pl-6 text-slate-500 italic">
+                        {isEnglishView
+                          ? 'No participant composition data recorded yet'
+                          : 'មិនទាន់មានទិន្នន័យសមាសភាពចូលរួមនៅឡើយទេ'}
+                      </p>
+                    )}
                   </div>
-                </div>
-              )}
 
-              {/* Page 5 Style Composition Matrix */}
-              {roleSummaries.length > 0 && (
-                <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-3">
-                  <p className="font-bold">
-                    {isEnglishView
-                      ? 'Participant Composition Summary'
-                      : 'តារាងសមាសភាពចូលរួម'}
-                  </p>
-                  <table className="w-full border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100">
-                        <th className="border border-slate-400 py-2 px-2 text-center w-12">
-                          {isEnglishView ? 'No.' : 'ល.រ'}
-                        </th>
-                        <th className="border border-slate-400 py-2 px-3 text-left">
-                          {isEnglishView ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}
-                        </th>
-                        <th className="border border-slate-400 py-2 px-3 text-center w-20">
-                          {isEnglishView ? 'Total' : 'សរុប'}
-                        </th>
-                        <th className="border border-slate-400 py-2 px-3 text-center w-20">
-                          {isEnglishView ? 'Male' : 'ប្រុស'}
-                        </th>
-                        <th className="border border-slate-400 py-2 px-3 text-center w-20">
-                          {isEnglishView ? 'Female' : 'ស្រី'}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {roleSummaries.map((r, idx) => {
-                        const roleLabel = getLocalizedRoleLabel(r.role, language);
-                        return (
-                          <tr key={r.role}>
-                            <td className="border border-slate-400 py-1.5 px-2 text-center">
-                              {formatNum(idx + 1)}
-                            </td>
-                            <td className="border border-slate-400 py-1.5 px-3">
-                              {roleLabel}
-                            </td>
-                            <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold">
-                              {formatNum(r.total)}
+                  {resolved.reportProcess && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView
+                          ? 'III. Workshop / Meeting Process'
+                          : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
+                      </p>
+                      {renderFormattedLines(resolved.reportProcess)}
+                    </div>
+                  )}
+
+                  {(resolved.reportStrengths || resolved.reportImprovements) && (
+                    <div className="space-y-1.5">
+                      <p className="font-bold">
+                        {isEnglishView ? 'IV. Achievements' : 'IV. លទ្ធផលសម្រេចបាន'}
+                      </p>
+                      {resolved.reportStrengths && (
+                        <div className="space-y-1">
+                          <p className="font-bold pl-4">
+                            {isEnglishView ? '1. Strengths' : '១. ចំណុចល្អ'}
+                          </p>
+                          {renderFormattedLines(resolved.reportStrengths)}
+                        </div>
+                      )}
+                      {resolved.reportImprovements && (
+                        <div className="space-y-1">
+                          <p className="font-bold pl-4">
+                            {isEnglishView ? '2. Areas for Improvement' : '២. ចំណុចកែលម្អ'}
+                          </p>
+                          {renderFormattedLines(resolved.reportImprovements)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {resolved.reportChallenges && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView
+                          ? 'V. Challenges / Remaining Issues'
+                          : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់'}
+                      </p>
+                      {renderFormattedLines(resolved.reportChallenges)}
+                    </div>
+                  )}
+                  {resolved.reportSolutions && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ'}
+                      </p>
+                      {renderFormattedLines(resolved.reportSolutions)}
+                    </div>
+                  )}
+                  {resolved.reportSuggestions && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'VII. Suggestions' : 'VII. សំណូមពរ'}
+                      </p>
+                      {renderFormattedLines(resolved.reportSuggestions)}
+                    </div>
+                  )}
+                  {resolved.reportNextSteps && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់'}
+                      </p>
+                      {renderFormattedLines(resolved.reportNextSteps)}
+                    </div>
+                  )}
+                  {resolved.reportConclusion && (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន'}
+                      </p>
+                      {renderFormattedLines(resolved.reportConclusion)}
+                    </div>
+                  )}
+
+                  {/* Dual Signature Footer */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 items-start">
+                    <div className="text-center space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}
+                      </p>
+                      <p className="font-bold">{resolved.reportApprovalTitle}</p>
+                      {meta.reportApprovalSignature ? (
+                        <img
+                          src={meta.reportApprovalSignature}
+                          alt={isEnglishView ? 'Approver Signature' : 'ហត្ថលេខាអ្នកឯកភាព'}
+                          data-testid="preview-approver-signature-img"
+                          className="h-14 mx-auto object-contain"
+                        />
+                      ) : (
+                        <div className="h-14" />
+                      )}
+                      <p className={resolved.reportApprovalName ? 'font-bold' : ''}>
+                        {resolved.reportApprovalName || '..........................................'}
+                      </p>
+                    </div>
+                    <div className="text-center space-y-1">
+                      {resolved.reportLunarDate && <p>{resolved.reportLunarDate}</p>}
+                      <p>{resolved.reportSolarDate}</p>
+                      <p className="font-bold">{resolved.reportReporterLabel}</p>
+                      {meta.organizerSignature ? (
+                        <img
+                          src={meta.organizerSignature}
+                          alt={
+                            isEnglishView ? 'Reporter Signature' : 'ហត្ថលេខាអ្នកធ្វើរបាយការណ៍'
+                          }
+                          className="h-14 mx-auto object-contain"
+                        />
+                      ) : (
+                        <div className="h-14" />
+                      )}
+                      <p className="font-bold">
+                        {resolved.organizerName || '..........................................'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Photo Appendix */}
+                  {photos.length > 0 && (
+                    <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-4">
+                      <div className="text-center space-y-0.5">
+                        <p
+                          className={
+                            isEnglishView
+                              ? 'font-serif font-bold text-[12pt]'
+                              : 'font-muol-light text-[12pt]'
+                          }
+                        >
+                          {isEnglishView ? 'APPENDIX' : 'ឧបសម្ព័ន្ធ'}
+                        </p>
+                        <p
+                          data-testid="report-appendix-program-title"
+                          className={
+                            isEnglishView
+                              ? 'font-serif font-bold text-[11pt]'
+                              : 'font-muol-light text-[11pt]'
+                          }
+                        >
+                          {resolved.title}
+                        </p>
+                        <p className="font-bold">
+                          {isEnglishView
+                            ? 'Activity & Workshop Photographs'
+                            : 'រូបភាពដំណើរការ និងសកម្មភាព'}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-0 border border-slate-400">
+                        {photos.map((photo, idx) => (
+                          <div
+                            key={photo.id}
+                            className="p-2.5 border border-slate-300 flex flex-col items-center text-center"
+                          >
+                            <img
+                              src={photo.dataUrl}
+                              alt={
+                                photo.caption ||
+                                (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
+                              }
+                              className="w-full h-44 object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                            {photo.caption && (
+                              <p className="text-slate-600 mt-1.5">{photo.caption}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Standalone Composition Matrix when viewing Report-only scope */}
+                  {activeScope === 'report' && roleSummaries.length > 0 && (
+                    <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-3">
+                      <p className="font-bold">
+                        {isEnglishView
+                          ? 'Participant Composition Summary'
+                          : 'តារាងសមាសភាពចូលរួម'}
+                      </p>
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100">
+                            <th className="border border-slate-400 py-2 px-2 text-center w-12">
+                              {isEnglishView ? 'No.' : 'ល.រ'}
+                            </th>
+                            <th className="border border-slate-400 py-2 px-3 text-left">
+                              {isEnglishView ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}
+                            </th>
+                            <th className="border border-slate-400 py-2 px-3 text-center w-20">
+                              {isEnglishView ? 'Total' : 'សរុប'}
+                            </th>
+                            <th className="border border-slate-400 py-2 px-3 text-center w-20">
+                              {isEnglishView ? 'Male' : 'ប្រុស'}
+                            </th>
+                            <th className="border border-slate-400 py-2 px-3 text-center w-20">
+                              {isEnglishView ? 'Female' : 'ស្រី'}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roleSummaries.map((r, idx) => {
+                            const roleLabel = getLocalizedRoleLabel(r.role, language);
+                            return (
+                              <tr key={r.role}>
+                                <td className="border border-slate-400 py-1.5 px-2 text-center">
+                                  {formatNum(idx + 1)}
+                                </td>
+                                <td className="border border-slate-400 py-1.5 px-3">{roleLabel}</td>
+                                <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold">
+                                  {formatNum(r.total)}
+                                </td>
+                                <td className="border border-slate-400 py-1.5 px-3 text-center">
+                                  {formatNum(r.male)}
+                                </td>
+                                <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold">
+                                  {formatNum(r.female)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          <tr className="bg-slate-50 font-bold">
+                            <td colSpan={2} className="border border-slate-400 py-1.5 px-3 text-right">
+                              {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
                             </td>
                             <td className="border border-slate-400 py-1.5 px-3 text-center">
-                              {formatNum(r.male)}
+                              {formatNum(stats.total)}
                             </td>
-                            <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold">
-                              {formatNum(r.female)}
+                            <td className="border border-slate-400 py-1.5 px-3 text-center">
+                              {formatNum(stats.male)}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-3 text-center">
+                              {formatNum(stats.female)}
                             </td>
                           </tr>
-                        );
-                      })}
-                      <tr className="bg-slate-50 font-bold">
-                        <td
-                          colSpan={2}
-                          className="border border-slate-400 py-1.5 px-3 text-right"
-                        >
-                          {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
-                        </td>
-                        <td className="border border-slate-400 py-1.5 px-3 text-center">
-                          {formatNum(stats.total)}
-                        </td>
-                        <td className="border border-slate-400 py-1.5 px-3 text-center">
-                          {formatNum(stats.male)}
-                        </td>
-                        <td className="border border-slate-400 py-1.5 px-3 text-center">
-                          {formatNum(stats.female)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+
+            {/* SECTION B: ATTENDANCE LIST (A4 FORMAT) */}
+            {includeAttendance && (
+              <div
+                data-testid="preview-attendance-section"
+                className={`space-y-4 ${
+                  includeReport ? 'print-page-break pt-6 border-t-2 border-dashed border-slate-200' : ''
+                }`}
+              >
+                <div
+                  className={`text-center space-y-0.5 leading-[1.6] ${
+                    isEnglishView ? 'font-serif font-bold' : 'font-muol-light'
+                  }`}
+                >
+                  <p className="text-[12pt]">
+                    {isEnglishView ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}
+                  </p>
+                  <p className={isEnglishView ? 'text-[12pt]' : 'text-[11pt]'}>
+                    {isEnglishView ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}
+                  </p>
+                </div>
+
+                <div
+                  className={`text-center space-y-1 leading-[1.6] ${
+                    isEnglishView
+                      ? 'font-serif font-bold text-[12pt]'
+                      : 'font-muol-light text-[12pt]'
+                  }`}
+                >
+                  <p data-testid="attendance-list-title">{resolved.attendanceTitle}</p>
+                  {resolved.linkedProgramTitle && (
+                    <p
+                      data-testid="attendance-linked-program-title"
+                      className="text-[11pt]"
+                    >
+                      {resolved.linkedProgramTitle}
+                    </p>
+                  )}
+                  {resolved.date && <p>{resolved.date}</p>}
+                </div>
+
+                <div
+                  className={`space-y-4 leading-[1.6] ${
+                    isEnglishView ? 'font-serif text-[10pt]' : 'font-battambang text-[10pt]'
+                  }`}
+                >
+                  {entries.length === 0 ? (
+                    <p className="text-center text-slate-500 py-6 border border-dashed border-slate-300 rounded-lg">
+                      {isEnglishView
+                        ? 'No attendance entries recorded yet.'
+                        : 'មិនទាន់មានទិន្នន័យវត្តមានអ្នកចូលរួមនៅឡើយទេ។'}
+                    </p>
+                  ) : (
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100">
+                          <th className="border border-slate-400 py-2 px-2 text-center w-10">
+                            {isEnglishView ? 'No.' : 'ល.រ'}
+                          </th>
+                          <th className="border border-slate-400 py-2 px-2.5 text-left">
+                            {isEnglishView ? 'Full Name' : 'ឈ្មោះ'}
+                          </th>
+                          <th className="border border-slate-400 py-2 px-2 text-center w-16">
+                            {isEnglishView ? 'Gender' : 'ភេទ'}
+                          </th>
+                          <th className="border border-slate-400 py-2 px-2.5 text-left">
+                            {isEnglishView ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}
+                          </th>
+                          <th className="border border-slate-400 py-2 px-2 text-center w-28">
+                            {isEnglishView ? 'Phone' : 'លេខទូរស័ព្ទ'}
+                          </th>
+                          <th className="border border-slate-400 py-2 px-2 text-center w-28">
+                            {isEnglishView ? 'Signature' : 'ហត្ថលេខា'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {entries.map((item, idx) => (
+                          <tr key={item.id}>
+                            <td className="border border-slate-400 py-1.5 px-2 text-center tabular-nums">
+                              {formatNum(idx + 1)}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-2.5 font-semibold">
+                              {item.fullName}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-2 text-center">
+                              {getGenderDisplayLabel(item.gender, language)}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-2.5">
+                              {getLocalizedRoleLabel(item.role, language)}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-2 text-center tabular-nums">
+                              {item.phone || '—'}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2 text-center">
+                              {item.signature ? (
+                                <img
+                                  src={item.signature}
+                                  alt={item.fullName}
+                                  className="h-10 mx-auto object-contain"
+                                />
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+
+                  <p className="font-bold">
+                    {isEnglishView
+                      ? `Total Participants: ${formatNum(stats.total)} (Male: ${formatNum(stats.male)}, Female: ${formatNum(stats.female)})`
+                      : `សរុបអ្នកចូលរួម៖ ${formatNum(stats.total)} នាក់ (ប្រុស៖ ${formatNum(stats.male)} នាក់, ស្រី៖ ${formatNum(stats.female)} នាក់)`}
+                  </p>
+
+                  {roleSummaries.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <p className="font-bold">
+                        {isEnglishView
+                          ? 'Participant Composition Summary (By Role / Occupation)'
+                          : 'តារាងសមាសភាពចូលរួម (សរុបតាមតួនាទី និងមុខរបរ)'}
+                      </p>
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100">
+                            <th className="border border-slate-400 py-1.5 px-2 text-center w-12">
+                              {isEnglishView ? 'No.' : 'ល.រ'}
+                            </th>
+                            <th className="border border-slate-400 py-1.5 px-3 text-left">
+                              {isEnglishView ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ'}
+                            </th>
+                            <th className="border border-slate-400 py-1.5 px-3 text-center w-20">
+                              {isEnglishView ? 'Total' : 'សរុប'}
+                            </th>
+                            <th className="border border-slate-400 py-1.5 px-3 text-center w-20">
+                              {isEnglishView ? 'Male' : 'ប្រុស'}
+                            </th>
+                            <th className="border border-slate-400 py-1.5 px-3 text-center w-20">
+                              {isEnglishView ? 'Female' : 'ស្រី'}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roleSummaries.map((r, idx) => (
+                            <tr key={r.role}>
+                              <td className="border border-slate-400 py-1.5 px-2 text-center tabular-nums">
+                                {formatNum(idx + 1)}
+                              </td>
+                              <td className="border border-slate-400 py-1.5 px-3">
+                                {getLocalizedRoleLabel(r.role, language)}
+                              </td>
+                              <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold tabular-nums">
+                                {isEnglishView
+                                  ? formatNum(r.total)
+                                  : `${formatNum(r.total)} នាក់`}
+                              </td>
+                              <td className="border border-slate-400 py-1.5 px-3 text-center tabular-nums">
+                                {isEnglishView
+                                  ? formatNum(r.male)
+                                  : `${formatNum(r.male)} នាក់`}
+                              </td>
+                              <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold tabular-nums">
+                                {isEnglishView
+                                  ? formatNum(r.female)
+                                  : `${formatNum(r.female)} នាក់`}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr className="bg-slate-50 font-bold">
+                            <td
+                              colSpan={2}
+                              className="border border-slate-400 py-1.5 px-3 text-right"
+                            >
+                              {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-3 text-center tabular-nums">
+                              {isEnglishView
+                                ? formatNum(stats.total)
+                                : `${formatNum(stats.total)} នាក់`}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-3 text-center tabular-nums">
+                              {isEnglishView
+                                ? formatNum(stats.male)
+                                : `${formatNum(stats.male)} នាក់`}
+                            </td>
+                            <td className="border border-slate-400 py-1.5 px-3 text-center tabular-nums">
+                              {isEnglishView
+                                ? formatNum(stats.female)
+                                : `${formatNum(stats.female)} នាក់`}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Organizer Signature Footer */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 pt-6">
+                    <div />
+                    <div className="text-center space-y-1">
+                      <p className="font-bold">
+                        {isEnglishView
+                          ? resolved.organizerRole
+                            ? `Attendance Organizer (${resolved.organizerRole})`
+                            : 'Attendance Organizer'
+                          : resolved.organizerRole
+                            ? `អ្នករៀបចំបញ្ជីវត្តមាន (${resolved.organizerRole})`
+                            : 'អ្នករៀបចំបញ្ជីវត្តមាន'}
+                      </p>
+                      {meta.organizerSignature ? (
+                        <img
+                          src={meta.organizerSignature}
+                          alt={isEnglishView ? 'Organizer Signature' : 'ហត្ថលេខាអ្នករៀបចំ'}
+                          className="h-14 mx-auto object-contain"
+                        />
+                      ) : (
+                        <div className="h-14" />
+                      )}
+                      <p className="font-bold">
+                        {resolved.organizerName ||
+                          (isEnglishView ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

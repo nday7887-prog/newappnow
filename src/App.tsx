@@ -3,12 +3,19 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
   Calendar,
+  ClipboardList,
   Copy,
+  Eye,
+  EyeOff,
   FileBadge,
   FileSpreadsheet,
   FileText,
+  Files,
   FolderOpen,
   LayoutDashboard,
+  Link2,
+  Link2Off,
+  Lock,
   LogOut,
   Printer,
   QrCode,
@@ -46,6 +53,7 @@ import {
   subscribeCloudSession,
   subscribePublicCloudEntries,
   subscribeUserSessionsList,
+  syncPublicEntriesAccessFlags,
   updateCloudEntry,
   updateCloudPhotoCaption,
   updateCloudSessionMeta,
@@ -54,6 +62,7 @@ import type {
   AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
+  ExportScope,
   Gender,
   SessionMeta,
   ToastMessage,
@@ -158,6 +167,7 @@ function AttendanceAppContent() {
   const [qrOpen, setQrOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
+  const [previewScope, setPreviewScope] = useState<ExportScope>('both');
   const [previewIntendedFormat, setPreviewIntendedFormat] = useState<'word' | 'excel' | null>(null);
   const [editingEntry, setEditingEntry] = useState<AttendanceEntry | null>(null);
   const [confirmState, setConfirmState] = useState<
@@ -278,18 +288,25 @@ function AttendanceAppContent() {
       let unsubPublicEntries: (() => void) | null = null;
       setLoadingSession(true);
       void fetchPublicCloudSession(sessionId)
-        .then((publicMeta) => {
+        .then((result) => {
           if (!activeGuest) return;
-          if (publicMeta) {
+          if (result.status === 'ok') {
+            const publicMeta = result.meta;
             setMeta((prev) => ({
               ...prev,
               ownerId: publicMeta.ownerId,
               title: publicMeta.title || prev.title,
               date: publicMeta.date || prev.date,
-              isPublicCheckIn: true,
+              isPublicCheckIn: publicMeta.isPublicCheckIn,
+              allowParticipantViewList: publicMeta.allowParticipantViewList ?? true,
             }));
             setIsCloudConnected(true);
             if (!isParticipantMode) {
+              if (publicMeta.allowParticipantViewList === false) {
+                setEntries([]);
+                setLoadingSession(false);
+                return;
+              }
               unsubPublicEntries = subscribePublicCloudEntries(
                 sessionId,
                 (publicList) => {
@@ -304,6 +321,14 @@ function AttendanceAppContent() {
               );
               return;
             }
+          } else if (result.status === 'closed') {
+            setMeta((prev) => ({
+              ...prev,
+              isPublicCheckIn: false,
+              allowParticipantViewList: false,
+            }));
+            setEntries([]);
+            setIsCloudConnected(false);
           } else {
             setIsCloudConnected(false);
           }
@@ -417,6 +442,60 @@ function AttendanceAppContent() {
     [isCloudConnected, user]
   );
 
+  const handleTogglePublicCheckIn = useCallback(
+    (enabled: boolean) => {
+      const nextViewList = meta.allowParticipantViewList ?? true;
+      handleMetaChange({ isPublicCheckIn: enabled }, true);
+      if (isCloudConnected && user) {
+        void syncPublicEntriesAccessFlags(
+          sessionId,
+          meta.ownerId || user.uid,
+          enabled,
+          nextViewList
+        );
+      }
+      showToast(enabled ? t.toastLinkAccessOn : t.toastLinkAccessOff, enabled ? 'success' : 'info');
+    },
+    [
+      meta.allowParticipantViewList,
+      meta.ownerId,
+      handleMetaChange,
+      isCloudConnected,
+      user,
+      sessionId,
+      showToast,
+      t.toastLinkAccessOn,
+      t.toastLinkAccessOff,
+    ]
+  );
+
+  const handleToggleParticipantViewList = useCallback(
+    (enabled: boolean) => {
+      const nextPublic = meta.isPublicCheckIn;
+      handleMetaChange({ allowParticipantViewList: enabled }, true);
+      if (isCloudConnected && user) {
+        void syncPublicEntriesAccessFlags(
+          sessionId,
+          meta.ownerId || user.uid,
+          nextPublic,
+          enabled
+        );
+      }
+      showToast(enabled ? t.toastViewListOn : t.toastViewListOff, enabled ? 'success' : 'info');
+    },
+    [
+      meta.isPublicCheckIn,
+      meta.ownerId,
+      handleMetaChange,
+      isCloudConnected,
+      user,
+      sessionId,
+      showToast,
+      t.toastViewListOn,
+      t.toastViewListOff,
+    ]
+  );
+
   const handleSubmitEntry = useCallback(
     async (input: {
       fullName: string;
@@ -425,6 +504,10 @@ function AttendanceAppContent() {
       phone: string;
       signature: string;
     }): Promise<boolean> => {
+      if (isParticipantMode && meta.isPublicCheckIn === false) {
+        showToast(t.participantLinkClosedTitle, 'error');
+        return false;
+      }
       const now = Date.now();
       const isVerifiedUser = Boolean(user && user.emailVerified);
       const newEntry: AttendanceEntry = {
@@ -443,7 +526,12 @@ function AttendanceAppContent() {
 
       if (isCloudConnected) {
         try {
-          await createCloudEntry(sessionId, newEntry, meta.isPublicCheckIn);
+          await createCloudEntry(
+            sessionId,
+            newEntry,
+            meta.isPublicCheckIn,
+            meta.allowParticipantViewList ?? true
+          );
         } catch (err) {
           console.error('Failed to save cloud entry:', err);
           showToast(t.toastCloudSaveError, 'error');
@@ -464,7 +552,18 @@ function AttendanceAppContent() {
 
       return true;
     },
-    [sessionId, meta.ownerId, meta.isPublicCheckIn, user, isCloudConnected, showToast, t.toastCloudSaveError]
+    [
+      isParticipantMode,
+      sessionId,
+      meta.ownerId,
+      meta.isPublicCheckIn,
+      meta.allowParticipantViewList,
+      user,
+      isCloudConnected,
+      showToast,
+      t.toastCloudSaveError,
+      t.participantLinkClosedTitle,
+    ]
   );
 
   const handleSaveEditedEntry = useCallback(
@@ -481,11 +580,24 @@ function AttendanceAppContent() {
       });
 
       if (isCloudConnected && user) {
-        await updateCloudEntry(sessionId, updated, meta.isPublicCheckIn);
+        await updateCloudEntry(
+          sessionId,
+          updated,
+          meta.isPublicCheckIn,
+          meta.allowParticipantViewList ?? true
+        );
       }
       showToast(t.toastEntryUpdated, 'success');
     },
-    [sessionId, meta.isPublicCheckIn, isCloudConnected, user, showToast, t.toastEntryUpdated]
+    [
+      sessionId,
+      meta.isPublicCheckIn,
+      meta.allowParticipantViewList,
+      isCloudConnected,
+      user,
+      showToast,
+      t.toastEntryUpdated,
+    ]
   );
 
   const handleConfirmDelete = useCallback(async () => {
@@ -705,24 +817,54 @@ function AttendanceAppContent() {
     showToast(t.toastSignedOut, 'info');
   };
 
-  const handleOpenPreviewBeforeDownload = (format: 'word' | 'excel' | null) => {
-    if (format === 'excel' && entries.length === 0) {
-      showToast(t.toastNoDataExcel, 'error');
+  const handleOpenPreviewBeforeDownload = (
+    format: 'word' | 'excel' | null,
+    scope: ExportScope = 'both'
+  ) => {
+    if (scope === 'attendance' && format && entries.length === 0) {
+      showToast(format === 'excel' ? t.toastNoDataExcel : t.toastNoDataWord, 'error');
       return;
     }
-    if (format === 'word' && entries.length === 0 && !hasStructuredReportContent(meta)) {
+    if (
+      scope !== 'attendance' &&
+      format === 'word' &&
+      entries.length === 0 &&
+      !hasStructuredReportContent(meta) &&
+      photos.length === 0
+    ) {
       showToast(t.toastNoDataWord, 'error');
       return;
     }
+    if (
+      scope !== 'attendance' &&
+      format === 'excel' &&
+      entries.length === 0 &&
+      !hasStructuredReportContent(meta) &&
+      photos.length === 0
+    ) {
+      showToast(t.toastNoDataExcel, 'error');
+      return;
+    }
+    setPreviewScope(scope);
     setPreviewIntendedFormat(format);
     setReportPreviewOpen(true);
   };
 
   const handleExportExcel = async (
     exportLang: AppLanguage = language,
+    exportScope: ExportScope = previewScope,
     customFileName?: string
   ) => {
-    if (entries.length === 0) {
+    if (exportScope === 'attendance' && entries.length === 0) {
+      showToast(t.toastNoDataExcel, 'error');
+      return;
+    }
+    if (
+      exportScope !== 'attendance' &&
+      entries.length === 0 &&
+      !hasStructuredReportContent(meta) &&
+      photos.length === 0
+    ) {
       showToast(t.toastNoDataExcel, 'error');
       return;
     }
@@ -732,6 +874,7 @@ function AttendanceAppContent() {
         entries,
         photos,
         language: exportLang,
+        scope: exportScope,
         customFileName,
       });
       showToast(t.toastExcelSuccess, 'success');
@@ -741,8 +884,21 @@ function AttendanceAppContent() {
     }
   };
 
-  const handleExportWord = (exportLang: AppLanguage = language, customFileName?: string) => {
-    if (entries.length === 0 && !hasStructuredReportContent(meta)) {
+  const handleExportWord = (
+    exportLang: AppLanguage = language,
+    exportScope: ExportScope = previewScope,
+    customFileName?: string
+  ) => {
+    if (exportScope === 'attendance' && entries.length === 0) {
+      showToast(t.toastNoDataWord, 'error');
+      return;
+    }
+    if (
+      exportScope !== 'attendance' &&
+      entries.length === 0 &&
+      !hasStructuredReportContent(meta) &&
+      photos.length === 0
+    ) {
       showToast(t.toastNoDataWord, 'error');
       return;
     }
@@ -751,6 +907,7 @@ function AttendanceAppContent() {
       entries,
       photos,
       language: exportLang,
+      scope: exportScope,
       customFileName,
     });
     showToast(
@@ -764,7 +921,16 @@ function AttendanceAppContent() {
     setEntries(demoEntries);
     saveLocalEntries(sessionId, demoEntries);
     if (isCloudConnected && user) {
-      await Promise.all(demoEntries.map((item) => createCloudEntry(sessionId, item)));
+      await Promise.all(
+        demoEntries.map((item) =>
+          createCloudEntry(
+            sessionId,
+            item,
+            meta.isPublicCheckIn,
+            meta.allowParticipantViewList ?? true
+          )
+        )
+      );
     }
     showToast(t.toastDemoSeeded, 'success');
   };
@@ -970,6 +1136,12 @@ function AttendanceAppContent() {
                 <h1 className="text-xl sm:text-2xl font-semibold text-slate-900">
                   {meta.title || t.participantFormDefaultTitle}
                 </h1>
+                {meta.reportTitle.trim() &&
+                  meta.reportTitle.trim() !== (meta.title || '').trim() && (
+                    <p className="text-sm font-medium text-indigo-700">
+                      {meta.reportTitle.trim()}
+                    </p>
+                  )}
                 <p className="text-sm text-slate-600">{meta.date}</p>
                 <p className="text-xs text-rose-600 pt-2 border-t border-slate-100">
                   {t.requiredFieldsNote}
@@ -977,13 +1149,54 @@ function AttendanceAppContent() {
               </div>
             </div>
 
-            <AttendanceForm
-              isParticipantMode
-              isCloudConnected={isCloudConnected}
-              language={language}
-              onSubmitEntry={handleSubmitEntry}
-              onNotify={showToast}
-            />
+            {meta.isPublicCheckIn === false ? (
+              <section
+                data-testid="participant-link-closed-card"
+                className="bg-white border border-rose-200 rounded-xl p-8 text-center space-y-4"
+              >
+                <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
+                  <Lock className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    {t.participantLinkClosedTitle}
+                  </h2>
+                  <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    {t.participantLinkClosedDesc}
+                  </p>
+                </div>
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                  {canViewFullDashboard && (
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePublicCheckIn(true)}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
+                    >
+                      <Link2 className="w-4 h-4" />
+                      <span>{t.linkAccessLabel}</span>
+                    </button>
+                  )}
+                  {(canViewFullDashboard || meta.allowParticipantViewList !== false) && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleParticipantMode(false)}
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg transition-colors"
+                    >
+                      <LayoutDashboard className="w-4 h-4" />
+                      <span>{t.backToDashboard}</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+            ) : (
+              <AttendanceForm
+                isParticipantMode
+                isCloudConnected={isCloudConnected}
+                language={language}
+                onSubmitEntry={handleSubmitEntry}
+                onNotify={showToast}
+              />
+            )}
           </div>
         ) : !canViewFullDashboard ? (
           <div className="max-w-5xl mx-auto space-y-4">
@@ -998,29 +1211,59 @@ function AttendanceAppContent() {
                 <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
                   {meta.title || t.defaultSessionTitle}
                 </h1>
+                {meta.reportTitle.trim() &&
+                  meta.reportTitle.trim() !== (meta.title || '').trim() && (
+                    <p className="text-xs font-medium text-indigo-700 truncate">
+                      {meta.reportTitle.trim()}
+                    </p>
+                  )}
                 {meta.date && <p className="text-xs text-slate-600">{meta.date}</p>}
               </div>
 
               <button
                 type="button"
+                disabled={meta.isPublicCheckIn === false}
                 onClick={() => handleToggleParticipantMode(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                <UserCheck className="w-4 h-4" />
-                <span>{t.backToParticipantForm}</span>
+                {meta.isPublicCheckIn === false ? (
+                  <Link2Off className="w-4 h-4" />
+                ) : (
+                  <UserCheck className="w-4 h-4" />
+                )}
+                <span>
+                  {meta.isPublicCheckIn === false ? t.linkAccessClosed : t.backToParticipantForm}
+                </span>
               </button>
             </div>
 
-            <AttendanceTable
-              entries={entries}
-              loading={loadingSession}
-              readOnly
-              language={language}
-              onEdit={() => {}}
-              onDeleteSingle={() => {}}
-              onClearAll={() => {}}
-              onSeedDemo={() => {}}
-            />
+            {meta.allowParticipantViewList === false ? (
+              <section
+                data-testid="participant-list-closed-card"
+                className="bg-white border border-amber-200 rounded-xl p-10 text-center space-y-3"
+              >
+                <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
+                  <EyeOff className="w-6 h-6" />
+                </div>
+                <h2 className="text-base sm:text-lg font-semibold text-slate-900">
+                  {t.participantListClosedTitle}
+                </h2>
+                <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                  {t.participantListClosedDesc}
+                </p>
+              </section>
+            ) : (
+              <AttendanceTable
+                entries={entries}
+                loading={loadingSession}
+                readOnly
+                language={language}
+                onEdit={() => {}}
+                onDeleteSingle={() => {}}
+                onClearAll={() => {}}
+                onSeedDemo={() => {}}
+              />
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -1060,7 +1303,7 @@ function AttendanceAppContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleOpenPreviewBeforeDownload(null)}
+                  onClick={() => handleOpenPreviewBeforeDownload(null, 'both')}
                   data-testid="topbar-preview-a4-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
@@ -1069,7 +1312,7 @@ function AttendanceAppContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleOpenPreviewBeforeDownload('excel')}
+                  onClick={() => handleOpenPreviewBeforeDownload('excel', 'both')}
                   data-testid="topbar-download-excel-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
@@ -1078,7 +1321,7 @@ function AttendanceAppContent() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleOpenPreviewBeforeDownload('word')}
+                  onClick={() => handleOpenPreviewBeforeDownload('word', 'both')}
                   data-testid="topbar-download-word-btn"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
@@ -1086,6 +1329,161 @@ function AttendanceAppContent() {
                   <span>{t.downloadWordBtn}</span>
                 </button>
               </div>
+            </div>
+
+            {/* 3-Section Downloads (Mandatory A4 Preview First) & Admin Participant Access Strip */}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+              {/* 3-Section Download Launcher */}
+              <section
+                aria-label={t.downloadsSectionLabel}
+                className="xl:col-span-8 bg-white border border-slate-200 rounded-xl p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <h2 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                    <Printer className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>{t.downloadsSectionLabel}</span>
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="download-scope-attendance-btn"
+                    onClick={() => handleOpenPreviewBeforeDownload(null, 'attendance')}
+                    className="text-left p-2.5 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50 transition-colors group"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 group-hover:text-indigo-700">
+                      <ClipboardList className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>{t.scopeAttendance}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                      {t.scopeAttendanceDesc}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="download-scope-report-btn"
+                    onClick={() => handleOpenPreviewBeforeDownload(null, 'report')}
+                    className="text-left p-2.5 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50 transition-colors group"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 group-hover:text-indigo-700">
+                      <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span>{t.scopeReport}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                      {t.scopeReportDesc}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="download-scope-both-btn"
+                    onClick={() => handleOpenPreviewBeforeDownload(null, 'both')}
+                    className="text-left p-2.5 rounded-lg border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/50 transition-colors group"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 group-hover:text-indigo-700">
+                      <Files className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{t.scopeBoth}</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500 leading-snug">
+                      {t.scopeBothDesc}
+                    </p>
+                  </button>
+                </div>
+              </section>
+
+              {/* Admin / Organizer Participant Link & List Access Switches */}
+              <section
+                aria-label={t.accessControlTitle}
+                className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2.5"
+              >
+                <h2 className="text-xs font-semibold text-slate-700">{t.accessControlTitle}</h2>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {meta.isPublicCheckIn ? (
+                        <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Link2Off className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-800 truncate">
+                          {t.linkAccessLabel}
+                        </p>
+                        <p
+                          className={`text-[11px] ${
+                            meta.isPublicCheckIn ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {meta.isPublicCheckIn ? t.linkAccessOpen : t.linkAccessClosed}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={meta.isPublicCheckIn}
+                      data-testid="admin-toggle-link-access"
+                      onClick={() => handleTogglePublicCheckIn(!meta.isPublicCheckIn)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-1 ${
+                        meta.isPublicCheckIn ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
+                          meta.isPublicCheckIn ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {meta.allowParticipantViewList !== false ? (
+                        <Eye className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <EyeOff className="w-4 h-4 text-rose-600 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-800 truncate">
+                          {t.viewListAccessLabel}
+                        </p>
+                        <p
+                          className={`text-[11px] ${
+                            meta.allowParticipantViewList !== false
+                              ? 'text-emerald-700'
+                              : 'text-rose-600'
+                          }`}
+                        >
+                          {meta.allowParticipantViewList !== false
+                            ? t.viewListAccessOpen
+                            : t.viewListAccessClosed}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={meta.allowParticipantViewList !== false}
+                      data-testid="admin-toggle-view-list"
+                      onClick={() =>
+                        handleToggleParticipantViewList(meta.allowParticipantViewList === false)
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-1 ${
+                        meta.allowParticipantViewList !== false ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
+                          meta.allowParticipantViewList !== false
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </section>
             </div>
 
             {/* Session Event Title & Date Card */}
@@ -1191,6 +1589,7 @@ function AttendanceAppContent() {
         entries={entries}
         photos={photos}
         language={language}
+        initialScope={previewScope}
         intendedFormat={previewIntendedFormat}
         onLanguageChange={handleLanguageChange}
         onClose={() => {
@@ -1198,18 +1597,26 @@ function AttendanceAppContent() {
           setPreviewIntendedFormat(null);
         }}
         onExportWord={handleExportWord}
-        onExportExcel={(lang, customFileName) => void handleExportExcel(lang, customFileName)}
+        onExportExcel={(lang, scope, customFileName) =>
+          void handleExportExcel(lang, scope, customFileName)
+        }
       />
 
       <QrShareModal
         open={qrOpen}
         sessionId={sessionId}
-        eventTitle={meta.title}
+        eventTitle={meta.reportTitle.trim() || meta.title}
+        eventDate={meta.date}
+        defaultRoomName={meta.reportLocation.trim() || ''}
         shareUrl={shareUrl}
+        isPublicCheckIn={meta.isPublicCheckIn}
+        allowParticipantViewList={meta.allowParticipantViewList ?? true}
         language={language}
         onClose={() => setQrOpen(false)}
         onCreateNewRoom={handleCreateNewRoom}
         onPreviewParticipantMode={() => handleToggleParticipantMode(true)}
+        onTogglePublicCheckIn={handleTogglePublicCheckIn}
+        onToggleParticipantViewList={handleToggleParticipantViewList}
         onNotify={showToast}
       />
 

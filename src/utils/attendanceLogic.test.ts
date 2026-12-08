@@ -404,7 +404,9 @@ test('nation motto renders at 11pt, approver signature & reportTitle render in r
     reportObjectives: 'ពង្រឹងគុណភាពអប់រំ',
   });
   const resolved = resolveReportViewData(baseMeta, 'km');
+  assert.equal(resolved.attendanceTitle, 'បន្ទប់ប្រជុំទី១');
   assert.equal(resolved.title, 'សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ');
+  assert.equal(resolved.linkedProgramTitle, 'សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ');
   assert.equal(resolved.reportApprovalName, 'ឯកឧត្តម គណៈប្រធាន');
 
   const html = buildWordExportHtml({
@@ -435,9 +437,24 @@ test('nation motto renders at 11pt, approver signature & reportTitle render in r
   // Approver signature image & name in Word export
   assert.ok(html.includes(sampleSig));
   assert.ok(html.includes('ឯកឧត្តម គណៈប្រធាន'));
-  // Program / meeting title appears inside Appendix section as well as Official Report
+  // Attendance list keeps its own attendanceTitle separately from reportTitle
+  assert.ok(html.includes('បន្ទប់ប្រជុំទី១'));
+  // Program / meeting title appears inside Official Report, Appendix, and linked Attendance List
   const occurrences = html.split('សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ').length - 1;
   assert.ok(occurrences >= 3, `Expected reportTitle in title tag, report, appendix, and attendance list; got ${occurrences}`);
+
+  const attendanceOnlyDifferentHtml = buildWordExportHtml({
+    meta: makeMeta({
+      title: 'បញ្ជីវត្តមានសម្រាប់វគ្គបណ្តុះបណ្តាល',
+      reportTitle: 'សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ',
+    }),
+    entries: sampleEntries,
+    photos: [],
+    language: 'km',
+    scope: 'attendance',
+  });
+  assert.ok(attendanceOnlyDifferentHtml.includes('បញ្ជីវត្តមានសម្រាប់វគ្គបណ្តុះបណ្តាល'));
+  assert.ok(attendanceOnlyDifferentHtml.includes('សិក្ខាសាលាផ្សព្វផ្សាយគម្រូរបាយការណ៍ផ្លូវការ'));
 });
 
 test('sanitizeSessionMetaForSave clamps new reportTitle and approver fields', () => {
@@ -504,4 +521,80 @@ test('buildDefaultExportFileName prefers reportTitle over room title and sanitiz
   );
 
   assert.equal(sanitizeExportFileName('   ...///:::.xlsx  ', 'Fallback'), 'Fallback');
+});
+
+test('buildDefaultExportFileName appends distinct section suffix for attendance and report scopes', () => {
+  const meta = makeMeta({
+    title: 'កិច្ចប្រជុំបច្ចេកទេស',
+    reportTitle: 'សិក្ខាសាលាផ្សព្វផ្សាយផ្លូវការ',
+  });
+  assert.equal(buildDefaultExportFileName(meta, 'km', 'both'), 'សិក្ខាសាលាផ្សព្វផ្សាយផ្លូវការ');
+  assert.equal(
+    buildDefaultExportFileName(meta, 'km', 'attendance'),
+    'សិក្ខាសាលាផ្សព្វផ្សាយផ្លូវការ - បញ្ជីវត្តមាន'
+  );
+  assert.equal(
+    buildDefaultExportFileName(meta, 'km', 'report'),
+    'សិក្ខាសាលាផ្សព្វផ្សាយផ្លូវការ - របាយការណ៍'
+  );
+  assert.equal(
+    buildDefaultExportFileName(makeMeta({ title: 'Meeting', reportTitle: '' }), 'en', 'attendance'),
+    'Meeting - Attendance List'
+  );
+  assert.equal(
+    buildDefaultExportFileName(makeMeta({ title: 'Meeting', reportTitle: '' }), 'en', 'report'),
+    'Meeting - Report'
+  );
+});
+
+test('buildWordExportHtml isolates attendance, report, and combined sections accurately per scope', () => {
+  const templatePatch = createOfficialReportTemplateDefaults(makeMeta());
+  const meta = makeMeta({ ...templatePatch, title: 'សិក្ខាសាលា STEM' });
+
+  const attendanceOnlyHtml = buildWordExportHtml({
+    meta,
+    entries: sampleEntries,
+    photos: [],
+    language: 'km',
+    scope: 'attendance',
+  });
+  assert.match(attendanceOnlyHtml, /សិក្ខាសាលា STEM/);
+  assert.match(attendanceOnlyHtml, /សរុបតាមតួនាទី និងមុខរបរ/);
+  assert.doesNotMatch(attendanceOnlyHtml, /I\. គោលបំណង/);
+
+  const reportOnlyHtml = buildWordExportHtml({
+    meta,
+    entries: sampleEntries,
+    photos: [],
+    language: 'km',
+    scope: 'report',
+  });
+  assert.match(reportOnlyHtml, /I\. គោលបំណង/);
+  assert.match(reportOnlyHtml, /IX\. សេចក្តីសន្និដ្ឋាន/);
+  assert.match(reportOnlyHtml, /តារាងសមាសភាពចូលរួម/);
+  assert.doesNotMatch(reportOnlyHtml, /012 345 678/);
+
+  const combinedHtml = buildWordExportHtml({
+    meta,
+    entries: sampleEntries,
+    photos: [],
+    language: 'km',
+    scope: 'both',
+  });
+  assert.match(combinedHtml, /I\. គោលបំណង/);
+  assert.match(combinedHtml, /012 345 678/);
+});
+
+test('sanitizeSessionMetaForSave preserves explicit false for allowParticipantViewList and isPublicCheckIn', () => {
+  const locked = sanitizeSessionMetaForSave(
+    makeMeta({ isPublicCheckIn: false, allowParticipantViewList: false })
+  );
+  assert.equal(locked.isPublicCheckIn, false);
+  assert.equal(locked.allowParticipantViewList, false);
+
+  const defaulted = sanitizeSessionMetaForSave(
+    makeMeta({ isPublicCheckIn: true, allowParticipantViewList: undefined })
+  );
+  assert.equal(defaulted.isPublicCheckIn, true);
+  assert.equal(defaulted.allowParticipantViewList, true);
 });

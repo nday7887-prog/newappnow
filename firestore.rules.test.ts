@@ -63,4 +63,9 @@ test('Rules enforce strict key checks and blueprint limits synchronously', () =>
   assert.match(rulesContent, /data\.fullName\.size\(\)\s*<=\s*120/);
   assert.match(rulesContent, /data\.phone\.size\(\)\s*<=\s*30/);
   assert.match(rulesContent, /affectedKeys\(\)\.hasOnly\(/);
+
+  const sessionProps = blueprint.entities.AttendanceSession.properties;
+  assert.equal(sessionProps.allowParticipantViewList.type, 'boolean');
+  assert.match(rulesContent, /isOptionalBool\(data,\s*'allowParticipantViewList'\)/);
+  assert.match(rulesContent, /allowParticipantViewList\s*==\s*true/);
 });

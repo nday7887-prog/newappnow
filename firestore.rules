@@ -54,7 +54,7 @@ service cloud.firestore {
           'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
           'reportConclusion', 'reportLunarDate', 'reportSolarDate',
           'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
-          'reportReporterLabel', 'isPublicCheckIn', 'isDeleted', 'createdAt', 'updatedAt'
+          'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList', 'isDeleted', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -84,6 +84,7 @@ service cloud.firestore {
         && isOptionalString(data, 'reportApprovalSignature', 150000)
         && isOptionalString(data, 'reportReporterLabel', 200)
         && data.isPublicCheckIn is bool
+        && isOptionalBool(data, 'allowParticipantViewList')
         && isOptionalBool(data, 'isDeleted')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -116,12 +117,13 @@ service cloud.firestore {
           'fullName', 'gender', 'role', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'sessionId', 'sessionOwnerId', 'isPublicCheckIn',
+          'sessionId', 'sessionOwnerId', 'isPublicCheckIn', 'allowParticipantViewList',
           'fullName', 'gender', 'role', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.sessionId) && data.sessionId == sessionId
         && isValidId(data.sessionOwnerId)
         && data.isPublicCheckIn is bool
+        && isOptionalBool(data, 'allowParticipantViewList')
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.gender is string && (data.gender == 'ប្រុស' || data.gender == 'ស្រី')
         && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
@@ -147,9 +149,11 @@ service cloud.firestore {
 
     // Attendance Sessions
     match /sessions/{sessionId} {
-      // Public check-in sessions allow single-document get by direct sessionId so QR participants do not need to sign in
+      // Public check-in or public-view sessions allow single-document get by direct sessionId so QR participants do not need to sign in; non-existent docs expose no data
       allow get: if isValidId(sessionId) && (
+        resource == null ||
         existing().isPublicCheckIn == true ||
+        existing().allowParticipantViewList == true ||
         (isVerifiedUser() && (
           existing().ownerId == request.auth.uid ||
           isAdmin()
@@ -183,7 +187,7 @@ service cloud.firestore {
           'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
           'reportConclusion', 'reportLunarDate', 'reportSolarDate',
           'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
-          'reportReporterLabel', 'isPublicCheckIn', 'isDeleted', 'updatedAt'
+          'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList', 'isDeleted', 'updatedAt'
         ]);
 
       allow delete: if isValidId(sessionId) && isVerifiedUser() && (
@@ -258,14 +262,16 @@ service cloud.firestore {
       // Public Non-PII Attendance Roster Projection (no phone, no signature)
       match /publicEntries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && (
-          existing().isPublicCheckIn == true ||
+          existing().allowParticipantViewList == true ||
+          (!('allowParticipantViewList' in existing()) && existing().isPublicCheckIn == true) ||
           (isVerifiedUser() && (
             existing().sessionOwnerId == request.auth.uid ||
             isAdmin()
           ))
         );
 
-        allow list: if resource.data.isPublicCheckIn == true || (
+        allow list: if resource.data.allowParticipantViewList == true ||
+          (!('allowParticipantViewList' in resource.data) && resource.data.isPublicCheckIn == true) || (
           isVerifiedUser() && (
             resource.data.sessionOwnerId == request.auth.uid ||
             isAdmin()
@@ -280,6 +286,17 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
           && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
           && incoming().isPublicCheckIn == get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn
+          && (
+            !('allowParticipantViewList' in incoming()) ||
+            (
+              'allowParticipantViewList' in get(/databases/$(database)/documents/sessions/$(sessionId)).data &&
+              incoming().allowParticipantViewList == get(/databases/$(database)/documents/sessions/$(sessionId)).data.allowParticipantViewList
+            ) ||
+            (
+              !('allowParticipantViewList' in get(/databases/$(database)/documents/sessions/$(sessionId)).data) &&
+              incoming().allowParticipantViewList == true
+            )
+          )
           && (
             (
               isVerifiedUser()
@@ -310,7 +327,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'gender', 'role', 'isPublicCheckIn', 'updatedAt'
+            'fullName', 'gender', 'role', 'isPublicCheckIn', 'allowParticipantViewList', 'updatedAt'
           ]);
 
         allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (

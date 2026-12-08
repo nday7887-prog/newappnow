@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -66,6 +67,7 @@ export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): 
     reportApprovalSignature: '',
     reportReporterLabel: '',
     isPublicCheckIn: true,
+    allowParticipantViewList: true,
     isDeleted: false,
     createdAtMs: now,
     updatedAtMs: now,
@@ -105,7 +107,9 @@ function hydrateSessionMeta(sessionId: string, raw: Partial<SessionMeta>, ownerI
     reportApprovalName: raw.reportApprovalName || '',
     reportApprovalSignature: raw.reportApprovalSignature || '',
     reportReporterLabel: raw.reportReporterLabel || '',
-    isPublicCheckIn: Boolean(raw.isPublicCheckIn ?? true),
+    isPublicCheckIn: raw.isPublicCheckIn === undefined ? true : Boolean(raw.isPublicCheckIn),
+    allowParticipantViewList:
+      raw.allowParticipantViewList === undefined ? true : Boolean(raw.allowParticipantViewList),
     isDeleted: Boolean(raw.isDeleted ?? false),
   };
 }
@@ -311,7 +315,9 @@ function mapCloudSessionData(sessionId: string, data: Record<string, unknown>, o
       reportApprovalName: String(data.reportApprovalName || ''),
       reportApprovalSignature: String(data.reportApprovalSignature || ''),
       reportReporterLabel: String(data.reportReporterLabel || ''),
-      isPublicCheckIn: Boolean(data.isPublicCheckIn ?? true),
+      isPublicCheckIn: data.isPublicCheckIn === undefined ? true : Boolean(data.isPublicCheckIn),
+      allowParticipantViewList:
+        data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList),
       isDeleted: Boolean(data.isDeleted ?? false),
       createdAtMs: timestampToMs(data.createdAt),
       updatedAtMs: timestampToMs(data.updatedAt),
@@ -320,27 +326,48 @@ function mapCloudSessionData(sessionId: string, data: Record<string, unknown>, o
   );
 }
 
+export type PublicSessionFetchResult =
+  | { status: 'ok'; meta: SessionMeta }
+  | { status: 'closed' }
+  | { status: 'not_found' };
+
 // Firestore Cloud Helpers (strictly respecting firebase-blueprint.json & firestore.rules)
-export async function fetchPublicCloudSession(sessionId: string): Promise<SessionMeta | null> {
+export async function fetchPublicCloudSession(
+  sessionId: string
+): Promise<PublicSessionFetchResult> {
   try {
     const snap = await getDoc(doc(db, 'sessions', sessionId));
-    if (!snap.exists()) return null;
+    if (!snap.exists()) return { status: 'not_found' };
     const data = snap.data();
-    if (!data.isPublicCheckIn) return null;
-    return hydrateSessionMeta(
-      snap.id,
-      {
-        ownerId: String(data.ownerId || ''),
-        title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
-        date: String(data.date || ''),
-        isPublicCheckIn: true,
-        createdAtMs: timestampToMs(data.createdAt),
-        updatedAtMs: timestampToMs(data.updatedAt),
-      },
-      String(data.ownerId || '')
-    );
-  } catch {
-    return null;
+    const isPublicCheckIn = Boolean(data.isPublicCheckIn);
+    const allowParticipantViewList =
+      data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList);
+    if (!isPublicCheckIn && !allowParticipantViewList) {
+      return { status: 'closed' };
+    }
+    return {
+      status: 'ok',
+      meta: hydrateSessionMeta(
+        snap.id,
+        {
+          ownerId: String(data.ownerId || ''),
+          title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
+          date: String(data.date || ''),
+          isPublicCheckIn,
+          allowParticipantViewList,
+          createdAtMs: timestampToMs(data.createdAt),
+          updatedAtMs: timestampToMs(data.updatedAt),
+        },
+        String(data.ownerId || '')
+      ),
+    };
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      return { status: 'closed' };
+    }
+    return { status: 'not_found' };
   }
 }
 
@@ -386,7 +413,8 @@ export async function ensureCloudSession(
       reportApprovalName: sanitized.reportApprovalName,
       reportApprovalSignature: sanitized.reportApprovalSignature,
       reportReporterLabel: sanitized.reportReporterLabel,
-      isPublicCheckIn: true,
+      isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
+      allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
       isDeleted: Boolean(sanitized.isDeleted),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -431,7 +459,8 @@ export async function updateCloudSessionMeta(
       reportApprovalName: sanitized.reportApprovalName,
       reportApprovalSignature: sanitized.reportApprovalSignature,
       reportReporterLabel: sanitized.reportReporterLabel,
-      isPublicCheckIn: sanitized.isPublicCheckIn,
+      isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
+      allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
       isDeleted: Boolean(sanitized.isDeleted),
       updatedAt: serverTimestamp(),
     });
@@ -467,7 +496,8 @@ export async function deleteCloudSessionPermanently(sessionId: string): Promise<
 export async function createCloudEntry(
   sessionId: string,
   entry: AttendanceEntry,
-  isPublicCheckIn = true
+  isPublicCheckIn = true,
+  allowParticipantViewList = true
 ): Promise<void> {
   const path = `sessions/${sessionId}/entries/${entry.id}`;
   try {
@@ -492,6 +522,7 @@ export async function createCloudEntry(
       sessionId,
       sessionOwnerId: entry.sessionOwnerId,
       isPublicCheckIn: Boolean(isPublicCheckIn),
+      allowParticipantViewList: Boolean(allowParticipantViewList),
       fullName,
       gender: entry.gender,
       role,
@@ -508,7 +539,8 @@ export async function createCloudEntry(
 export async function updateCloudEntry(
   sessionId: string,
   entry: AttendanceEntry,
-  isPublicCheckIn = true
+  isPublicCheckIn = true,
+  allowParticipantViewList = true
 ): Promise<void> {
   const path = `sessions/${sessionId}/entries/${entry.id}`;
   try {
@@ -533,6 +565,7 @@ export async function updateCloudEntry(
         gender: entry.gender,
         role,
         isPublicCheckIn: Boolean(isPublicCheckIn),
+        allowParticipantViewList: Boolean(allowParticipantViewList),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -540,6 +573,7 @@ export async function updateCloudEntry(
         sessionId,
         sessionOwnerId: entry.sessionOwnerId,
         isPublicCheckIn: Boolean(isPublicCheckIn),
+        allowParticipantViewList: Boolean(allowParticipantViewList),
         fullName,
         gender: entry.gender,
         role,
@@ -570,9 +604,47 @@ export async function deleteCloudEntry(sessionId: string, entryId: string): Prom
   }
 }
 
+export async function syncPublicEntriesAccessFlags(
+  sessionId: string,
+  sessionOwnerId: string,
+  isPublicCheckIn: boolean,
+  allowParticipantViewList: boolean
+): Promise<void> {
+  try {
+    const pubQuery = query(
+      collection(db, 'sessions', sessionId, 'publicEntries'),
+      where('sessionOwnerId', '==', sessionOwnerId)
+    );
+    const snap = await getDocs(pubQuery);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    let pending = 0;
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (
+        Boolean(d.isPublicCheckIn) !== Boolean(isPublicCheckIn) ||
+        Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList)
+      ) {
+        batch.update(docSnap.ref, {
+          isPublicCheckIn: Boolean(isPublicCheckIn),
+          allowParticipantViewList: Boolean(allowParticipantViewList),
+          updatedAt: serverTimestamp(),
+        });
+        pending += 1;
+      }
+    });
+    if (pending > 0) {
+      await batch.commit();
+    }
+  } catch {
+    // Non-fatal access flag sync
+  }
+}
+
 export async function syncPublicEntriesBackfill(
   sessionId: string,
   isPublicCheckIn: boolean,
+  allowParticipantViewList: boolean,
   entries: readonly AttendanceEntry[]
 ): Promise<void> {
   if (entries.length === 0) return;
@@ -587,6 +659,7 @@ export async function syncPublicEntriesBackfill(
           sessionId,
           sessionOwnerId: entry.sessionOwnerId,
           isPublicCheckIn: Boolean(isPublicCheckIn),
+          allowParticipantViewList: Boolean(allowParticipantViewList),
           fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
           gender: entry.gender,
           role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
@@ -594,6 +667,20 @@ export async function syncPublicEntriesBackfill(
           updatedAt: serverTimestamp(),
         });
         pending += 1;
+      } else {
+        const d = pubSnap.data();
+        if (
+          d.allowParticipantViewList === undefined ||
+          Boolean(d.isPublicCheckIn) !== Boolean(isPublicCheckIn) ||
+          Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList)
+        ) {
+          batch.update(pubRef, {
+            isPublicCheckIn: Boolean(isPublicCheckIn),
+            allowParticipantViewList: Boolean(allowParticipantViewList),
+            updatedAt: serverTimestamp(),
+          });
+          pending += 1;
+        }
       }
     }
     if (pending > 0) {
@@ -611,7 +698,7 @@ export function subscribePublicCloudEntries(
 ): Unsubscribe {
   const pubQuery = query(
     collection(db, 'sessions', sessionId, 'publicEntries'),
-    where('isPublicCheckIn', '==', true)
+    where('allowParticipantViewList', '==', true)
   );
   return onSnapshot(
     pubQuery,
@@ -699,6 +786,7 @@ export function subscribeCloudSession(
   const isOwner = isAdminUser || user.uid === sessionOwnerId || user.email === ADMIN_EMAIL;
   const metaPath = `sessions/${sessionId}`;
   let currentPublicCheckIn = true;
+  let currentAllowParticipantViewList = true;
 
   const unsubMeta = onSnapshot(
     doc(db, 'sessions', sessionId),
@@ -706,6 +794,7 @@ export function subscribeCloudSession(
       if (!snap.exists()) return;
       const mapped = mapCloudSessionData(snap.id, snap.data() as Record<string, unknown>, sessionOwnerId);
       currentPublicCheckIn = mapped.isPublicCheckIn;
+      currentAllowParticipantViewList = mapped.allowParticipantViewList ?? true;
       callbacks.onMeta(mapped);
     },
     (err) => {
@@ -745,7 +834,12 @@ export function subscribeCloudSession(
         });
         items.sort((a, b) => a.createdAtMs - b.createdAtMs);
         callbacks.onEntries(items);
-        void syncPublicEntriesBackfill(sessionId, currentPublicCheckIn, items);
+        void syncPublicEntriesBackfill(
+          sessionId,
+          currentPublicCheckIn,
+          currentAllowParticipantViewList,
+          items
+        );
       },
       (err) => {
         callbacks.onError(err);

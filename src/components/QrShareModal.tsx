@@ -1,19 +1,36 @@
-import React, { useEffect, useRef } from 'react';
-import QRCode from 'qrcode';
-import { Copy, Download, ExternalLink, FileSpreadsheet, Plus, QrCode, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Link2,
+  Link2Off,
+  Plus,
+  QrCode,
+  X,
+} from 'lucide-react';
 import type { AppLanguage } from '../types/attendance';
-import { getFileDateSuffix } from '../utils/attendanceLogic';
 import { UI_COPY } from '../utils/i18n';
+import { buildQrPosterFileName, renderQrPosterCanvas } from '../utils/qrPoster';
 
 interface QrShareModalProps {
   open: boolean;
   sessionId: string;
   eventTitle: string;
+  eventDate?: string;
+  defaultRoomName?: string;
   shareUrl: string;
+  isPublicCheckIn: boolean;
+  allowParticipantViewList: boolean;
   language?: AppLanguage;
   onClose: () => void;
   onCreateNewRoom: () => void;
   onPreviewParticipantMode: () => void;
+  onTogglePublicCheckIn: (enabled: boolean) => void;
+  onToggleParticipantViewList: (enabled: boolean) => void;
   onNotify: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -21,35 +38,57 @@ export function QrShareModal({
   open,
   sessionId,
   eventTitle,
+  eventDate = '',
+  defaultRoomName = '',
   shareUrl,
+  isPublicCheckIn,
+  allowParticipantViewList,
   language = 'km',
   onClose,
   onCreateNewRoom,
   onPreviewParticipantMode,
+  onTogglePublicCheckIn,
+  onToggleParticipantViewList,
   onNotify,
 }: QrShareModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [posterTopic, setPosterTopic] = useState(eventTitle);
+  const [posterRoom, setPosterRoom] = useState(defaultRoomName.trim() || sessionId);
+
+  useEffect(() => {
+    if (!open) return;
+    setPosterTopic(eventTitle);
+    setPosterRoom(defaultRoomName.trim() || sessionId);
+  }, [open, eventTitle, defaultRoomName, sessionId]);
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;
-    void QRCode.toCanvas(
-      canvasRef.current,
-      shareUrl,
-      {
-        width: 192,
-        margin: 2,
-        color: {
-          dark: '#0f172a',
-          light: '#ffffff',
-        },
-      },
-      (err) => {
-        if (err) {
-          console.error('QR generation error:', err);
+    let active = true;
+    const canvas = canvasRef.current;
+
+    void (async () => {
+      try {
+        if (typeof document !== 'undefined' && document.fonts?.ready) {
+          await document.fonts.ready;
         }
+        if (!active) return;
+        await renderQrPosterCanvas(canvas, {
+          shareUrl,
+          topic: posterTopic,
+          roomName: posterRoom,
+          sessionId,
+          eventDate,
+          language,
+        });
+      } catch (err) {
+        console.error('QR poster generation error:', err);
       }
-    );
-  }, [open, shareUrl]);
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [open, shareUrl, posterTopic, posterRoom, sessionId, eventDate, language]);
 
   if (!open) return null;
 
@@ -72,10 +111,16 @@ export function QrShareModal({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `QR_${language === 'en' ? 'Attendance' : 'ចុះវត្តមាន'}_${getFileDateSuffix()}.png`;
+      a.download = buildQrPosterFileName({
+        topic: posterTopic,
+        roomName: posterRoom,
+        sessionId,
+        language,
+      });
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
+      onNotify(t.toastQrDownloaded, 'success');
+    }, 'image/png');
   };
 
   return (
@@ -85,7 +130,7 @@ export function QrShareModal({
       aria-labelledby="qr-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
     >
-      <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-5">
+      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
@@ -108,21 +153,135 @@ export function QrShareModal({
           </button>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 flex flex-col items-center">
-          <div className="bg-white p-2 rounded-lg border border-slate-200">
-            <canvas ref={canvasRef} data-testid="qr-canvas" />
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">
+          <div className="flex justify-center">
+            <canvas
+              ref={canvasRef}
+              data-testid="qr-canvas"
+              className="w-full max-w-[300px] h-auto rounded-xl shadow-xs"
+            />
           </div>
-          <p className="text-xs font-semibold text-slate-800 mt-3 text-center">
-            {eventTitle}
-          </p>
-          <button
-            type="button"
-            onClick={handleDownloadQr}
-            className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-medium transition-colors whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{t.downloadQrBtn}</span>
-          </button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label
+                htmlFor="qrPosterTopicInput"
+                className="block text-[11px] font-medium text-slate-700 mb-1"
+              >
+                {t.posterTopicLabel}
+              </label>
+              <input
+                id="qrPosterTopicInput"
+                data-testid="qr-poster-topic-input"
+                type="text"
+                value={posterTopic}
+                onChange={(e) => setPosterTopic(e.target.value)}
+                placeholder={t.posterTopicPlaceholder}
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="qrPosterRoomInput"
+                className="block text-[11px] font-medium text-slate-700 mb-1"
+              >
+                {t.posterRoomLabel}
+              </label>
+              <input
+                id="qrPosterRoomInput"
+                data-testid="qr-poster-room-input"
+                type="text"
+                value={posterRoom}
+                onChange={(e) => setPosterRoom(e.target.value)}
+                placeholder={t.posterRoomPlaceholder}
+                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-center">
+            <button
+              type="button"
+              data-testid="qr-download-btn"
+              onClick={handleDownloadQr}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shadow-xs"
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.downloadQrBtn}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Admin Access Controls */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+          <p className="text-xs font-semibold text-slate-800">{t.accessControlTitle}</p>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {isPublicCheckIn ? (
+                <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <Link2Off className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800">{t.linkAccessLabel}</p>
+                <p className="text-[11px] text-slate-500">
+                  {isPublicCheckIn ? t.linkAccessOpen : t.linkAccessClosed}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isPublicCheckIn}
+              aria-label={t.linkAccessLabel}
+              data-testid="qr-toggle-link-access"
+              onClick={() => onTogglePublicCheckIn(!isPublicCheckIn)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                isPublicCheckIn ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                  isPublicCheckIn ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+            <div className="flex items-center gap-2 min-w-0">
+              {allowParticipantViewList ? (
+                <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
+              ) : (
+                <EyeOff className="w-4 h-4 text-amber-600 shrink-0" />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800">{t.viewListAccessLabel}</p>
+                <p className="text-[11px] text-slate-500">
+                  {allowParticipantViewList ? t.viewListAccessOpen : t.viewListAccessClosed}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={allowParticipantViewList}
+              aria-label={t.viewListAccessLabel}
+              data-testid="qr-toggle-view-list"
+              onClick={() => onToggleParticipantViewList(!allowParticipantViewList)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                allowParticipantViewList ? 'bg-indigo-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                  allowParticipantViewList ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2">

@@ -147,6 +147,10 @@
           "type": "boolean",
           "description": "Whether participants with the QR link can submit attendance entries without signing in."
         },
+        "allowParticipantViewList": {
+          "type": "boolean",
+          "description": "Whether participants can view the attendance list and role summary on the dashboard."
+        },
         "isDeleted": {
           "type": "boolean",
           "description": "Soft-delete flag indicating whether the session is in trash and recoverable."
@@ -272,6 +276,10 @@
         "isPublicCheckIn": {
           "type": "boolean",
           "description": "Mirrors parent session's public check-in status so list rules evaluate without get()."
+        },
+        "allowParticipantViewList": {
+          "type": "boolean",
+          "description": "Mirrors parent session's allowParticipantViewList flag so list rules evaluate without get()."
         },
         "fullName": {
           "type": "string",

@@ -55,6 +55,7 @@ export interface SessionMeta {
   reportApprovalSignature: string;
   reportReporterLabel: string;
   isPublicCheckIn: boolean;
+  allowParticipantViewList?: boolean;
   isDeleted?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
@@ -85,6 +86,8 @@ export interface RoleSummary {
 export type AppLanguage = 'km' | 'en';
 
 export type ReportLanguage = AppLanguage;
+
+export type ExportScope = 'attendance' | 'report' | 'both';
 
 export interface ToastMessage {
   id: number;

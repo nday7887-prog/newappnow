@@ -3,6 +3,7 @@ import type {
   AppendixPhoto,
   AttendanceEntry,
   AttendanceStats,
+  ExportScope,
   Gender,
   GenderFilter,
   RoleSummary,
@@ -287,6 +288,8 @@ export function sanitizeSessionMetaForSave(meta: SessionMeta): SessionMeta {
       BLUEPRINT_LIMITS.SIGNATURE_MAX
     ),
     reportReporterLabel: (meta.reportReporterLabel || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
+    isPublicCheckIn: meta.isPublicCheckIn ?? true,
+    allowParticipantViewList: meta.allowParticipantViewList ?? true,
     isDeleted: Boolean(meta.isDeleted),
   };
 }
@@ -669,16 +672,28 @@ export function sanitizeExportFileName(rawName: string, fallback = 'បញ្ជ
 
 export function buildDefaultExportFileName(
   meta: SessionMeta,
-  language: AppLanguage = 'km'
+  language: AppLanguage = 'km',
+  scope: ExportScope = 'both'
 ): string {
   const fallback =
     language === 'en' ? 'Meeting Attendance List' : 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
   const rawReportTitle = (meta.reportTitle || meta.title || '').trim();
-  if (!rawReportTitle) {
-    return fallback;
+  const baseTitle = rawReportTitle
+    ? sanitizeExportFileName(resolveReportViewData(meta, language).title, fallback)
+    : fallback;
+  if (scope === 'attendance') {
+    return sanitizeExportFileName(
+      `${baseTitle} - ${language === 'en' ? 'Attendance List' : 'បញ្ជីវត្តមាន'}`,
+      fallback
+    );
   }
-  const resolved = resolveReportViewData(meta, language);
-  return sanitizeExportFileName(resolved.title, fallback);
+  if (scope === 'report') {
+    return sanitizeExportFileName(
+      `${baseTitle} - ${language === 'en' ? 'Report' : 'របាយការណ៍'}`,
+      fallback
+    );
+  }
+  return baseTitle;
 }
 
 function formatLinesAsHtmlParagraphs(text: string): string {
@@ -707,6 +722,8 @@ function formatLinesAsHtmlParagraphs(text: string): string {
 export interface ResolvedReportContent {
   institutionLines: string[];
   title: string;
+  attendanceTitle: string;
+  linkedProgramTitle: string;
   date: string;
   reportLocation: string;
   reportReference: string;
@@ -735,13 +752,29 @@ export function resolveReportViewData(
   language: AppLanguage = 'km'
 ): ResolvedReportContent {
   const isEn = language === 'en';
-  const rawTitle = (meta.reportTitle || meta.title || '').trim();
+  const rawAttendanceTitle = (meta.title || '').trim();
+  const attendanceTitle =
+    isEn && (!rawAttendanceTitle || rawAttendanceTitle === DEFAULT_SESSION_TITLE_KM)
+      ? DEFAULT_SESSION_TITLE_EN
+      : !isEn && (!rawAttendanceTitle || rawAttendanceTitle === DEFAULT_SESSION_TITLE_EN)
+        ? DEFAULT_SESSION_TITLE_KM
+        : rawAttendanceTitle || (isEn ? DEFAULT_SESSION_TITLE_EN : DEFAULT_SESSION_TITLE_KM);
+
+  const rawReportTitle = (meta.reportTitle || '').trim();
+  const rawTitle = rawReportTitle || rawAttendanceTitle;
   const title =
     isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_KM)
       ? DEFAULT_SESSION_TITLE_EN
       : !isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_EN)
         ? DEFAULT_SESSION_TITLE_KM
         : rawTitle || (isEn ? DEFAULT_SESSION_TITLE_EN : DEFAULT_SESSION_TITLE_KM);
+
+  const linkedProgramTitle =
+    rawReportTitle &&
+    rawReportTitle !== attendanceTitle &&
+    !attendanceTitle.includes(rawReportTitle)
+      ? rawReportTitle
+      : '';
 
   const rawDate = meta.date.trim();
   const date = rawDate ? formatReportDateForLanguage(rawDate, language) : '';
@@ -843,6 +876,8 @@ export function resolveReportViewData(
   return {
     institutionLines,
     title,
+    attendanceTitle,
+    linkedProgramTitle,
     date,
     reportLocation,
     reportReference: mapIfDefault(
@@ -908,10 +943,13 @@ export function buildWordExportHtml(params: {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language?: AppLanguage;
+  scope?: ExportScope;
 }): string {
-  const { meta, entries, photos, language = 'km' } = params;
+  const { meta, entries, photos, language = 'km', scope = 'both' } = params;
   const isEnglish = language === 'en';
   const resolved = resolveReportViewData(meta, language);
+  const includeReport = scope === 'report' || scope === 'both';
+  const includeAttendance = scope === 'attendance' || scope === 'both';
 
   const stats = calculateAttendanceStats(entries);
   const roleSummaries = calculateRoleSummaries(entries);
@@ -951,9 +989,12 @@ export function buildWordExportHtml(params: {
         }</td></tr>`;
 
   const hasStructured = hasStructuredReportContent(meta);
+  const shouldRenderReportSection =
+    includeReport && (scope === 'report' || hasStructured);
+  const shouldRenderPhotosSection = includeReport && photos.length > 0;
 
   let officialReportSectionHtml = '';
-  if (hasStructured) {
+  if (shouldRenderReportSection) {
     const sections: string[] = [];
     if (resolved.reportReference) {
       sections.push(
@@ -1068,12 +1109,12 @@ export function buildWordExportHtml(params: {
           </td>
         </tr>
       </table>
-      <br clear="all" style="page-break-before: always;" />
+      ${shouldRenderPhotosSection || includeAttendance ? '<br clear="all" style="page-break-before: always;" />' : ''}
     `;
   }
 
   let photosAppendixHtml = '';
-  if (photos.length > 0) {
+  if (shouldRenderPhotosSection) {
     let photoRows = '';
     for (let i = 0; i < photos.length; i += 2) {
       const p1 = photos[i];
@@ -1106,7 +1147,7 @@ export function buildWordExportHtml(params: {
       <table style="width: 100%; border-collapse: collapse;">
         <tbody>${photoRows}</tbody>
       </table>
-      <br clear="all" style="page-break-before: always;" />
+      ${includeAttendance ? '<br clear="all" style="page-break-before: always;" />' : ''}
     `;
   }
 
@@ -1173,25 +1214,18 @@ export function buildWordExportHtml(params: {
     `
       : '';
 
-  return `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office"
-          xmlns:w="urn:schemas-microsoft-com:office:word"
-          xmlns="http://www.w3.org/TR/REC-html40">
-    <head>
-      <meta charset="UTF-8">
-      <title>${escapeHtmlText(resolved.title)}</title>
-      <style>
-        @page { size: A4 portrait; margin: 1.5cm; }
-        body { font-family: ${bodyFont}; font-size: 10pt; color: #0f172a; }
-      </style>
-    </head>
-    <body>
-      ${officialReportSectionHtml}
-      ${photosAppendixHtml}
+  const reportMatrixHtml =
+    scope === 'report' && roleSummaryTableHtml
+      ? `<br clear="all" style="page-break-before: always;" />${roleSummaryTableHtml}`
+      : '';
+
+  const attendanceListSectionHtml = includeAttendance
+    ? `
       <div style="text-align: center; margin-bottom: 10px;">
         <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${isEnglish ? 'KINGDOM OF CAMBODIA' : 'ព្រះរាជាណាចក្រកម្ពុជា'}</p>
         <p style="font-family: ${headingFont}; font-size: ${isEnglish ? '12pt' : '11pt'}; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 2px 0 8px 0;">${isEnglish ? 'NATION RELIGION KING' : 'ជាតិ សាសនា ព្រះមហាក្សត្រ'}</p>
-        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0 0 4px 0;">${escapeHtmlText(resolved.title)}</p>
+        <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0 0 4px 0;">${escapeHtmlText(resolved.attendanceTitle)}</p>
+        ${resolved.linkedProgramTitle ? `<p style="font-family: ${headingFont}; font-size: 11pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0 0 4px 0;">${escapeHtmlText(resolved.linkedProgramTitle)}</p>` : ''}
         <p style="font-family: ${headingFont}; font-size: 12pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} margin: 0;">${escapeHtmlText(resolved.date)}</p>
       </div>
       <table style="width: 100%; border-collapse: collapse; font-family: ${bodyFont}; font-size: 10pt;">
@@ -1241,6 +1275,26 @@ export function buildWordExportHtml(params: {
           </td>
         </tr>
       </table>
+    `
+    : '';
+
+  return `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:w="urn:schemas-microsoft-com:office:word"
+          xmlns="http://www.w3.org/TR/REC-html40">
+    <head>
+      <meta charset="UTF-8">
+      <title>${escapeHtmlText(resolved.title)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 1.5cm; }
+        body { font-family: ${bodyFont}; font-size: 10pt; color: #0f172a; }
+      </style>
+    </head>
+    <body>
+      ${officialReportSectionHtml}
+      ${photosAppendixHtml}
+      ${reportMatrixHtml}
+      ${attendanceListSectionHtml}
     </body>
     </html>
   `;
