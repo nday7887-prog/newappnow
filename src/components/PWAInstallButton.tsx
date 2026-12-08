@@ -56,7 +56,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ language = '
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <img
-                    src="/apple-touch-icon.png"
+                    src={`${import.meta.env.BASE_URL}apple-touch-icon.png`}
                     alt={t.brandTitle}
                     className="w-11 h-11 rounded-xl border border-slate-200 shrink-0"
                   />

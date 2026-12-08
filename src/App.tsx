@@ -951,7 +951,7 @@ function AttendanceAppContent() {
             className="inline-flex items-center gap-2 text-sm sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             <img
-              src="/icon.svg"
+              src={`${import.meta.env.BASE_URL}icon.svg`}
               alt=""
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg shrink-0"
             />
