@@ -1,4 +1,5 @@
 import type { AppLanguage } from '../types/attendance';
+import { CHECKIN_EN_MP3_BASE64, CHECKIN_KM_MP3_BASE64 } from './voiceClipsData';
 
 const VOICE_STORAGE_KEY = 'attendance_voice_feedback_v1';
 
@@ -16,8 +17,8 @@ export interface SpeechVoiceLike {
 let sharedAudioCtx: AudioContext | null = null;
 const activeUtterances = new Set<SpeechSynthesisUtterance>();
 const activeBufferSources = new Set<AudioBufferSourceNode>();
-const rawAudioPromises: Partial<Record<AppLanguage, Promise<ArrayBuffer | null>>> = {};
 const decodedAudioBuffers: Partial<Record<AppLanguage, AudioBuffer>> = {};
+const decodedBufferPromises: Partial<Record<AppLanguage, Promise<AudioBuffer | null>>> = {};
 let voicesPrimed = false;
 
 export function getVoiceAnnouncementConfig(language: AppLanguage): VoiceAnnouncementConfig {
@@ -44,6 +45,30 @@ export function getVoiceClipUrl(language: AppLanguage): string {
   const rawBase = metaEnv?.BASE_URL || './';
   const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   return `${normalizedBase}audio/${fileName}`;
+}
+
+export function getEmbeddedVoiceBase64(language: AppLanguage): string {
+  return language === 'en' ? CHECKIN_EN_MP3_BASE64 : CHECKIN_KM_MP3_BASE64;
+}
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer | null {
+  try {
+    if (typeof atob === 'function') {
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes.buffer;
+    }
+    if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(base64, 'base64');
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function selectPreferredVoice<T extends SpeechVoiceLike>(
@@ -100,47 +125,62 @@ function getOrCreateAudioContext(): AudioContext | null {
   }
 }
 
-function fetchVoiceClipBytes(language: AppLanguage): Promise<ArrayBuffer | null> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') {
-    return Promise.resolve(null);
-  }
-  const existing = rawAudioPromises[language];
-  if (existing) return existing;
-
-  const url = getVoiceClipUrl(language);
-  const promise = fetch(url)
-    .then((res) => (res.ok ? res.arrayBuffer() : null))
-    .catch(() => null);
-  rawAudioPromises[language] = promise;
-  return promise;
+function decodeAudioBufferCompat(
+  ctx: AudioContext,
+  arrayBuffer: ArrayBuffer
+): Promise<AudioBuffer | null> {
+  return new Promise((resolve) => {
+    try {
+      const copy = arrayBuffer.slice(0);
+      const maybePromise = ctx.decodeAudioData(
+        copy,
+        (decoded) => resolve(decoded),
+        () => resolve(null)
+      );
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve).catch(() => resolve(null));
+      }
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
-async function getDecodedVoiceBuffer(
+function getDecodedVoiceBuffer(
   language: AppLanguage,
   ctx: AudioContext
 ): Promise<AudioBuffer | null> {
   const cached = decodedAudioBuffers[language];
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
 
-  const bytes = await fetchVoiceClipBytes(language);
+  const inFlight = decodedBufferPromises[language];
+  if (inFlight) return inFlight;
+
+  const bytes = base64ToArrayBuffer(getEmbeddedVoiceBase64(language));
   if (!bytes || typeof ctx.decodeAudioData !== 'function') {
-    return null;
+    return Promise.resolve(null);
   }
 
-  try {
-    // Pass a copy so multiple decodes never fail on a detached ArrayBuffer
-    const decoded = await ctx.decodeAudioData(bytes.slice(0));
-    decodedAudioBuffers[language] = decoded;
+  const promise = decodeAudioBufferCompat(ctx, bytes).then((decoded) => {
+    if (decoded) {
+      decodedAudioBuffers[language] = decoded;
+    } else {
+      delete decodedBufferPromises[language];
+    }
     return decoded;
-  } catch {
-    return null;
-  }
+  });
+
+  decodedBufferPromises[language] = promise;
+  return promise;
 }
 
 export function primeSpeechVoices(language?: AppLanguage): void {
   if (typeof window === 'undefined') return;
-  void fetchVoiceClipBytes(language || 'km');
-  void fetchVoiceClipBytes(language === 'km' ? 'en' : 'en');
+  const ctx = getOrCreateAudioContext();
+  if (ctx) {
+    void getDecodedVoiceBuffer(language || 'km', ctx);
+    void getDecodedVoiceBuffer(language === 'en' ? 'km' : 'en', ctx);
+  }
 
   if (voicesPrimed) return;
   voicesPrimed = true;
@@ -162,12 +202,10 @@ export function primeSpeechVoices(language?: AppLanguage): void {
 
 /**
  * Must be called synchronously inside a user tap/submit handler (before any await)
- * so iOS Safari and Android Chrome unlock AudioContext and preload the voice clip.
+ * so iOS Safari and Android Chrome unlock AudioContext and decode the voice clip.
  */
 export function prepareAudioFeedback(language?: AppLanguage): void {
   if (typeof window === 'undefined') return;
-  primeSpeechVoices(language);
-
   const ctx = getOrCreateAudioContext();
   if (ctx) {
     try {
@@ -183,10 +221,10 @@ export function prepareAudioFeedback(language?: AppLanguage): void {
     } catch {
       // Ignore Web Audio unlock issues
     }
-    if (language) {
-      void getDecodedVoiceBuffer(language, ctx);
-    }
+    void getDecodedVoiceBuffer(language || 'km', ctx);
   }
+
+  primeSpeechVoices(language);
 
   try {
     if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
@@ -204,9 +242,9 @@ export function prepareAudioFeedback(language?: AppLanguage): void {
 function scheduleChimeOnContext(ctx: AudioContext): number {
   const startBase = ctx.currentTime + 0.01;
   const notes = [
-    { freq: 523.25, start: 0, duration: 0.12 },
-    { freq: 659.25, start: 0.09, duration: 0.13 },
-    { freq: 783.99, start: 0.18, duration: 0.22 },
+    { freq: 523.25, start: 0, duration: 0.11 },
+    { freq: 659.25, start: 0.08, duration: 0.12 },
+    { freq: 783.99, start: 0.16, duration: 0.2 },
   ];
 
   notes.forEach(({ freq, start, duration }) => {
@@ -216,7 +254,7 @@ function scheduleChimeOnContext(ctx: AudioContext): number {
     osc.frequency.setValueAtTime(freq, startBase + start);
 
     gain.gain.setValueAtTime(0.0001, startBase + start);
-    gain.gain.exponentialRampToValueAtTime(0.2, startBase + start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.18, startBase + start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, startBase + start + duration);
 
     osc.connect(gain);
@@ -225,39 +263,19 @@ function scheduleChimeOnContext(ctx: AudioContext): number {
     osc.stop(startBase + start + duration + 0.03);
   });
 
-  return startBase + 0.36;
+  return startBase + 0.34;
 }
 
-export async function playSuccessChime(): Promise<void> {
-  const ctx = getOrCreateAudioContext();
-  if (!ctx) return;
-
-  try {
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-    scheduleChimeOnContext(ctx);
-  } catch {
-    // Ignore Web Audio restrictions
-  }
-}
-
-async function playVoiceClipViaWebAudio(
-  language: AppLanguage,
+function startBufferOnContext(
   ctx: AudioContext,
+  buffer: AudioBuffer,
   startAtTime: number
-): Promise<boolean> {
+): boolean {
   try {
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-    const buffer = await getDecodedVoiceBuffer(language, ctx);
-    if (!buffer) return false;
-
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
-    gain.gain.value = 1.25;
+    gain.gain.value = 1.3;
     source.connect(gain);
     gain.connect(ctx.destination);
 
@@ -274,10 +292,25 @@ async function playVoiceClipViaWebAudio(
   }
 }
 
+export async function playSuccessChime(): Promise<void> {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return;
+
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    scheduleChimeOnContext(ctx);
+  } catch {
+    // Ignore Web Audio restrictions
+  }
+}
+
 async function playVoiceClipViaHtmlAudio(language: AppLanguage): Promise<boolean> {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
   try {
-    const audio = new Audio(getVoiceClipUrl(language));
+    const dataUri = `data:audio/mp3;base64,${getEmbeddedVoiceBase64(language)}`;
+    const audio = new Audio(dataUri);
     audio.volume = 1;
     await audio.play();
     return true;
@@ -403,8 +436,15 @@ export function announceRegistrationSuccess(language: AppLanguage): void {
         // Ignore chime error
       }
 
-      const playedBuffer = await playVoiceClipViaWebAudio(language, ctx, voiceStartTime);
-      if (playedBuffer) return;
+      const cachedBuffer = decodedAudioBuffers[language];
+      if (cachedBuffer && startBufferOnContext(ctx, cachedBuffer, voiceStartTime)) {
+        return;
+      }
+
+      const decoded = await getDecodedVoiceBuffer(language, ctx);
+      if (decoded && startBufferOnContext(ctx, decoded, voiceStartTime)) {
+        return;
+      }
     }
 
     const playedHtml = await playVoiceClipViaHtmlAudio(language);

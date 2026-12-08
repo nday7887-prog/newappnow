@@ -429,6 +429,7 @@ export const UI_COPY = {
     voiceOn: 'បើកសំឡេង',
     voiceOff: 'បិទសំឡេង',
     voiceSuccessMessage: 'បានចុះឈ្មោះដោយជោគជ័យ',
+    replayVoiceBtn: 'ស្តាប់សំឡេងប្រកាស',
     // PWA Install
     installAppBtn: 'ដំឡើងកម្មវិធី',
     installIosBtn: 'ដំឡើងលើ iOS',
@@ -731,6 +732,7 @@ export const UI_COPY = {
     voiceOn: 'Sound On',
     voiceOff: 'Sound Off',
     voiceSuccessMessage: 'Checked in successfully',
+    replayVoiceBtn: 'Play Voice Confirmation',
     // PWA Install
     installAppBtn: 'Install App',
     installIosBtn: 'Install on iOS',

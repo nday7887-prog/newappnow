@@ -6,7 +6,6 @@ import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import {
   announceRegistrationSuccess,
   getStoredVoiceEnabled,
-  playSuccessChime,
   prepareAudioFeedback,
   primeSpeechVoices,
   saveStoredVoiceEnabled,
@@ -59,7 +58,7 @@ export function AttendanceForm({
       saveStoredVoiceEnabled(next);
       if (next) {
         prepareAudioFeedback(language);
-        void playSuccessChime();
+        announceRegistrationSuccess(language);
       }
       return next;
     });
@@ -140,7 +139,21 @@ export function AttendanceForm({
           <p className="text-sm font-medium text-indigo-700">{summaryText}</p>
           <p className="text-xs text-slate-500 max-w-md mx-auto">{t.participantSuccessDesc}</p>
         </div>
-        <div className="pt-2">
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+          {voiceEnabled && (
+            <button
+              type="button"
+              data-testid="replay-voice-btn"
+              onClick={() => {
+                prepareAudioFeedback(language);
+                announceRegistrationSuccess(language);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{t.replayVoiceBtn}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSubmittedRecord(null)}

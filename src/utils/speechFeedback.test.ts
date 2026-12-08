@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  getEmbeddedVoiceBase64,
   getVoiceAnnouncementConfig,
   getVoiceClipUrl,
   selectPreferredVoice,
@@ -19,6 +20,13 @@ test('getVoiceAnnouncementConfig returns accurate Khmer and English phrases', ()
 test('getVoiceClipUrl resolves relative audio asset paths for Khmer and English', () => {
   assert.equal(getVoiceClipUrl('km'), './audio/checkin-km.mp3');
   assert.equal(getVoiceClipUrl('en'), './audio/checkin-en.mp3');
+});
+
+test('getEmbeddedVoiceBase64 provides non-empty MP3 buffers for Khmer and English', () => {
+  const kmBytes = Buffer.from(getEmbeddedVoiceBase64('km'), 'base64');
+  const enBytes = Buffer.from(getEmbeddedVoiceBase64('en'), 'base64');
+  assert.ok(kmBytes.byteLength > 10000);
+  assert.ok(enBytes.byteLength > 10000);
 });
 
 test('selectPreferredVoice picks exact or language-prefix voice accurately', () => {
