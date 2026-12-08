@@ -50,15 +50,15 @@ export function AttendanceForm({
   const t = UI_COPY[language];
 
   useEffect(() => {
-    primeSpeechVoices();
-  }, []);
+    primeSpeechVoices(language);
+  }, [language]);
 
   const handleToggleVoice = () => {
     setVoiceEnabled((prev) => {
       const next = !prev;
       saveStoredVoiceEnabled(next);
       if (next) {
-        prepareAudioFeedback();
+        prepareAudioFeedback(language);
         void playSuccessChime();
       }
       return next;
@@ -68,7 +68,7 @@ export function AttendanceForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (voiceEnabled) {
-      prepareAudioFeedback();
+      prepareAudioFeedback(language);
     }
     const signature = sigPadRef.current?.getDataUrl() || '';
 

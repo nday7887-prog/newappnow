@@ -15,6 +15,9 @@ export interface SpeechVoiceLike {
 
 let sharedAudioCtx: AudioContext | null = null;
 const activeUtterances = new Set<SpeechSynthesisUtterance>();
+const activeBufferSources = new Set<AudioBufferSourceNode>();
+const rawAudioPromises: Partial<Record<AppLanguage, Promise<ArrayBuffer | null>>> = {};
+const decodedAudioBuffers: Partial<Record<AppLanguage, AudioBuffer>> = {};
 let voicesPrimed = false;
 
 export function getVoiceAnnouncementConfig(language: AppLanguage): VoiceAnnouncementConfig {
@@ -30,6 +33,17 @@ export function getVoiceAnnouncementConfig(language: AppLanguage): VoiceAnnounce
     langTag: 'km-KH',
     rate: 0.95,
   };
+}
+
+export function getVoiceClipUrl(language: AppLanguage): string {
+  const fileName = language === 'en' ? 'checkin-en.mp3' : 'checkin-km.mp3';
+  const metaEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: { BASE_URL?: string } }).env
+      : undefined;
+  const rawBase = metaEnv?.BASE_URL || './';
+  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  return `${normalizedBase}audio/${fileName}`;
 }
 
 export function selectPreferredVoice<T extends SpeechVoiceLike>(
@@ -86,8 +100,49 @@ function getOrCreateAudioContext(): AudioContext | null {
   }
 }
 
-export function primeSpeechVoices(): void {
-  if (typeof window === 'undefined' || voicesPrimed) return;
+function fetchVoiceClipBytes(language: AppLanguage): Promise<ArrayBuffer | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return Promise.resolve(null);
+  }
+  const existing = rawAudioPromises[language];
+  if (existing) return existing;
+
+  const url = getVoiceClipUrl(language);
+  const promise = fetch(url)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .catch(() => null);
+  rawAudioPromises[language] = promise;
+  return promise;
+}
+
+async function getDecodedVoiceBuffer(
+  language: AppLanguage,
+  ctx: AudioContext
+): Promise<AudioBuffer | null> {
+  const cached = decodedAudioBuffers[language];
+  if (cached) return cached;
+
+  const bytes = await fetchVoiceClipBytes(language);
+  if (!bytes || typeof ctx.decodeAudioData !== 'function') {
+    return null;
+  }
+
+  try {
+    // Pass a copy so multiple decodes never fail on a detached ArrayBuffer
+    const decoded = await ctx.decodeAudioData(bytes.slice(0));
+    decodedAudioBuffers[language] = decoded;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function primeSpeechVoices(language?: AppLanguage): void {
+  if (typeof window === 'undefined') return;
+  void fetchVoiceClipBytes(language || 'km');
+  void fetchVoiceClipBytes(language === 'km' ? 'en' : 'en');
+
+  if (voicesPrimed) return;
   voicesPrimed = true;
   try {
     if ('speechSynthesis' in window) {
@@ -107,11 +162,11 @@ export function primeSpeechVoices(): void {
 
 /**
  * Must be called synchronously inside a user tap/submit handler (before any await)
- * so iOS Safari and Android Chrome unlock AudioContext and SpeechSynthesis.
+ * so iOS Safari and Android Chrome unlock AudioContext and preload the voice clip.
  */
-export function prepareAudioFeedback(): void {
+export function prepareAudioFeedback(language?: AppLanguage): void {
   if (typeof window === 'undefined') return;
-  primeSpeechVoices();
+  primeSpeechVoices(language);
 
   const ctx = getOrCreateAudioContext();
   if (ctx) {
@@ -128,6 +183,9 @@ export function prepareAudioFeedback(): void {
     } catch {
       // Ignore Web Audio unlock issues
     }
+    if (language) {
+      void getDecodedVoiceBuffer(language, ctx);
+    }
   }
 
   try {
@@ -143,6 +201,33 @@ export function prepareAudioFeedback(): void {
   }
 }
 
+function scheduleChimeOnContext(ctx: AudioContext): number {
+  const startBase = ctx.currentTime + 0.01;
+  const notes = [
+    { freq: 523.25, start: 0, duration: 0.12 },
+    { freq: 659.25, start: 0.09, duration: 0.13 },
+    { freq: 783.99, start: 0.18, duration: 0.22 },
+  ];
+
+  notes.forEach(({ freq, start, duration }) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, startBase + start);
+
+    gain.gain.setValueAtTime(0.0001, startBase + start);
+    gain.gain.exponentialRampToValueAtTime(0.2, startBase + start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startBase + start + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startBase + start);
+    osc.stop(startBase + start + duration + 0.03);
+  });
+
+  return startBase + 0.36;
+}
+
 export async function playSuccessChime(): Promise<void> {
   const ctx = getOrCreateAudioContext();
   if (!ctx) return;
@@ -151,31 +236,53 @@ export async function playSuccessChime(): Promise<void> {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-
-    const now = ctx.currentTime + 0.01;
-    const notes = [
-      { freq: 523.25, start: 0, duration: 0.14 },
-      { freq: 659.25, start: 0.1, duration: 0.15 },
-      { freq: 783.99, start: 0.2, duration: 0.26 },
-    ];
-
-    notes.forEach(({ freq, start, duration }) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + start);
-
-      gain.gain.setValueAtTime(0.0001, now + start);
-      gain.gain.exponentialRampToValueAtTime(0.24, now + start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + start);
-      osc.stop(now + start + duration + 0.03);
-    });
+    scheduleChimeOnContext(ctx);
   } catch {
     // Ignore Web Audio restrictions
+  }
+}
+
+async function playVoiceClipViaWebAudio(
+  language: AppLanguage,
+  ctx: AudioContext,
+  startAtTime: number
+): Promise<boolean> {
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const buffer = await getDecodedVoiceBuffer(language, ctx);
+    if (!buffer) return false;
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = 1.25;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+
+    activeBufferSources.add(source);
+    source.onended = () => {
+      activeBufferSources.delete(source);
+    };
+
+    const when = Math.max(ctx.currentTime + 0.02, startAtTime);
+    source.start(when);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function playVoiceClipViaHtmlAudio(language: AppLanguage): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
+  try {
+    const audio = new Audio(getVoiceClipUrl(language));
+    audio.volume = 1;
+    await audio.play();
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -256,14 +363,15 @@ function speakUtteranceWithFallback(language: AppLanguage, allowFallback: boolea
       }
     };
 
-    // On devices where Khmer voice isn't installed and Android silently ignores km-KH without firing onerror,
-    // fall back to English voice confirmation after 500ms if playback hasn't started.
-    if (allowFallback && language === 'km' && voices.length > 0 && !preferredVoice) {
-      watchdogId = window.setTimeout(() => {
-        if (!started && !settled) {
-          triggerEnglishFallback();
-        }
-      }, 500);
+    if (allowFallback && language === 'km' && !preferredVoice) {
+      watchdogId = window.setTimeout(
+        () => {
+          if (!started && !settled) {
+            triggerEnglishFallback();
+          }
+        },
+        voices.length > 0 ? 500 : 700
+      );
     }
 
     const hadQueuedSpeech = synth.speaking || synth.pending;
@@ -281,6 +389,27 @@ function speakUtteranceWithFallback(language: AppLanguage, allowFallback: boolea
 }
 
 export function announceRegistrationSuccess(language: AppLanguage): void {
-  void playSuccessChime();
-  speakUtteranceWithFallback(language, true);
+  void (async () => {
+    const ctx = getOrCreateAudioContext();
+    let voiceStartTime = 0;
+
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        voiceStartTime = scheduleChimeOnContext(ctx);
+      } catch {
+        // Ignore chime error
+      }
+
+      const playedBuffer = await playVoiceClipViaWebAudio(language, ctx, voiceStartTime);
+      if (playedBuffer) return;
+    }
+
+    const playedHtml = await playVoiceClipViaHtmlAudio(language);
+    if (playedHtml) return;
+
+    speakUtteranceWithFallback(language, true);
+  })();
 }

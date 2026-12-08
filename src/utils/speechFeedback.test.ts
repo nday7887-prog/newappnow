@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getVoiceAnnouncementConfig, selectPreferredVoice } from './speechFeedback';
+import {
+  getVoiceAnnouncementConfig,
+  getVoiceClipUrl,
+  selectPreferredVoice,
+} from './speechFeedback';
 
 test('getVoiceAnnouncementConfig returns accurate Khmer and English phrases', () => {
   const kmConfig = getVoiceAnnouncementConfig('km');
@@ -10,6 +14,11 @@ test('getVoiceAnnouncementConfig returns accurate Khmer and English phrases', ()
   const enConfig = getVoiceAnnouncementConfig('en');
   assert.equal(enConfig.text, 'Checked in successfully');
   assert.equal(enConfig.langTag, 'en-US');
+});
+
+test('getVoiceClipUrl resolves relative audio asset paths for Khmer and English', () => {
+  assert.equal(getVoiceClipUrl('km'), './audio/checkin-km.mp3');
+  assert.equal(getVoiceClipUrl('en'), './audio/checkin-en.mp3');
 });
 
 test('selectPreferredVoice picks exact or language-prefix voice accurately', () => {
