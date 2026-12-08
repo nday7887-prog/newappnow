@@ -26,5 +26,9 @@ test('selectPreferredVoice picks exact or language-prefix voice accurately', () 
     selectPreferredVoice([{ lang: 'km', name: 'Khmer Generic' }], 'km')?.name,
     'Khmer Generic'
   );
+  assert.equal(
+    selectPreferredVoice([{ lang: 'km_KH', name: 'Android Khmer' }], 'km')?.name,
+    'Android Khmer'
+  );
   assert.equal(selectPreferredVoice([{ lang: 'ja-JP', name: 'Japanese' }], 'km'), null);
 });

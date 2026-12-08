@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Briefcase, CheckCircle2, Phone, User, UserPlus, Volume2, VolumeX } from 'lucide-react';
 import type { AppLanguage, Gender } from '../types/attendance';
 import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
@@ -6,6 +6,9 @@ import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import {
   announceRegistrationSuccess,
   getStoredVoiceEnabled,
+  playSuccessChime,
+  prepareAudioFeedback,
+  primeSpeechVoices,
   saveStoredVoiceEnabled,
 } from '../utils/speechFeedback';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
@@ -46,16 +49,27 @@ export function AttendanceForm({
 
   const t = UI_COPY[language];
 
+  useEffect(() => {
+    primeSpeechVoices();
+  }, []);
+
   const handleToggleVoice = () => {
     setVoiceEnabled((prev) => {
       const next = !prev;
       saveStoredVoiceEnabled(next);
+      if (next) {
+        prepareAudioFeedback();
+        void playSuccessChime();
+      }
       return next;
     });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (voiceEnabled) {
+      prepareAudioFeedback();
+    }
     const signature = sigPadRef.current?.getDataUrl() || '';
 
     const check = validateAttendanceInput(
