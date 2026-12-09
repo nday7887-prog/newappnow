@@ -70,10 +70,17 @@ test('Rules enforce strict key checks and blueprint limits synchronously', () =>
   assert.match(rulesContent, /allowParticipantViewList\s*==\s*true/);
 });
 
-test('Rules strictly isolate sessions, entries, and photos per admin UID with no cross-tenant override', () => {
-  assert.doesNotMatch(rulesContent, /function\s+isAdmin\s*\(/);
-  assert.doesNotMatch(rulesContent, /nday7887@gmail\.com/);
+test('Rules enforce approved-admin RBAC for sessions & requests while keeping strict per-owner data isolation', () => {
+  assert.match(rulesContent, /function\s+isSuperAdmin\s*\(/);
+  assert.match(rulesContent, /function\s+isApprovedAdmin\s*\(/);
+  assert.match(rulesContent, /match\s+\/adminRequests\/\{requesterUid\}/);
+  assert.match(rulesContent, /match\s+\/admins\/\{adminId\}/);
+  assert.match(rulesContent, /isOptionalString\(data,\s*'reportEnglishJson',\s*25000\)/);
   assert.match(rulesContent, /existing\(\)\.ownerId\s*==\s*request\.auth\.uid/);
   assert.match(rulesContent, /resource\.data\.ownerId\s*==\s*request\.auth\.uid/);
   assert.match(rulesContent, /existing\(\)\.sessionOwnerId\s*==\s*request\.auth\.uid/);
+  // Ensure Super Admin does NOT bypass ownerId checks on sessions, entries, or photos
+  const sessionsMatch = rulesContent.match(/match \/sessions\/\{sessionId\}\s*\{[\s\S]*$/);
+  assert.ok(sessionsMatch, 'Expected sessions match block');
+  assert.doesNotMatch(sessionsMatch[0], /isSuperAdmin\s*\(/);
 });

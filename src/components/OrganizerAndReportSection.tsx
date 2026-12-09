@@ -5,6 +5,7 @@ import {
   FileImage,
   FileText,
   ImagePlus,
+  Languages,
   Sparkles,
   Stamp,
   Trash2,
@@ -21,9 +22,12 @@ import {
   calculateRoleSummaries,
   createOfficialReportTemplateDefaults,
   generateRecordId,
+  getReportEnglishRolesMap,
   toKhmerDigits,
 } from '../utils/attendanceLogic';
 import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
+import { countTranslatedFields } from '../utils/reportTranslation';
+import { ReportTranslationModal } from './ReportTranslationModal';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 
 interface OrganizerAndReportSectionProps {
@@ -57,12 +61,21 @@ export function OrganizerAndReportSection({
 }: OrganizerAndReportSectionProps) {
   const orgSigRef = useRef<SignaturePadHandle>(null);
   const [activeTab, setActiveTab] = useState<ReportTab>('header_process');
+  const [translationModalOpen, setTranslationModalOpen] = useState(false);
 
   const t = UI_COPY[language];
   const isEn = language === 'en';
   const formatNum = (val: number) => (isEn ? String(val) : toKhmerDigits(val));
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
+  const enRolesMap = useMemo(
+    () => (isEn ? getReportEnglishRolesMap(meta) : undefined),
+    [isEn, meta]
+  );
+  const translatedFieldCount = useMemo(
+    () => countTranslatedFields(meta.reportEnglishJson),
+    [meta.reportEnglishJson]
+  );
 
   const handleApplyOfficialTemplate = () => {
     const patch = createOfficialReportTemplateDefaults(meta, language);
@@ -203,6 +216,19 @@ export function OrganizerAndReportSection({
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{t.insertTemplateBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-translation-prompt-btn"
+              onClick={() => setTranslationModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{t.translationBtnLabel}</span>
+              {translatedFieldCount > 0 && (
+                <span className="font-semibold text-emerald-700">· {t.translationReadyBadge}</span>
+              )}
             </button>
 
             {/* Khmer / English Language Switcher */}
@@ -407,7 +433,9 @@ export function OrganizerAndReportSection({
                   <div className="text-xs text-slate-700 space-y-0.5 pl-2">
                     {roleSummaries.map((r) => (
                       <div key={r.role} className="flex items-center justify-between gap-3">
-                        <span className="truncate">− {getLocalizedRoleLabel(r.role, language)}</span>
+                        <span className="truncate">
+                          − {getLocalizedRoleLabel(r.role, language, enRolesMap)}
+                        </span>
                         <span className="shrink-0 tabular-nums font-mono text-[11px]">
                           {isEn
                             ? `Total ${formatNum(r.total)} · Female ${formatNum(r.female)}`
@@ -729,6 +757,22 @@ export function OrganizerAndReportSection({
           )}
         </div>
       </section>
+
+      <ReportTranslationModal
+        open={translationModalOpen}
+        meta={meta}
+        entries={entries}
+        language={language}
+        onApplyEnglishJson={(serializedJson, switchToEn) => {
+          onMetaChange({ reportEnglishJson: serializedJson }, true);
+          if (switchToEn) {
+            onLanguageChange('en');
+          }
+        }}
+        onClearEnglishJson={() => onMetaChange({ reportEnglishJson: '' }, true)}
+        onClose={() => setTranslationModalOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

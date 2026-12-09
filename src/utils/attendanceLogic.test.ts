@@ -163,13 +163,14 @@ test('validateAttendanceInput rejects empty fields and oversized values', () => 
   );
 });
 
-test('canViewFullOrganizerWorkspace enforces admin login and strict per-admin isolation', () => {
+test('canViewFullOrganizerWorkspace enforces admin approval and strict per-admin isolation', () => {
   // Participant who entered via QR link (not signed in) -> restricted
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: false,
       userUid: null,
       userEmail: null,
+      isAdminUser: false,
       sessionOwnerId: 'local',
       enteredViaParticipantLink: true,
     }),
@@ -182,31 +183,59 @@ test('canViewFullOrganizerWorkspace enforces admin login and strict per-admin is
       isSignedInVerified: true,
       userUid: 'other_user',
       userEmail: 'other@example.com',
+      isAdminUser: true,
       sessionOwnerId: 'owner_uid',
       enteredViaParticipantLink: true,
     }),
     false
   );
 
-  // Another email (even former global admin email) cannot cross into another admin's room
+  // Super Admin email still cannot cross into another admin's room
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: true,
       userUid: 'admin_uid',
       userEmail: 'nday7887@gmail.com',
+      isAdminUser: true,
       sessionOwnerId: 'owner_uid',
       enteredViaParticipantLink: true,
     }),
     false
   );
 
-  // Signed-in verified admin viewing their own room -> full access
+  // Verified Google user who is NOT yet approved as Admin -> restricted even on own UID
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: true,
+      userUid: 'pending_uid',
+      userEmail: 'pending@example.com',
+      isAdminUser: false,
+      sessionOwnerId: 'pending_uid',
+      enteredViaParticipantLink: false,
+    }),
+    false
+  );
+
+  // Signed-in verified approved admin viewing their own room -> full access
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: true,
       userUid: 'owner_uid',
       userEmail: 'org@example.com',
+      isAdminUser: true,
       sessionOwnerId: 'owner_uid',
+      enteredViaParticipantLink: false,
+    }),
+    true
+  );
+
+  // Super Admin viewing their own room -> full access
+  assert.equal(
+    canViewFullOrganizerWorkspace({
+      isSignedInVerified: true,
+      userUid: 'super_uid',
+      userEmail: 'nday7887@gmail.com',
+      sessionOwnerId: 'super_uid',
       enteredViaParticipantLink: false,
     }),
     true
@@ -218,6 +247,7 @@ test('canViewFullOrganizerWorkspace enforces admin login and strict per-admin is
       isSignedInVerified: false,
       userUid: null,
       userEmail: null,
+      isAdminUser: false,
       sessionOwnerId: 'local',
       enteredViaParticipantLink: false,
     }),

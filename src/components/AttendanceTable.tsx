@@ -22,6 +22,7 @@ interface AttendanceTableProps {
   loading: boolean;
   readOnly?: boolean;
   language?: AppLanguage;
+  customRoleMap?: Record<string, string>;
   onEdit: (entry: AttendanceEntry) => void;
   onDeleteSingle: (entry: AttendanceEntry) => void;
   onClearAll: () => void;
@@ -33,6 +34,7 @@ export function AttendanceTable({
   loading,
   readOnly = false,
   language = 'km',
+  customRoleMap,
   onEdit,
   onDeleteSingle,
   onClearAll,
@@ -105,7 +107,7 @@ export function AttendanceTable({
                   {' '}
                   · {t.roleFilterLabel}{' '}
                   <span className="font-medium text-indigo-700">
-                    {getLocalizedRoleLabel(roleFilter, language)}
+                    {getLocalizedRoleLabel(roleFilter, language, customRoleMap)}
                   </span>{' '}
                   <button
                     type="button"
@@ -225,7 +227,7 @@ export function AttendanceTable({
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-1">
-                        {getLocalizedRoleLabel(item.role, language)}
+                        {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </p>
                       {!readOnly && (
                         <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
@@ -305,7 +307,7 @@ export function AttendanceTable({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-slate-700">
-                        {getLocalizedRoleLabel(item.role, language)}
+                        {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </td>
                       {!readOnly && (
                         <>
@@ -402,7 +404,7 @@ export function AttendanceTable({
                           onClick={() => setRoleFilter(isActive ? '' : item.role)}
                           className="text-left font-medium text-slate-900 hover:text-indigo-700 transition-colors"
                         >
-                          {getLocalizedRoleLabel(item.role, language)}
+                          {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                         </button>
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-slate-900 tabular-nums">

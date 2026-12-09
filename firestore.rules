@@ -29,6 +29,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nday7887@gmail.com';
+    }
+
+    function isApprovedAdmin() {
+      return isSuperAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.approved == true
+      );
+    }
+
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
@@ -37,10 +49,43 @@ service cloud.firestore {
       return !(field in data) || data[field] is bool;
     }
 
+    function isValidAdminRequest(data, requesterUid) {
+      return data.keys().hasAll(['uid', 'email', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'organization', 'note',
+          'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == requesterUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isOptionalString(data, 'displayName', 120)
+        && isOptionalString(data, 'organization', 200)
+        && isOptionalString(data, 'note', 500)
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && isOptionalString(data, 'reviewedBy', 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAccount(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'approved', 'approvedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'organization',
+          'approved', 'approvedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == adminUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isOptionalString(data, 'displayName', 120)
+        && isOptionalString(data, 'organization', 200)
+        && data.approved is bool
+        && isValidId(data.approvedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSession(data) {
       return data.keys().hasAll(['ownerId', 'title', 'date', 'isPublicCheckIn', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerId', 'title', 'reportTitle', 'date', 'organizerName', 'organizerRole',
+          'ownerId', 'title', 'reportTitle', 'reportEnglishJson', 'date', 'organizerName', 'organizerRole',
           'organizerSignature', 'meetingReport',
           'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
           'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
@@ -52,6 +97,7 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && isOptionalString(data, 'reportTitle', 200)
+        && isOptionalString(data, 'reportEnglishJson', 25000)
         && data.date is string && data.date.size() <= 120
         && isOptionalString(data, 'organizerName', 120)
         && isOptionalString(data, 'organizerRole', 120)
@@ -134,10 +180,81 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Admin registry (read-only to clients)
+    // Admin Access Requests (requester creates/updates own pending request; Super Admin approves/rejects)
+    match /adminRequests/{requesterUid} {
+      allow get: if isValidId(requesterUid) && isVerifiedUser() && (
+        request.auth.uid == requesterUid || isSuperAdmin()
+      );
+
+      allow list: if isSuperAdmin() && resource.data.uid is string;
+
+      allow create: if isValidId(requesterUid)
+        && isVerifiedUser()
+        && request.auth.uid == requesterUid
+        && isValidAdminRequest(incoming(), requesterUid)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requesterUid)
+        && isValidAdminRequest(incoming(), requesterUid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerifiedUser()
+            && request.auth.uid == requesterUid
+            && existing().status != 'approved'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'organization', 'note', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewedBy', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(requesterUid) && (
+        isSuperAdmin() || (isVerifiedUser() && request.auth.uid == requesterUid)
+      );
+    }
+
+    // Approved Admin Registry (self get + Super Admin approval/revocation)
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && isVerifiedUser() && request.auth.uid == adminId;
-      allow list, write: if false;
+      allow get: if isValidId(adminId) && isVerifiedUser() && (
+        request.auth.uid == adminId || isSuperAdmin()
+      );
+
+      allow list: if isSuperAdmin() && resource.data.uid is string;
+
+      allow create: if isValidId(adminId)
+        && isSuperAdmin()
+        && isValidAdminAccount(incoming(), adminId)
+        && incoming().approvedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(adminId)
+        && isSuperAdmin()
+        && isValidAdminAccount(incoming(), adminId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().approvedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'organization', 'approved', 'approvedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(adminId) && isSuperAdmin();
     }
 
     // Attendance Sessions
@@ -147,19 +264,19 @@ service cloud.firestore {
         resource == null ||
         existing().isPublicCheckIn == true ||
         existing().allowParticipantViewList == true ||
-        (isVerifiedUser() && existing().ownerId == request.auth.uid)
+        (isApprovedAdmin() && existing().ownerId == request.auth.uid)
       );
 
       allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
 
-      allow create: if isVerifiedUser()
+      allow create: if isApprovedAdmin()
         && isValidId(sessionId)
         && isValidSession(incoming())
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isApprovedAdmin()
         && isValidId(sessionId)
         && isValidSession(incoming())
         && existing().ownerId == request.auth.uid
@@ -167,7 +284,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'reportTitle', 'date', 'organizerName', 'organizerRole',
+          'title', 'reportTitle', 'reportEnglishJson', 'date', 'organizerName', 'organizerRole',
           'organizerSignature', 'meetingReport',
           'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
           'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
@@ -177,7 +294,7 @@ service cloud.firestore {
           'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList', 'isDeleted', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(sessionId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(sessionId) && isApprovedAdmin() && existing().ownerId == request.auth.uid;
 
       // Participant Attendance Entries (contains phone PII & signature - read/list/update/delete strictly restricted to session owner or verified submitter)
       match /entries/{entryId} {

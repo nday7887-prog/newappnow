@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -16,7 +17,15 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { AppendixPhoto, AttendanceEntry, SessionListItem, SessionMeta } from '../types/attendance';
+import type {
+  AdminAccessRequest,
+  AdminAccount,
+  AdminRequestStatus,
+  AppendixPhoto,
+  AttendanceEntry,
+  SessionListItem,
+  SessionMeta,
+} from '../types/attendance';
 import {
   ADMIN_EMAIL,
   BLUEPRINT_LIMITS,
@@ -86,6 +95,7 @@ export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): 
     reportApprovalName: '',
     reportApprovalSignature: '',
     reportReporterLabel: '',
+    reportEnglishJson: '',
     isPublicCheckIn: true,
     allowParticipantViewList: true,
     isDeleted: false,
@@ -127,6 +137,7 @@ function hydrateSessionMeta(sessionId: string, raw: Partial<SessionMeta>, ownerI
     reportApprovalName: raw.reportApprovalName || '',
     reportApprovalSignature: raw.reportApprovalSignature || '',
     reportReporterLabel: raw.reportReporterLabel || '',
+    reportEnglishJson: raw.reportEnglishJson || '',
     isPublicCheckIn: raw.isPublicCheckIn === undefined ? true : Boolean(raw.isPublicCheckIn),
     allowParticipantViewList:
       raw.allowParticipantViewList === undefined ? true : Boolean(raw.allowParticipantViewList),
@@ -322,14 +333,290 @@ export function saveLocalPhotos(
   }
 }
 
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return Boolean(email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+}
+
 export async function checkIsAdminAccount(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email === ADMIN_EMAIL) return true;
+  if (isSuperAdminEmail(user.email)) return true;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
+    return snap.exists() && snap.data()?.approved === true;
   } catch {
     return false;
+  }
+}
+
+function mapAdminRequestDoc(uid: string, data: Record<string, unknown>): AdminAccessRequest {
+  const rawStatus = String(data.status || 'pending');
+  const status: AdminRequestStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    uid: String(data.uid || uid),
+    email: String(data.email || ''),
+    displayName: String(data.displayName || ''),
+    organization: String(data.organization || ''),
+    note: String(data.note || ''),
+    status,
+    reviewedBy: data.reviewedBy ? String(data.reviewedBy) : undefined,
+    createdAtMs: timestampToMs(data.createdAt),
+    updatedAtMs: timestampToMs(data.updatedAt),
+  };
+}
+
+export function subscribeMyAdminStatus(
+  user: User,
+  callbacks: {
+    onStatus: (info: {
+      isApproved: boolean;
+      isSuperAdmin: boolean;
+      request: AdminAccessRequest | null;
+    }) => void;
+    onError?: (err: unknown) => void;
+  }
+): Unsubscribe {
+  const superAdmin = isSuperAdminEmail(user.email);
+  let adminDocApproved = superAdmin;
+  let adminDocLoaded = superAdmin;
+  let currentRequest: AdminAccessRequest | null = null;
+  let reqDocLoaded = superAdmin;
+
+  const emitIfReady = () => {
+    if (!adminDocLoaded || !reqDocLoaded) return;
+    const isApproved = superAdmin || adminDocApproved;
+    callbacks.onStatus({
+      isApproved,
+      isSuperAdmin: superAdmin,
+      request: currentRequest,
+    });
+  };
+
+  if (superAdmin) {
+    callbacks.onStatus({ isApproved: true, isSuperAdmin: true, request: null });
+    return () => {};
+  }
+
+  const unsubAdmin = onSnapshot(
+    doc(db, 'admins', user.uid),
+    (snap) => {
+      adminDocLoaded = true;
+      adminDocApproved = snap.exists() && snap.data()?.approved === true;
+      emitIfReady();
+    },
+    (err) => {
+      adminDocLoaded = true;
+      adminDocApproved = false;
+      emitIfReady();
+      callbacks.onError?.(err);
+    }
+  );
+
+  const unsubReq = onSnapshot(
+    doc(db, 'adminRequests', user.uid),
+    (snap) => {
+      reqDocLoaded = true;
+      currentRequest = snap.exists()
+        ? mapAdminRequestDoc(snap.id, snap.data() as Record<string, unknown>)
+        : null;
+      emitIfReady();
+    },
+    (err) => {
+      reqDocLoaded = true;
+      currentRequest = null;
+      emitIfReady();
+      callbacks.onError?.(err);
+    }
+  );
+
+  return () => {
+    unsubAdmin();
+    unsubReq();
+  };
+}
+
+export async function submitAdminAccessRequest(
+  user: User,
+  organization: string,
+  note: string
+): Promise<void> {
+  const path = `adminRequests/${user.uid}`;
+  const ref = doc(db, 'adminRequests', user.uid);
+  const displayName = (user.displayName || user.email || 'Admin User').trim().slice(0, 120);
+  const cleanOrg = organization.trim().slice(0, 200);
+  const cleanNote = note.trim().slice(0, 500);
+  try {
+    const existing = await getDoc(ref).catch(() => null);
+    if (existing && existing.exists()) {
+      await updateDoc(ref, {
+        displayName,
+        organization: cleanOrg,
+        note: cleanNote,
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid: user.uid,
+        email: (user.email || '').trim().slice(0, 200),
+        displayName,
+        organization: cleanOrg,
+        note: cleanNote,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeAllAdminRequests(
+  onRequests: (requests: AdminAccessRequest[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'adminRequests'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AdminAccessRequest[] = [];
+      snap.forEach((docSnap) => {
+        list.push(mapAdminRequestDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onRequests(list);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeAllApprovedAdmins(
+  onAdmins: (admins: AdminAccount[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'admins'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AdminAccount[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        if (d.approved === true) {
+          list.push({
+            uid: String(d.uid || docSnap.id),
+            email: String(d.email || ''),
+            displayName: String(d.displayName || ''),
+            organization: String(d.organization || ''),
+            approved: true,
+            approvedBy: String(d.approvedBy || ''),
+            createdAtMs: timestampToMs(d.createdAt),
+            updatedAtMs: timestampToMs(d.updatedAt),
+          });
+        }
+      });
+      list.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onAdmins(list);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export async function approveAdminRequest(
+  superAdmin: User,
+  req: AdminAccessRequest
+): Promise<void> {
+  const adminRef = doc(db, 'admins', req.uid);
+  const reqRef = doc(db, 'adminRequests', req.uid);
+  const existingAdmin = await getDoc(adminRef).catch(() => null);
+  const batch = writeBatch(db);
+
+  if (existingAdmin && existingAdmin.exists()) {
+    batch.update(adminRef, {
+      email: req.email.trim().slice(0, 200),
+      displayName: req.displayName.trim().slice(0, 120),
+      organization: req.organization.trim().slice(0, 200),
+      approved: true,
+      approvedBy: superAdmin.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(adminRef, {
+      uid: req.uid,
+      email: req.email.trim().slice(0, 200),
+      displayName: req.displayName.trim().slice(0, 120),
+      organization: req.organization.trim().slice(0, 200),
+      approved: true,
+      approvedBy: superAdmin.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(reqRef, {
+    status: 'approved',
+    reviewedBy: (superAdmin.email || superAdmin.uid).slice(0, 200),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admins/${req.uid}`);
+  }
+}
+
+export async function rejectAdminRequest(
+  superAdmin: User,
+  req: AdminAccessRequest
+): Promise<void> {
+  const adminRef = doc(db, 'admins', req.uid);
+  const reqRef = doc(db, 'adminRequests', req.uid);
+  const existingAdmin = await getDoc(adminRef).catch(() => null);
+  const batch = writeBatch(db);
+
+  batch.update(reqRef, {
+    status: 'rejected',
+    reviewedBy: (superAdmin.email || superAdmin.uid).slice(0, 200),
+    updatedAt: serverTimestamp(),
+  });
+  if (existingAdmin && existingAdmin.exists()) {
+    batch.delete(adminRef);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `adminRequests/${req.uid}`);
+  }
+}
+
+export async function revokeAdminAccount(
+  superAdmin: User,
+  admin: AdminAccount
+): Promise<void> {
+  const adminRef = doc(db, 'admins', admin.uid);
+  const reqRef = doc(db, 'adminRequests', admin.uid);
+  const existingReq = await getDoc(reqRef).catch(() => null);
+  const batch = writeBatch(db);
+
+  batch.delete(adminRef);
+  if (existingReq && existingReq.exists()) {
+    batch.update(reqRef, {
+      status: 'rejected',
+      reviewedBy: (superAdmin.email || superAdmin.uid).slice(0, 200),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `admins/${admin.uid}`);
   }
 }
 
@@ -364,6 +651,7 @@ function mapCloudSessionData(sessionId: string, data: Record<string, unknown>, o
       reportApprovalName: String(data.reportApprovalName || ''),
       reportApprovalSignature: String(data.reportApprovalSignature || ''),
       reportReporterLabel: String(data.reportReporterLabel || ''),
+      reportEnglishJson: String(data.reportEnglishJson || ''),
       isPublicCheckIn: data.isPublicCheckIn === undefined ? true : Boolean(data.isPublicCheckIn),
       allowParticipantViewList:
         data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList),
@@ -485,6 +773,7 @@ export async function ensureCloudSession(
       reportApprovalName: sanitized.reportApprovalName,
       reportApprovalSignature: sanitized.reportApprovalSignature,
       reportReporterLabel: sanitized.reportReporterLabel,
+      reportEnglishJson: sanitized.reportEnglishJson,
       isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
       allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
       isDeleted: Boolean(sanitized.isDeleted),
@@ -531,6 +820,7 @@ export async function updateCloudSessionMeta(
       reportApprovalName: sanitized.reportApprovalName,
       reportApprovalSignature: sanitized.reportApprovalSignature,
       reportReporterLabel: sanitized.reportReporterLabel,
+      reportEnglishJson: sanitized.reportEnglishJson,
       isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
       allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
       isDeleted: Boolean(sanitized.isDeleted),

@@ -11,6 +11,7 @@ import {
   buildDefaultExportFileName,
   calculateAttendanceStats,
   calculateRoleSummaries,
+  getReportEnglishRolesMap,
   resolveReportViewData,
   sanitizeExportFileName,
   toKhmerDigits,
@@ -89,6 +90,10 @@ export function ReportPreviewModal({
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
   const resolved = useMemo(() => resolveReportViewData(meta, language), [meta, language]);
+  const enRolesMap = useMemo(
+    () => (language === 'en' ? getReportEnglishRolesMap(meta) : undefined),
+    [language, meta]
+  );
   const defaultFileName = useMemo(
     () => buildDefaultExportFileName(meta, language, activeScope),
     [meta, language, activeScope]
@@ -416,7 +421,7 @@ export function ReportPreviewModal({
                     {roleSummaries.length > 0 ? (
                       <div className="pl-5 space-y-0.5">
                         {roleSummaries.map((r) => {
-                          const roleLabel = getLocalizedRoleLabel(r.role, language);
+                          const roleLabel = getLocalizedRoleLabel(r.role, language, enRolesMap);
                           return (
                             <div
                               key={r.role}
@@ -664,7 +669,7 @@ export function ReportPreviewModal({
                         </thead>
                         <tbody>
                           {roleSummaries.map((r, idx) => {
-                            const roleLabel = getLocalizedRoleLabel(r.role, language);
+                            const roleLabel = getLocalizedRoleLabel(r.role, language, enRolesMap);
                             return (
                               <tr key={r.role}>
                                 <td className="border border-slate-400 py-1.5 px-2 text-center">
@@ -793,7 +798,7 @@ export function ReportPreviewModal({
                               {getGenderDisplayLabel(item.gender, language)}
                             </td>
                             <td className="border border-slate-400 py-1.5 px-2.5">
-                              {getLocalizedRoleLabel(item.role, language)}
+                              {getLocalizedRoleLabel(item.role, language, enRolesMap)}
                             </td>
                             <td className="border border-slate-400 py-1.5 px-2 text-center tabular-nums">
                               {item.phone || '—'}
@@ -855,7 +860,7 @@ export function ReportPreviewModal({
                                 {formatNum(idx + 1)}
                               </td>
                               <td className="border border-slate-400 py-1.5 px-3">
-                                {getLocalizedRoleLabel(r.role, language)}
+                                {getLocalizedRoleLabel(r.role, language, enRolesMap)}
                               </td>
                               <td className="border border-slate-400 py-1.5 px-3 text-center font-semibold tabular-nums">
                                 {isEnglishView

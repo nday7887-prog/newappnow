@@ -10,6 +10,7 @@ import {
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
+  getReportEnglishRolesMap,
   hasStructuredReportContent,
   resolveReportViewData,
   sanitizeExportFileName,
@@ -38,6 +39,7 @@ export async function exportAttendanceToExcel(params: {
   const { meta, entries, photos, language = 'km', scope = 'both', customFileName } = params;
   const isEn = language === 'en';
   const resolved = resolveReportViewData(meta, language);
+  const enRolesMap = isEn ? getReportEnglishRolesMap(meta) : undefined;
   const includeAttendance = scope === 'attendance' || scope === 'both';
   const includeReport = scope === 'report' || scope === 'both';
 
@@ -109,7 +111,7 @@ export async function exportAttendanceToExcel(params: {
         idx + 1,
         item.fullName,
         getGenderDisplayLabel(item.gender, language),
-        getLocalizedRoleLabel(item.role, language),
+        getLocalizedRoleLabel(item.role, language, enRolesMap),
         item.phone,
         '',
       ];
@@ -197,7 +199,7 @@ export async function exportAttendanceToExcel(params: {
 
       roleSummaries.forEach((r, idx) => {
         const row = worksheet.getRow(cursorRow);
-        row.values = [idx + 1, getLocalizedRoleLabel(r.role, language), r.total, r.male, r.female];
+        row.values = [idx + 1, getLocalizedRoleLabel(r.role, language, enRolesMap), r.total, r.male, r.female];
         row.height = 22;
         for (let col = 1; col <= 5; col++) {
           const cell = row.getCell(col);
@@ -332,7 +334,7 @@ export async function exportAttendanceToExcel(params: {
       const compLines = roleSummaries
         .map((r) =>
           isEn
-            ? `− ${getLocalizedRoleLabel(r.role, language)}: Total ${r.total} (Female ${r.female})`
+            ? `− ${getLocalizedRoleLabel(r.role, language, enRolesMap)}: Total ${r.total} (Female ${r.female})`
             : `− ${r.role} : សរុប ${r.total} នាក់ (ស្រី ${r.female} នាក់)`
         )
         .concat(

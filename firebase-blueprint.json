@@ -143,6 +143,11 @@
           "description": "Optional program or meeting title shown inside the official report and appendix.",
           "maxLength": 200
         },
+        "reportEnglishJson": {
+          "type": "string",
+          "description": "JSON-serialized English translation layer for report fields and role names imported by the organizer.",
+          "maxLength": 25000
+        },
         "isPublicCheckIn": {
           "type": "boolean",
           "description": "Whether participants with the QR link can submit attendance entries without signing in."
@@ -363,9 +368,121 @@
         "caption",
         "createdAt"
       ]
+    },
+    "AdminAccessRequest": {
+      "title": "AdminAccessRequest",
+      "description": "Access request submitted by a verified Google user asking the Super Admin for admin approval.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requester.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the requester.",
+          "maxLength": 120
+        },
+        "organization": {
+          "type": "string",
+          "description": "Organization or institution name.",
+          "maxLength": 200
+        },
+        "note": {
+          "type": "string",
+          "description": "Reason or note for requesting admin access.",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "description": "Review status of the request.",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Email or UID of the Super Admin who reviewed the request.",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "status", "createdAt", "updatedAt"]
+    },
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Approved admin user record granting workspace creation and management rights over their own rooms.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the approved admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Email of the approved admin.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the approved admin.",
+          "maxLength": 120
+        },
+        "organization": {
+          "type": "string",
+          "description": "Organization or institution name.",
+          "maxLength": 200
+        },
+        "approved": {
+          "type": "boolean",
+          "description": "Whether this admin account is currently approved."
+        },
+        "approvedBy": {
+          "type": "string",
+          "description": "UID of the Super Admin who approved this admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "approved", "approvedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/adminRequests/{requesterUid}": {
+      "schema": { "$ref": "#/entities/AdminAccessRequest" },
+      "description": "Admin access requests awaiting or reviewed by the Super Admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Approved admin accounts."
+    },
     "/sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AttendanceSession" },
       "description": "Attendance sessions created and managed by organizers."

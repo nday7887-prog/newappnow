@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Calendar,
   ClipboardList,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -19,6 +20,7 @@ import {
   LogOut,
   Printer,
   QrCode,
+  Send,
   ShieldCheck,
   UserCheck,
   X,
@@ -31,7 +33,7 @@ import {
   testConnection,
 } from './firebase';
 import {
-  checkIsAdminAccount,
+  approveAdminRequest,
   createCloudEntry,
   createCloudPhoto,
   createDefaultSessionMeta,
@@ -41,19 +43,26 @@ import {
   ensureCloudSession,
   fetchPublicCloudSession,
   getLastActiveSessionForUser,
+  isSuperAdminEmail,
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
   loadLocalSessionIndex,
   permanentlyDeleteLocalSession,
+  rejectAdminRequest,
   restoreLocalSession,
+  revokeAdminAccount,
   saveLastActiveSessionForUser,
   saveLocalEntries,
   saveLocalMeta,
   saveLocalPhotos,
   setCloudSessionDeleted,
   softDeleteLocalSession,
+  submitAdminAccessRequest,
+  subscribeAllAdminRequests,
+  subscribeAllApprovedAdmins,
   subscribeCloudSession,
+  subscribeMyAdminStatus,
   subscribePublicCloudEntries,
   subscribeUserSessionsList,
   syncPublicEntriesAccessFlags,
@@ -62,6 +71,8 @@ import {
   updateCloudSessionMeta,
 } from './services/attendanceService';
 import type {
+  AdminAccessRequest,
+  AdminAccount,
   AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
@@ -77,6 +88,7 @@ import {
   createSeedDemoEntries,
   generateRecordId,
   generateSessionId,
+  getReportEnglishRolesMap,
   hasStructuredReportContent,
   isValidBlueprintId,
 } from './utils/attendanceLogic';
@@ -89,6 +101,7 @@ import {
   primeSpeechVoices,
   saveStoredVoiceEnabled,
 } from './utils/speechFeedback';
+import { AdminRequestsModal } from './components/AdminRequestsModal';
 import { AttendanceForm } from './components/AttendanceForm';
 import { AttendanceTable } from './components/AttendanceTable';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -150,6 +163,14 @@ function AttendanceAppContent() {
   });
   const [user, setUser] = useState<User | null>(null);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [adminStatusReady, setAdminStatusReady] = useState(false);
+  const [myAdminRequest, setMyAdminRequest] = useState<AdminAccessRequest | null>(null);
+  const [allAdminRequests, setAllAdminRequests] = useState<AdminAccessRequest[]>([]);
+  const [allApprovedAdmins, setAllApprovedAdmins] = useState<AdminAccount[]>([]);
+  const [reqOrganization, setReqOrganization] = useState('');
+  const [reqNote, setReqNote] = useState('');
+  const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
@@ -185,6 +206,7 @@ function AttendanceAppContent() {
   // Modals & notifications
   const [qrOpen, setQrOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
   const [previewScope, setPreviewScope] = useState<ExportScope>('both');
   const [previewIntendedFormat, setPreviewIntendedFormat] = useState<'word' | 'excel' | null>(null);
@@ -251,10 +273,66 @@ function AttendanceAppContent() {
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
-      void checkIsAdminAccount(firebaseUser).then(setIsAdminUser);
+      if (!firebaseUser || !firebaseUser.emailVerified) {
+        setIsAdminUser(false);
+        setIsSuperAdmin(false);
+        setMyAdminRequest(null);
+        setAdminStatusReady(true);
+      } else {
+        setIsSuperAdmin(isSuperAdminEmail(firebaseUser.email));
+        setAdminStatusReady(false);
+      }
     });
     return () => unsubAuth();
   }, [showToast]);
+
+  // Subscribe to real-time admin approval & request status for signed-in Google user
+  useEffect(() => {
+    if (!user || !user.emailVerified) return;
+    setAdminStatusReady(false);
+    const unsubStatus = subscribeMyAdminStatus(user, {
+      onStatus: ({ isApproved, isSuperAdmin: superFlag, request }) => {
+        setIsAdminUser(isApproved);
+        setIsSuperAdmin(superFlag);
+        setMyAdminRequest(request);
+        if (request) {
+          setReqOrganization((prev) => prev || request.organization);
+          setReqNote((prev) => prev || request.note);
+        }
+        setAdminStatusReady(true);
+      },
+      onError: () => {
+        setAdminStatusReady(true);
+      },
+    });
+    return () => unsubStatus();
+  }, [user]);
+
+  // Subscribe to all admin requests & approved admin accounts for Super Admin
+  useEffect(() => {
+    if (!user || !user.emailVerified || !isSuperAdmin) {
+      setAllAdminRequests([]);
+      setAllApprovedAdmins([]);
+      setAdminApprovalsOpen(false);
+      return;
+    }
+    const unsubReqs = subscribeAllAdminRequests(setAllAdminRequests);
+    const unsubAdmins = subscribeAllApprovedAdmins(setAllApprovedAdmins);
+    return () => {
+      unsubReqs();
+      unsubAdmins();
+    };
+  }, [user, isSuperAdmin]);
+
+  const pendingAdminRequestsCount = useMemo(
+    () => allAdminRequests.filter((r) => r.status === 'pending').length,
+    [allAdminRequests]
+  );
+
+  const enRolesMap = useMemo(
+    () => (language === 'en' ? getReportEnglishRolesMap(meta) : undefined),
+    [language, meta]
+  );
 
   const storageScopeUid = user && user.emailVerified ? user.uid : 'guest';
 
@@ -325,13 +403,18 @@ function AttendanceAppContent() {
     };
   }, [sessionId]);
 
-  // Subscribe to Firestore when authenticated with verified Google account,
+  // Subscribe to Firestore when authenticated with verified approved admin account,
   // or load public session info & non-PII public roster for QR participants
   useEffect(() => {
     if (!authReady) return;
 
-    if (!user || !user.emailVerified) {
-      if (activeAuthUidRef.current !== null) {
+    const isVerifiedAccount = Boolean(user && user.emailVerified);
+    if (isVerifiedAccount && !adminStatusReady) {
+      return;
+    }
+
+    if (!isVerifiedAccount || !isAdminUser) {
+      if (!isVerifiedAccount && activeAuthUidRef.current !== null) {
         activeAuthUidRef.current = null;
         knownRemoteSessionRef.current = { sessionId: '', ids: new Set(), initialized: false };
         setEntries([]);
@@ -345,6 +428,7 @@ function AttendanceAppContent() {
         setEntries([]);
         setPhotos([]);
         setIsCloudConnected(false);
+        setLoadingSession(false);
         return;
       }
       setSavedSessions([]);
@@ -410,6 +494,8 @@ function AttendanceAppContent() {
         unsubPublicEntries?.();
       };
     }
+
+    if (!user) return;
 
     // Account switched or freshly signed in: isolate state & switch to this admin's own room
     const switchedAccount = activeAuthUidRef.current !== user.uid;
@@ -535,7 +621,7 @@ function AttendanceAppContent() {
       unsubSession?.();
       unsubSessionsList?.();
     };
-  }, [authReady, user, isAdminUser, sessionId, isParticipantMode, enteredViaParticipantLink]);
+  }, [authReady, adminStatusReady, user, isAdminUser, sessionId, isParticipantMode, enteredViaParticipantLink]);
 
   const shareUrl = useMemo(() => {
     return buildParticipantShareUrl(window.location.href, {
@@ -979,6 +1065,38 @@ function AttendanceAppContent() {
     showToast(t.toastSignedOut, 'info');
   };
 
+  const handleSubmitAdminRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !user.emailVerified) return;
+    setIsSubmittingRequest(true);
+    try {
+      await submitAdminAccessRequest(user, reqOrganization, reqNote);
+      showToast(t.adminRequestSubmittedToast, 'success');
+    } catch {
+      showToast(t.adminRequestErrorToast, 'error');
+    } finally {
+      setIsSubmittingRequest(false);
+    }
+  };
+
+  const handleApproveAdminReq = async (req: AdminAccessRequest) => {
+    if (!user) return;
+    await approveAdminRequest(user, req);
+    showToast(t.adminApprovedToast, 'success');
+  };
+
+  const handleRejectAdminReq = async (req: AdminAccessRequest) => {
+    if (!user) return;
+    await rejectAdminRequest(user, req);
+    showToast(t.adminRejectedToast, 'info');
+  };
+
+  const handleRevokeAdminAcc = async (admin: AdminAccount) => {
+    if (!user) return;
+    await revokeAdminAccount(user, admin);
+    showToast(t.adminRevokedToast, 'info');
+  };
+
   const handleOpenPreviewBeforeDownload = (
     format: 'word' | 'excel' | null,
     scope: ExportScope = 'both'
@@ -1154,6 +1272,21 @@ function AttendanceAppContent() {
               >
                 {t.navQrLink}
               </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  data-testid="nav-admin-approvals-btn"
+                  onClick={() => setAdminApprovalsOpen(true)}
+                  className="hover:text-indigo-700 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                >
+                  <span>{t.navAdminApprovals}</span>
+                  {pendingAdminRequestsCount > 0 && (
+                    <span className="font-mono text-xs font-semibold text-indigo-700 tabular-nums">
+                      ({pendingAdminRequestsCount})
+                    </span>
+                  )}
+                </button>
+              )}
             </nav>
           )}
 
@@ -1370,42 +1503,184 @@ function AttendanceAppContent() {
           </div>
         ) : !canViewFullDashboard && !enteredViaParticipantLink ? (
           <div className="max-w-lg mx-auto py-8 sm:py-14">
-            <section
-              data-testid="admin-signin-gate"
-              className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
-            >
-              <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center mx-auto border border-indigo-200">
-                <ShieldCheck className="w-8 h-8" />
-              </div>
-              {!authReady || (user && user.emailVerified && loadingSession) ? (
+            {!authReady ||
+            (user && user.emailVerified && (!adminStatusReady || (isAdminUser && loadingSession))) ? (
+              <section
+                data-testid="admin-signin-gate"
+                className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center mx-auto border border-indigo-200">
+                  <ShieldCheck className="w-8 h-8" />
+                </div>
                 <div className="space-y-2">
                   <div className="w-7 h-7 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
                   <p className="text-sm font-medium text-slate-700">{t.adminGateChecking}</p>
                 </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <h1 className="text-xl font-bold text-slate-900">{t.adminGateTitle}</h1>
-                    <p className="text-sm text-slate-600 leading-relaxed">{t.adminGateDesc}</p>
+              </section>
+            ) : user && user.emailVerified && !isAdminUser ? (
+              <section
+                data-testid="admin-request-card"
+                className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 shadow-xs"
+              >
+                <div className="text-center space-y-3">
+                  <div
+                    className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto border ${
+                      myAdminRequest?.status === 'pending'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : myAdminRequest?.status === 'rejected'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                    }`}
+                  >
+                    {myAdminRequest?.status === 'pending' ? (
+                      <Clock className="w-7 h-7" />
+                    ) : (
+                      <ShieldCheck className="w-7 h-7" />
+                    )}
                   </div>
-                  <div className="pt-1">
+                  <div className="space-y-1.5">
+                    <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                      {myAdminRequest?.status === 'pending'
+                        ? t.adminRequestPendingTitle
+                        : myAdminRequest?.status === 'rejected'
+                          ? t.adminRequestRejectedTitle
+                          : t.adminRequestTitle}
+                    </h1>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      {myAdminRequest?.status === 'pending'
+                        ? t.adminRequestPendingDesc
+                        : myAdminRequest?.status === 'rejected'
+                          ? t.adminRequestRejectedDesc
+                          : t.adminRequestDesc}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-slate-500">{t.adminRequestEmailLabel} </span>
+                    <span className="font-mono font-semibold text-slate-800 break-all">
+                      {user.email}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignOut()}
+                    className="text-slate-600 hover:text-slate-900 font-medium underline shrink-0"
+                  >
+                    {t.signOut}
+                  </button>
+                </div>
+
+                {myAdminRequest?.status === 'pending' ? (
+                  <div className="bg-amber-50/60 border border-amber-200 rounded-xl p-4 space-y-2 text-xs text-slate-700">
+                    {myAdminRequest.organization && (
+                      <p>
+                        <span className="font-semibold text-slate-900">
+                          {t.adminRequestOrgLabel}:{' '}
+                        </span>
+                        {myAdminRequest.organization}
+                      </p>
+                    )}
+                    {myAdminRequest.note && (
+                      <p>
+                        <span className="font-semibold text-slate-900">
+                          {t.adminRequestNoteLabel}:{' '}
+                        </span>
+                        {myAdminRequest.note}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <form onSubmit={(e) => void handleSubmitAdminRequest(e)} className="space-y-3.5">
+                    <div>
+                      <label
+                        htmlFor="reqOrganization"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        {t.adminRequestOrgLabel}
+                      </label>
+                      <input
+                        id="reqOrganization"
+                        data-testid="admin-request-org-input"
+                        type="text"
+                        required
+                        maxLength={200}
+                        value={reqOrganization}
+                        onChange={(e) => setReqOrganization(e.target.value)}
+                        placeholder={t.adminRequestOrgPlaceholder}
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="reqNote"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        {t.adminRequestNoteLabel}
+                      </label>
+                      <textarea
+                        id="reqNote"
+                        data-testid="admin-request-note-input"
+                        rows={3}
+                        maxLength={500}
+                        value={reqNote}
+                        onChange={(e) => setReqNote(e.target.value)}
+                        placeholder={t.adminRequestNotePlaceholder}
+                        className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      />
+                    </div>
                     <button
-                      type="button"
-                      data-testid="admin-gate-signin-btn"
-                      disabled={isSigningIn}
-                      onClick={() => void handleGoogleSignIn()}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors shadow-xs"
+                      type="submit"
+                      data-testid="submit-admin-request-btn"
+                      disabled={isSubmittingRequest || !reqOrganization.trim()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors"
                     >
-                      <UserCheck className="w-4 h-4" />
-                      <span>{isSigningIn ? t.signingIn : t.adminGateSignInBtn}</span>
+                      <Send className="w-4 h-4" />
+                      <span>
+                        {isSubmittingRequest
+                          ? t.adminRequestSubmitting
+                          : myAdminRequest?.status === 'rejected'
+                            ? t.adminRequestResubmitBtn
+                            : t.adminRequestSubmitBtn}
+                      </span>
                     </button>
-                  </div>
-                  <p className="text-xs text-slate-500 pt-3 border-t border-slate-100">
-                    {t.adminGateParticipantHint}
-                  </p>
-                </>
-              )}
-            </section>
+                  </form>
+                )}
+
+                <p className="text-xs text-slate-500 text-center pt-2 border-t border-slate-100">
+                  {t.adminGateParticipantHint}
+                </p>
+              </section>
+            ) : (
+              <section
+                data-testid="admin-signin-gate"
+                className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center mx-auto border border-indigo-200">
+                  <ShieldCheck className="w-8 h-8" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-xl font-bold text-slate-900">{t.adminGateTitle}</h1>
+                  <p className="text-sm text-slate-600 leading-relaxed">{t.adminGateDesc}</p>
+                </div>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    data-testid="admin-gate-signin-btn"
+                    disabled={isSigningIn}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors shadow-xs"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>{isSigningIn ? t.signingIn : t.adminGateSignInBtn}</span>
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 pt-3 border-t border-slate-100">
+                  {t.adminGateParticipantHint}
+                </p>
+              </section>
+            )}
           </div>
         ) : !canViewFullDashboard ? (
           <div className="max-w-5xl mx-auto space-y-4">
@@ -1467,6 +1742,7 @@ function AttendanceAppContent() {
                 loading={loadingSession}
                 readOnly
                 language={language}
+                customRoleMap={enRolesMap}
                 onEdit={() => {}}
                 onDeleteSingle={() => {}}
                 onClearAll={() => {}}
@@ -1487,6 +1763,22 @@ function AttendanceAppContent() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    data-testid="toolbar-admin-approvals-btn"
+                    onClick={() => setAdminApprovalsOpen(true)}
+                    className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{t.navAdminApprovals}</span>
+                    {pendingAdminRequestsCount > 0 && (
+                      <span className="font-mono font-semibold tabular-nums">
+                        ({pendingAdminRequestsCount})
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSessionsOpen(true)}
@@ -1768,6 +2060,7 @@ function AttendanceAppContent() {
                   entries={entries}
                   loading={loadingSession}
                   language={language}
+                  customRoleMap={enRolesMap}
                   onEdit={(entry) => setEditingEntry(entry)}
                   onDeleteSingle={(entry) => setConfirmState({ mode: 'single', entry })}
                   onClearAll={() => setConfirmState({ mode: 'all' })}
@@ -1854,6 +2147,20 @@ function AttendanceAppContent() {
         onSave={handleSaveEditedEntry}
         onNotify={showToast}
       />
+
+      {isSuperAdmin && (
+        <AdminRequestsModal
+          open={adminApprovalsOpen}
+          language={language}
+          superAdminEmail={user?.email || ''}
+          requests={allAdminRequests}
+          admins={allApprovedAdmins}
+          onApprove={handleApproveAdminReq}
+          onReject={handleRejectAdminReq}
+          onRevoke={handleRevokeAdminAcc}
+          onClose={() => setAdminApprovalsOpen(false)}
+        />
+      )}
 
       <ConfirmModal
         open={Boolean(confirmState)}

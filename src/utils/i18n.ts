@@ -119,10 +119,20 @@ const COMMON_ROLE_TRANSLATIONS: Record<string, { km: string; en: string }> = {
   },
 };
 
-export function getLocalizedRoleLabel(role: string, language: AppLanguage): string {
+export function getLocalizedRoleLabel(
+  role: string,
+  language: AppLanguage,
+  customRoleMap?: Record<string, string>
+): string {
   const trimmed = role.trim();
   if (!trimmed) {
     return language === 'en' ? 'Unspecified' : 'មិនបានបញ្ជាក់';
+  }
+  if (language === 'en' && customRoleMap) {
+    const customDirect = customRoleMap[trimmed] || customRoleMap[trimmed.toLowerCase()];
+    if (customDirect && customDirect.trim()) {
+      return customDirect.trim();
+    }
   }
   const hit =
     COMMON_ROLE_TRANSLATIONS[trimmed] ||
@@ -437,6 +447,67 @@ export const UI_COPY = {
     adminGateSignInBtn: 'ចូលគណនី Admin តាម Google',
     adminGateChecking: 'កំពុងផ្ទៀងផ្ទាត់គណនី Admin...',
     adminGateParticipantHint: 'អ្នកចូលរួមដែលស្កេន QR ឬបើកតំណភ្ជាប់ចុះវត្តមាន មិនចាំបាច់ចូលគណនីទេ។',
+    // Admin request & approval workflow
+    navAdminApprovals: 'អនុម័ត Admin',
+    adminRequestTitle: 'ស្នើសុំសិទ្ធិគណនី Admin',
+    adminRequestDesc:
+      'គណនី Google របស់អ្នកមិនទាន់ត្រូវបានអនុម័តជា Admin នៅឡើយទេ។ សូមបំពេញព័ត៌មានខាងក្រោមដើម្បីផ្ញើសំណើទៅកាន់ Super Admin។',
+    adminRequestPendingTitle: 'សំណើសុំគណនី Admin កំពុងរង់ចាំការអនុម័ត',
+    adminRequestPendingDesc:
+      'សំណើរបស់អ្នកត្រូវបានផ្ញើរួចរាល់ហើយ។ នៅពេល Super Admin អនុម័ត ផ្ទាំងគ្រប់គ្រងនឹងបើកដោយស្វ័យប្រវត្តិ។',
+    adminRequestRejectedTitle: 'សំណើសុំគណនី Admin ត្រូវបានបដិសេធ ឬដកសិទ្ធិ',
+    adminRequestRejectedDesc:
+      'អ្នកអាចកែប្រែព័ត៌មាន ហើយផ្ញើសំណើសុំការអនុម័តម្តងទៀតបាន។',
+    adminRequestEmailLabel: 'គណនី Google៖',
+    adminRequestOrgLabel: 'ស្ថាប័ន / អង្គភាព / សាលារៀន',
+    adminRequestOrgPlaceholder: 'ឧទាហរណ៍៖ នាយកដ្ឋានបឋមសិក្សា ឬ សាលា...',
+    adminRequestNoteLabel: 'មូលហេតុស្នើសុំ (ជាជម្រើស)',
+    adminRequestNotePlaceholder: 'សូមបញ្ជាក់ពីតួនាទី ឬគោលបំណងប្រើប្រាស់ប្រព័ន្ធ...',
+    adminRequestSubmitBtn: 'ផ្ញើសំណើសុំគណនី Admin',
+    adminRequestResubmitBtn: 'ផ្ញើសំណើម្តងទៀត',
+    adminRequestSubmitting: 'កំពុងផ្ញើសំណើ...',
+    adminRequestSubmittedToast: 'បានផ្ញើសំណើសុំគណនី Admin ដោយជោគជ័យ!',
+    adminRequestErrorToast: 'មិនអាចផ្ញើសំណើបានទេ សូមព្យាយាមម្តងទៀត!',
+    adminApprovalsTitle: 'គ្រប់គ្រងសំណើ និងអនុម័តគណនី Admin',
+    adminApprovalsSubtitle: 'អនុម័ត ឬដកសិទ្ធិគណនី Admin (គណនីនីមួយៗរក្សាទុកទិន្នន័យដាច់ដោយឡែកពីគ្នា)',
+    adminApprovalsPendingTab: 'សំណើរង់ចាំ',
+    adminApprovalsApprovedTab: 'Admin បានអនុម័ត',
+    adminApprovalsEmptyPending: 'មិនមានសំណើរង់ចាំការអនុម័តនៅឡើយទេ។',
+    adminApprovalsEmptyApproved: 'មិនទាន់មានគណនី Admin បន្ថែមនៅឡើយទេ។',
+    adminApproveBtn: 'អនុម័ត',
+    adminRejectBtn: 'បដិសេធ',
+    adminRevokeBtn: 'ដកសិទ្ធិ',
+    adminApprovedToast: 'បានអនុម័តគណនី Admin ដោយជោគជ័យ!',
+    adminRejectedToast: 'បានបដិសេធសំណើគណនី Admin!',
+    adminRevokedToast: 'បានដកសិទ្ធិគណនី Admin រួចរាល់!',
+    adminSuperBadge: 'Super Admin',
+    // Report English Prompt Import / Export
+    translationBtnLabel: 'Prompt បកប្រែ (EN)',
+    translationReadyBadge: 'មាន EN',
+    translationModalTitle: 'នាំចេញ និងនាំចូល Prompt បកប្រែរបាយការណ៍ (EN)',
+    translationModalSubtitle:
+      'នាំចេញ Prompt ដើម្បីបកប្រែជាមួយ AI រួចនាំចូលលទ្ធផល JSON ត្រឡប់មកវិញដោយរក្សាទុកអត្ថបទខ្មែរដើមទាំងស្រុង',
+    translationTabExport: '១. នាំចេញ Prompt',
+    translationTabImport: '២. នាំចូលការបកប្រែ (JSON)',
+    translationPromptLabel: 'សេចក្តីណែនាំ Prompt (អាចកែសម្រួល ឬនាំចូល .txt)',
+    translationImportPromptFileBtn: 'នាំចូល Prompt (.txt)',
+    translationResetPromptBtn: 'កំណត់លំនាំដើម',
+    translationFullPromptLabel: 'Prompt ពេញលេញភ្ជាប់ជាមួយទិន្នន័យរបាយការណ៍',
+    translationCopyPromptBtn: 'ចម្លង Prompt',
+    translationDownloadPromptBtn: 'ទាញយក Prompt (.txt)',
+    translationPromptCopiedToast: 'បានចម្លង Prompt បកប្រែរួចរាល់!',
+    translationPromptDownloadedToast: 'បានទាញយកឯកសារ Prompt (.txt) រួចរាល់!',
+    translationPromptImportedToast: 'បាននាំចូលគម្រូ Prompt ដោយជោគជ័យ!',
+    translationImportInputLabel: 'បិទភ្ជាប់លទ្ធផល JSON ពី AI ឬផ្ទុកឯកសារ (.json / .txt)',
+    translationImportPlaceholder: 'បិទភ្ជាប់កូដ JSON ដែល AI បានបកប្រែមកត្រង់នេះ...',
+    translationUploadResultBtn: 'នាំចូលឯកសារ (.json/.txt)',
+    translationClearBtn: 'សម្អាតការបកប្រែ EN',
+    translationApplyBtn: 'នាំចូលចូលរបាយការណ៍អង់គ្លេស',
+    translationAppliedToast: 'បាននាំចូលការបកប្រែភាសាអង់គ្លេសរួចរាល់!',
+    translationClearedToast: 'បានសម្អាតការបកប្រែភាសាអង់គ្លេស!',
+    translationInvalidJsonError: 'ទម្រង់ JSON មិនត្រឹមត្រូវ ឬគ្មានទិន្នន័យបកប្រែដែលស្គាល់!',
+    translationPreviewTitle: (count: number) => `រកឃើញផ្នែកបកប្រែចំនួន ${count}`,
+    translationSwitchEnCheckbox: 'ប្តូរទៅមើលរបាយការណ៍ជាភាសាអង់គ្លេសភ្លាមៗបន្ទាប់ពីនាំចូល',
     // PWA Install
     installAppBtn: 'ដំឡើងកម្មវិធី',
     installIosBtn: 'ដំឡើងលើ iOS',
@@ -747,6 +818,67 @@ export const UI_COPY = {
     adminGateSignInBtn: 'Sign in with Google Admin',
     adminGateChecking: 'Verifying Admin account...',
     adminGateParticipantHint: 'Participants opening a shared QR check-in link do not need to sign in.',
+    // Admin request & approval workflow
+    navAdminApprovals: 'Admin Approvals',
+    adminRequestTitle: 'Request Admin Account Access',
+    adminRequestDesc:
+      'Your Google account is not yet approved as an Admin. Submit your details below to request access from the Super Admin.',
+    adminRequestPendingTitle: 'Admin Request Pending Approval',
+    adminRequestPendingDesc:
+      'Your request has been submitted. Once approved by the Super Admin, your organizer workspace will unlock automatically.',
+    adminRequestRejectedTitle: 'Admin Access Declined or Revoked',
+    adminRequestRejectedDesc:
+      'You can update your details and submit a new approval request below.',
+    adminRequestEmailLabel: 'Google Account:',
+    adminRequestOrgLabel: 'Institution / Organization / School',
+    adminRequestOrgPlaceholder: 'e.g., Primary Education Department or School Name...',
+    adminRequestNoteLabel: 'Reason for Access (Optional)',
+    adminRequestNotePlaceholder: 'Briefly describe your role or intended usage...',
+    adminRequestSubmitBtn: 'Request Admin Access',
+    adminRequestResubmitBtn: 'Resubmit Request',
+    adminRequestSubmitting: 'Submitting...',
+    adminRequestSubmittedToast: 'Admin access request submitted!',
+    adminRequestErrorToast: 'Could not submit request. Please try again!',
+    adminApprovalsTitle: 'Admin Access Requests & Approvals',
+    adminApprovalsSubtitle: 'Approve or revoke Admin accounts (each Admin keeps strictly isolated data)',
+    adminApprovalsPendingTab: 'Pending Requests',
+    adminApprovalsApprovedTab: 'Approved Admins',
+    adminApprovalsEmptyPending: 'No pending admin requests right now.',
+    adminApprovalsEmptyApproved: 'No additional approved admin accounts yet.',
+    adminApproveBtn: 'Approve',
+    adminRejectBtn: 'Reject',
+    adminRevokeBtn: 'Revoke',
+    adminApprovedToast: 'Admin account approved successfully!',
+    adminRejectedToast: 'Admin request declined!',
+    adminRevokedToast: 'Admin access revoked!',
+    adminSuperBadge: 'Super Admin',
+    // Report English Prompt Import / Export
+    translationBtnLabel: 'EN Prompt',
+    translationReadyBadge: 'EN Ready',
+    translationModalTitle: 'Export & Import Report Translation Prompt (EN)',
+    translationModalSubtitle:
+      'Export the prompt to translate with any AI tool, then import the translated JSON back while keeping your Khmer original intact',
+    translationTabExport: '1. Export Prompt',
+    translationTabImport: '2. Import Translation (JSON)',
+    translationPromptLabel: 'Prompt Instruction Template (Editable or Import .txt)',
+    translationImportPromptFileBtn: 'Import Prompt (.txt)',
+    translationResetPromptBtn: 'Reset Default',
+    translationFullPromptLabel: 'Complete Prompt + Report Data Payload',
+    translationCopyPromptBtn: 'Copy Prompt',
+    translationDownloadPromptBtn: 'Download Prompt (.txt)',
+    translationPromptCopiedToast: 'Translation prompt copied!',
+    translationPromptDownloadedToast: 'Downloaded prompt (.txt) file!',
+    translationPromptImportedToast: 'Prompt template imported!',
+    translationImportInputLabel: 'Paste translated JSON from AI or upload file (.json / .txt)',
+    translationImportPlaceholder: 'Paste the translated JSON object returned by your AI tool here...',
+    translationUploadResultBtn: 'Import File (.json/.txt)',
+    translationClearBtn: 'Clear EN Translation',
+    translationApplyBtn: 'Import into English Report',
+    translationAppliedToast: 'Imported English report translation successfully!',
+    translationClearedToast: 'Cleared saved English translation!',
+    translationInvalidJsonError: 'Invalid JSON or no recognized translated fields found!',
+    translationPreviewTitle: (count: number) => `${count} translated fields detected`,
+    translationSwitchEnCheckbox: 'Switch preview & editor to English immediately after import',
     // PWA Install
     installAppBtn: 'Install App',
     installIosBtn: 'Install on iOS',

@@ -33,6 +33,7 @@ export const BLUEPRINT_LIMITS = {
   SECTION_MAX: 2000,
   PROCESS_MAX: 4000,
   SHORT_LABEL_MAX: 200,
+  ENGLISH_JSON_MAX: 25000,
   PHOTO_DATA_MAX: 450000,
   CAPTION_MAX: 200,
 } as const;
@@ -238,6 +239,13 @@ export function canViewFullOrganizerWorkspace(params: {
   if (!params.isSignedInVerified || !params.userUid) {
     return false;
   }
+  const isApproved =
+    params.isAdminUser === true ||
+    (typeof params.userEmail === 'string' &&
+      params.userEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+  if (!isApproved) {
+    return false;
+  }
   return params.sessionOwnerId === params.userUid;
 }
 
@@ -249,6 +257,7 @@ export function sanitizeSessionMetaForSave(meta: SessionMeta): SessionMeta {
     ...meta,
     title: safeTitle,
     reportTitle: (meta.reportTitle || '').trim().slice(0, BLUEPRINT_LIMITS.TITLE_MAX),
+    reportEnglishJson: (meta.reportEnglishJson || '').slice(0, BLUEPRINT_LIMITS.ENGLISH_JSON_MAX),
     date: (meta.date || '').slice(0, BLUEPRINT_LIMITS.DATE_MAX),
     organizerName: (meta.organizerName || '').slice(0, BLUEPRINT_LIMITS.NAME_MAX),
     organizerRole: (meta.organizerRole || '').slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
@@ -735,37 +744,74 @@ export interface ResolvedReportContent {
   organizerRole: string;
 }
 
+function parseEnglishJsonSafe(raw?: string): Record<string, unknown> {
+  if (!raw || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+export function getReportEnglishRolesMap(meta: SessionMeta): Record<string, string> | undefined {
+  const parsed = parseEnglishJsonSafe(meta.reportEnglishJson);
+  const rawRoles = parsed.roles;
+  if (!rawRoles || typeof rawRoles !== 'object' || Array.isArray(rawRoles)) {
+    return undefined;
+  }
+  const map: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawRoles as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim()) {
+      map[k.trim()] = v.trim();
+      map[k.trim().toLowerCase()] = v.trim();
+    }
+  }
+  return Object.keys(map).length > 0 ? map : undefined;
+}
+
 export function resolveReportViewData(
   meta: SessionMeta,
   language: AppLanguage = 'km'
 ): ResolvedReportContent {
   const isEn = language === 'en';
+  const enObj = isEn ? parseEnglishJsonSafe(meta.reportEnglishJson) : {};
+  const enStr = (key: string): string => {
+    const val = enObj[key];
+    return typeof val === 'string' ? val.trim() : '';
+  };
+
   const rawAttendanceTitle = (meta.title || '').trim();
-  const attendanceTitle =
+  const baseAttendanceTitle =
     isEn && (!rawAttendanceTitle || rawAttendanceTitle === DEFAULT_SESSION_TITLE_KM)
       ? DEFAULT_SESSION_TITLE_EN
       : !isEn && (!rawAttendanceTitle || rawAttendanceTitle === DEFAULT_SESSION_TITLE_EN)
         ? DEFAULT_SESSION_TITLE_KM
         : rawAttendanceTitle || (isEn ? DEFAULT_SESSION_TITLE_EN : DEFAULT_SESSION_TITLE_KM);
+  const attendanceTitle = (isEn && enStr('title')) || baseAttendanceTitle;
 
   const rawReportTitle = (meta.reportTitle || '').trim();
   const rawTitle = rawReportTitle || rawAttendanceTitle;
-  const title =
+  const baseTitle =
     isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_KM)
       ? DEFAULT_SESSION_TITLE_EN
       : !isEn && (!rawTitle || rawTitle === DEFAULT_SESSION_TITLE_EN)
         ? DEFAULT_SESSION_TITLE_KM
         : rawTitle || (isEn ? DEFAULT_SESSION_TITLE_EN : DEFAULT_SESSION_TITLE_KM);
+  const title = (isEn && (enStr('reportTitle') || enStr('title'))) || baseTitle;
 
+  const effectiveReportTitle = (isEn && enStr('reportTitle')) || rawReportTitle;
   const linkedProgramTitle =
-    rawReportTitle &&
-    rawReportTitle !== attendanceTitle &&
-    !attendanceTitle.includes(rawReportTitle)
-      ? rawReportTitle
+    effectiveReportTitle &&
+    effectiveReportTitle !== attendanceTitle &&
+    !attendanceTitle.includes(effectiveReportTitle)
+      ? effectiveReportTitle
       : '';
 
   const rawDate = meta.date.trim();
-  const date = rawDate ? formatReportDateForLanguage(rawDate, language) : '';
+  const date =
+    (isEn && enStr('date')) || (rawDate ? formatReportDateForLanguage(rawDate, language) : '');
 
   // Compare against static templates in the opposite language so standard template sections switch cleanly
   const kmTitleSample = rawTitle || DEFAULT_SESSION_TITLE_KM;
@@ -786,11 +832,13 @@ export function resolveReportViewData(
     return trimmed;
   };
 
+  const instOverride = isEn ? enStr('institutionHeader') : '';
   const instRaw = meta.institutionHeader.trim();
   const instSource =
-    !instRaw || instRaw === sourceTpl.institutionHeader.trim()
+    instOverride ||
+    (!instRaw || instRaw === sourceTpl.institutionHeader.trim()
       ? targetTpl.institutionHeader
-      : instRaw;
+      : instRaw);
   const institutionLines = instSource
     .split('\n')
     .map((l) => l.trim())
@@ -800,50 +848,56 @@ export function resolveReportViewData(
   const enLocDefault = 'At Target School Cluster Assembly Center';
   const rawLoc = meta.reportLocation.trim();
   const reportLocation =
-    isEn && rawLoc === kmLocDefault
+    (isEn && enStr('reportLocation')) ||
+    (isEn && rawLoc === kmLocDefault
       ? enLocDefault
       : !isEn && rawLoc === enLocDefault
         ? kmLocDefault
-        : rawLoc;
+        : rawLoc);
 
   const kmIntroExact = buildStaticOfficialTemplate('km', kmTitleSample, kmDateSample).reportIntro;
   const enIntroExact = buildStaticOfficialTemplate('en', enTitleSample, enDateSample).reportIntro;
   const rawIntro = meta.reportIntro.trim();
   const reportIntro =
-    isEn && rawIntro === kmIntroExact
+    (isEn && enStr('reportIntro')) ||
+    (isEn && rawIntro === kmIntroExact
       ? enIntroExact
       : !isEn && rawIntro === enIntroExact
         ? kmIntroExact
-        : rawIntro;
+        : rawIntro);
 
-  const orgName = meta.organizerName.trim();
-  const orgRole = meta.organizerRole.trim()
-    ? getLocalizedRoleLabel(meta.organizerRole, language)
-    : '';
+  const enRolesMap = isEn ? getReportEnglishRolesMap(meta) : undefined;
+  const orgName = (isEn && enStr('organizerName')) || meta.organizerName.trim();
+  const orgRole =
+    (isEn && enStr('organizerRole')) ||
+    (meta.organizerRole.trim()
+      ? getLocalizedRoleLabel(meta.organizerRole, language, enRolesMap)
+      : '');
 
   const lunarRaw = meta.reportLunarDate.trim();
   const reportLunarDate = isEn
-    ? lunarRaw === kmTpl.reportLunarDate.trim()
-      ? ''
-      : lunarRaw
+    ? enStr('reportLunarDate') || (lunarRaw === kmTpl.reportLunarDate.trim() ? '' : lunarRaw)
     : lunarRaw || 'ថ្ងៃ............... ខែ......... ឆ្នាំ...... ព.ស.២៥៧០';
 
   const solarRaw = meta.reportSolarDate.trim();
   const reportSolarDate =
-    !solarRaw ||
+    (isEn && enStr('reportSolarDate')) ||
+    (!solarRaw ||
     solarRaw === sourceTpl.reportSolarDate.trim() ||
     solarRaw === targetTpl.reportSolarDate.trim()
       ? isEn
         ? date || 'Date: ..........................'
         : `..............., ត្រូវនឹង${date || 'ថ្ងៃទី...... ខែ...... ឆ្នាំ២០២៦'}`
-      : solarRaw;
+      : solarRaw);
 
   const reportApprovalTitle =
+    (isEn && enStr('reportApprovalTitle')) ||
     mapIfDefault(
       meta.reportApprovalTitle,
       targetTpl.reportApprovalTitle,
       sourceTpl.reportApprovalTitle
-    ) || (isEn ? 'Management Committee' : 'គណៈគ្រប់គ្រងវគ្គ');
+    ) ||
+    (isEn ? 'Management Committee' : 'គណៈគ្រប់គ្រងវគ្គ');
 
   const rawReporter = meta.reportReporterLabel.trim();
   const mappedReporter = mapIfDefault(
@@ -852,6 +906,7 @@ export function resolveReportViewData(
     sourceTpl.reportReporterLabel
   );
   const reportReporterLabel =
+    (isEn && enStr('reportReporterLabel')) ||
     mappedReporter ||
     (isEn
       ? orgRole
@@ -868,58 +923,46 @@ export function resolveReportViewData(
     linkedProgramTitle,
     date,
     reportLocation,
-    reportReference: mapIfDefault(
-      meta.reportReference,
-      targetTpl.reportReference,
-      sourceTpl.reportReference
-    ),
+    reportReference:
+      (isEn && enStr('reportReference')) ||
+      mapIfDefault(meta.reportReference, targetTpl.reportReference, sourceTpl.reportReference),
     reportIntro,
-    meetingReport: meta.meetingReport.trim(),
-    reportObjectives: mapIfDefault(
-      meta.reportObjectives,
-      targetTpl.reportObjectives,
-      sourceTpl.reportObjectives
-    ),
-    reportProcess: mapIfDefault(meta.reportProcess, targetTpl.reportProcess, sourceTpl.reportProcess),
-    reportStrengths: mapIfDefault(
-      meta.reportStrengths,
-      targetTpl.reportStrengths,
-      sourceTpl.reportStrengths
-    ),
-    reportImprovements: mapIfDefault(
-      meta.reportImprovements,
-      targetTpl.reportImprovements,
-      sourceTpl.reportImprovements
-    ),
-    reportChallenges: mapIfDefault(
-      meta.reportChallenges,
-      targetTpl.reportChallenges,
-      sourceTpl.reportChallenges
-    ),
-    reportSolutions: mapIfDefault(
-      meta.reportSolutions,
-      targetTpl.reportSolutions,
-      sourceTpl.reportSolutions
-    ),
-    reportSuggestions: mapIfDefault(
-      meta.reportSuggestions,
-      targetTpl.reportSuggestions,
-      sourceTpl.reportSuggestions
-    ),
-    reportNextSteps: mapIfDefault(
-      meta.reportNextSteps,
-      targetTpl.reportNextSteps,
-      sourceTpl.reportNextSteps
-    ),
-    reportConclusion: mapIfDefault(
-      meta.reportConclusion,
-      targetTpl.reportConclusion,
-      sourceTpl.reportConclusion
-    ),
+    meetingReport: (isEn && enStr('meetingReport')) || meta.meetingReport.trim(),
+    reportObjectives:
+      (isEn && enStr('reportObjectives')) ||
+      mapIfDefault(meta.reportObjectives, targetTpl.reportObjectives, sourceTpl.reportObjectives),
+    reportProcess:
+      (isEn && enStr('reportProcess')) ||
+      mapIfDefault(meta.reportProcess, targetTpl.reportProcess, sourceTpl.reportProcess),
+    reportStrengths:
+      (isEn && enStr('reportStrengths')) ||
+      mapIfDefault(meta.reportStrengths, targetTpl.reportStrengths, sourceTpl.reportStrengths),
+    reportImprovements:
+      (isEn && enStr('reportImprovements')) ||
+      mapIfDefault(
+        meta.reportImprovements,
+        targetTpl.reportImprovements,
+        sourceTpl.reportImprovements
+      ),
+    reportChallenges:
+      (isEn && enStr('reportChallenges')) ||
+      mapIfDefault(meta.reportChallenges, targetTpl.reportChallenges, sourceTpl.reportChallenges),
+    reportSolutions:
+      (isEn && enStr('reportSolutions')) ||
+      mapIfDefault(meta.reportSolutions, targetTpl.reportSolutions, sourceTpl.reportSolutions),
+    reportSuggestions:
+      (isEn && enStr('reportSuggestions')) ||
+      mapIfDefault(meta.reportSuggestions, targetTpl.reportSuggestions, sourceTpl.reportSuggestions),
+    reportNextSteps:
+      (isEn && enStr('reportNextSteps')) ||
+      mapIfDefault(meta.reportNextSteps, targetTpl.reportNextSteps, sourceTpl.reportNextSteps),
+    reportConclusion:
+      (isEn && enStr('reportConclusion')) ||
+      mapIfDefault(meta.reportConclusion, targetTpl.reportConclusion, sourceTpl.reportConclusion),
     reportLunarDate,
     reportSolarDate,
     reportApprovalTitle,
-    reportApprovalName: (meta.reportApprovalName || '').trim(),
+    reportApprovalName: (isEn && enStr('reportApprovalName')) || (meta.reportApprovalName || '').trim(),
     reportReporterLabel,
     organizerName: orgName,
     organizerRole: orgRole,
@@ -936,6 +979,7 @@ export function buildWordExportHtml(params: {
   const { meta, entries, photos, language = 'km', scope = 'both' } = params;
   const isEnglish = language === 'en';
   const resolved = resolveReportViewData(meta, language);
+  const enRolesMap = isEnglish ? getReportEnglishRolesMap(meta) : undefined;
   const includeReport = scope === 'report' || scope === 'both';
   const includeAttendance = scope === 'attendance' || scope === 'both';
 
@@ -963,7 +1007,7 @@ export function buildWordExportHtml(params: {
     roleSummaries.length > 0
       ? roleSummaries
           .map((r) => {
-            const label = getLocalizedRoleLabel(r.role, language);
+            const label = getLocalizedRoleLabel(r.role, language, enRolesMap);
             return `
           <tr>
             <td style="padding: 2px 8px 2px 24px;">− ${escapeHtmlText(label)}</td>
@@ -1142,7 +1186,7 @@ export function buildWordExportHtml(params: {
   const rowsHtml = entries
     .map((item, idx) => {
       const genderLabel = getGenderDisplayLabel(item.gender, language);
-      const roleLabel = getLocalizedRoleLabel(item.role, language);
+      const roleLabel = getLocalizedRoleLabel(item.role, language, enRolesMap);
       return `
       <tr>
         <td style="border: 1px solid #334155; padding: 6px; text-align: center;">${formatNum(idx + 1)}</td>
@@ -1179,7 +1223,7 @@ export function buildWordExportHtml(params: {
           <tbody>
             ${roleSummaries
               .map((r, idx) => {
-                const roleLabel = getLocalizedRoleLabel(r.role, language);
+                const roleLabel = getLocalizedRoleLabel(r.role, language, enRolesMap);
                 return `
               <tr>
                 <td style="border: 1px solid #334155; padding: 5px; text-align: center;">${formatNum(idx + 1)}</td>

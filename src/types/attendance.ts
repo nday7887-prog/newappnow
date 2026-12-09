@@ -54,9 +54,35 @@ export interface SessionMeta {
   reportApprovalName: string;
   reportApprovalSignature: string;
   reportReporterLabel: string;
+  reportEnglishJson?: string;
   isPublicCheckIn: boolean;
   allowParticipantViewList?: boolean;
   isDeleted?: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type AdminRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AdminAccessRequest {
+  uid: string;
+  email: string;
+  displayName: string;
+  organization: string;
+  note: string;
+  status: AdminRequestStatus;
+  reviewedBy?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AdminAccount {
+  uid: string;
+  email: string;
+  displayName: string;
+  organization: string;
+  approved: boolean;
+  approvedBy: string;
   createdAtMs: number;
   updatedAtMs: number;
 }
