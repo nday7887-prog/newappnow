@@ -599,6 +599,90 @@ export function filterAttendanceEntries(
   });
 }
 
+export function buildAvailableRolesList(
+  entries: readonly AttendanceEntry[],
+  customRoles: readonly string[] = []
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const addRole = (raw: string) => {
+    const clean = raw.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+
+  const summaries = calculateRoleSummaries(entries);
+  for (const s of summaries) {
+    addRole(s.role);
+  }
+  for (const custom of customRoles) {
+    addRole(custom);
+  }
+  return result;
+}
+
+export function mergeRolesInEntries(
+  entries: readonly AttendanceEntry[],
+  sourceRoles: readonly string[],
+  targetRole: string,
+  now: number = Date.now()
+): { nextEntries: AttendanceEntry[]; updatedEntries: AttendanceEntry[] } {
+  const cleanTarget = targetRole.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+  if (!cleanTarget || sourceRoles.length === 0) {
+    return { nextEntries: [...entries], updatedEntries: [] };
+  }
+  const sourceSet = new Set(
+    sourceRoles
+      .map((r) => (r.trim() || 'មិនបានបញ្ជាក់').toLowerCase())
+      .filter(Boolean)
+  );
+  const updatedEntries: AttendanceEntry[] = [];
+  const nextEntries = entries.map((entry) => {
+    const currentNorm = (entry.role.trim() || 'មិនបានបញ្ជាក់').toLowerCase();
+    if (!sourceSet.has(currentNorm) || entry.role.trim() === cleanTarget) {
+      return entry;
+    }
+    const updated: AttendanceEntry = {
+      ...entry,
+      role: cleanTarget,
+      updatedAtMs: now,
+    };
+    updatedEntries.push(updated);
+    return updated;
+  });
+  return { nextEntries, updatedEntries };
+}
+
+export function reassignEntriesRole(
+  entries: readonly AttendanceEntry[],
+  entryIds: readonly string[],
+  targetRole: string,
+  now: number = Date.now()
+): { nextEntries: AttendanceEntry[]; updatedEntries: AttendanceEntry[] } {
+  const cleanTarget = targetRole.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+  if (!cleanTarget || entryIds.length === 0) {
+    return { nextEntries: [...entries], updatedEntries: [] };
+  }
+  const idSet = new Set(entryIds);
+  const updatedEntries: AttendanceEntry[] = [];
+  const nextEntries = entries.map((entry) => {
+    if (!idSet.has(entry.id) || entry.role.trim() === cleanTarget) {
+      return entry;
+    }
+    const updated: AttendanceEntry = {
+      ...entry,
+      role: cleanTarget,
+      updatedAtMs: now,
+    };
+    updatedEntries.push(updated);
+    return updated;
+  });
+  return { nextEntries, updatedEntries };
+}
+
 export function filterSavedSessions(
   sessions: readonly SessionListItem[],
   searchQuery: string,

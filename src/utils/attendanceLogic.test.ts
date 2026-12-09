@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BLUEPRINT_LIMITS,
+  buildAvailableRolesList,
   buildDefaultExportFileName,
   buildParticipantShareUrl,
   buildWordExportHtml,
@@ -15,6 +16,8 @@ import {
   generateSessionId,
   getDefaultKhmerDate,
   isValidBlueprintId,
+  mergeRolesInEntries,
+  reassignEntriesRole,
   resolveReportViewData,
   sanitizeExportFileName,
   sanitizeSessionMetaForSave,
@@ -628,3 +631,60 @@ test('sanitizeSessionMetaForSave preserves explicit false for allowParticipantVi
   assert.equal(defaulted.isPublicCheckIn, true);
   assert.equal(defaulted.allowParticipantViewList, true);
 });
+
+test('buildAvailableRolesList deduplicates case-insensitively across session entries and custom roles', () => {
+  const list = buildAvailableRolesList(sampleEntries, [
+    'គ្រូបង្រៀន',
+    'នាយកសាលា',
+    '  នាយកសាលា  ',
+    'អ្នកសម្របសម្រួល',
+  ]);
+  assert.deepEqual(list, [
+    'គ្រូបង្រៀន',
+    'ប្រធានផ្នែក',
+    'វិស្វករ',
+    'នាយកសាលា',
+    'អ្នកសម្របសម្រួល',
+  ]);
+});
+
+test('mergeRolesInEntries consolidates multiple similar roles into a target role cleanly', () => {
+  const mixedEntries: AttendanceEntry[] = [
+    ...sampleEntries,
+    {
+      ...sampleEntries[0],
+      id: 'e5',
+      fullName: 'ណារី',
+      role: 'គ្រូបឋម',
+      gender: 'ស្រី',
+    },
+  ];
+  const { nextEntries, updatedEntries } = mergeRolesInEntries(
+    mixedEntries,
+    ['គ្រូបង្រៀន', 'គ្រូបឋម'],
+    'លោកគ្រូ/អ្នកគ្រូ',
+    99999
+  );
+  assert.equal(updatedEntries.length, 3);
+  assert.equal(nextEntries.filter((e) => e.role === 'លោកគ្រូ/អ្នកគ្រូ').length, 3);
+  assert.equal(nextEntries.find((e) => e.id === 'e3')?.role, 'វិស្វករ');
+  assert.equal(updatedEntries[0]?.updatedAtMs, 99999);
+
+  // Re-merging exact same single role produces 0 changes
+  const noop = mergeRolesInEntries(nextEntries, ['វិស្វករ'], 'វិស្វករ');
+  assert.equal(noop.updatedEntries.length, 0);
+});
+
+test('reassignEntriesRole updates only selected entry IDs to target role', () => {
+  const { nextEntries, updatedEntries } = reassignEntriesRole(
+    sampleEntries,
+    ['e1', 'e3'],
+    'គណៈគ្រប់គ្រង',
+    55555
+  );
+  assert.equal(updatedEntries.length, 2);
+  assert.equal(nextEntries.find((e) => e.id === 'e1')?.role, 'គណៈគ្រប់គ្រង');
+  assert.equal(nextEntries.find((e) => e.id === 'e3')?.role, 'គណៈគ្រប់គ្រង');
+  assert.equal(nextEntries.find((e) => e.id === 'e2')?.role, 'គ្រូបង្រៀន');
+});
+

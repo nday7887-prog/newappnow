@@ -34,6 +34,7 @@ import {
 } from './firebase';
 import {
   approveAdminRequest,
+  batchUpdateCloudEntriesRole,
   createCloudEntry,
   createCloudPhoto,
   createDefaultSessionMeta,
@@ -44,6 +45,7 @@ import {
   fetchPublicCloudSession,
   getLastActiveSessionForUser,
   isSuperAdminEmail,
+  loadLocalCustomRoles,
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
@@ -53,6 +55,7 @@ import {
   restoreLocalSession,
   revokeAdminAccount,
   saveLastActiveSessionForUser,
+  saveLocalCustomRoles,
   saveLocalEntries,
   saveLocalMeta,
   saveLocalPhotos,
@@ -83,6 +86,7 @@ import type {
 } from './types/attendance';
 import {
   BLUEPRINT_LIMITS,
+  buildAvailableRolesList,
   buildParticipantShareUrl,
   canViewFullOrganizerWorkspace,
   createSeedDemoEntries,
@@ -91,6 +95,8 @@ import {
   getReportEnglishRolesMap,
   hasStructuredReportContent,
   isValidBlueprintId,
+  mergeRolesInEntries,
+  reassignEntriesRole,
 } from './utils/attendanceLogic';
 import { exportAttendanceToExcel, exportAttendanceToWord } from './utils/exporters';
 import { getStoredLanguage, saveStoredLanguage, UI_COPY } from './utils/i18n';
@@ -111,6 +117,7 @@ import { OrganizerAndReportSection } from './components/OrganizerAndReportSectio
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { QrShareModal } from './components/QrShareModal';
 import { ReportPreviewModal } from './components/ReportPreviewModal';
+import { RoleManagerModal } from './components/RoleManagerModal';
 import { SessionsDrawerModal, type SessionListItem } from './components/SessionsDrawerModal';
 
 function getInitialUrlState(): {
@@ -202,11 +209,14 @@ function AttendanceAppContent() {
   const [adminVoiceEnabled, setAdminVoiceEnabled] = useState<boolean>(() =>
     getStoredVoiceEnabled()
   );
+  const [customRoles, setCustomRoles] = useState<string[]>(() => loadLocalCustomRoles('guest'));
 
   // Modals & notifications
   const [qrOpen, setQrOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [adminApprovalsOpen, setAdminApprovalsOpen] = useState(false);
+  const [roleManagerOpen, setRoleManagerOpen] = useState(false);
+  const [roleManagerInitialRole, setRoleManagerInitialRole] = useState<string | null>(null);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
   const [previewScope, setPreviewScope] = useState<ExportScope>('both');
   const [previewIntendedFormat, setPreviewIntendedFormat] = useState<'word' | 'excel' | null>(null);
@@ -335,6 +345,15 @@ function AttendanceAppContent() {
   );
 
   const storageScopeUid = user && user.emailVerified ? user.uid : 'guest';
+
+  useEffect(() => {
+    setCustomRoles(loadLocalCustomRoles(storageScopeUid));
+  }, [storageScopeUid]);
+
+  const availableRoles = useMemo(
+    () => buildAvailableRolesList(entries, customRoles),
+    [entries, customRoles]
+  );
 
   const canViewFullDashboard = useMemo(
     () =>
@@ -825,6 +844,108 @@ function AttendanceAppContent() {
       showToast,
       t.toastEntryUpdated,
     ]
+  );
+
+  const handleCreateCustomRole = useCallback(
+    (rawRole: string): boolean => {
+      const clean = rawRole.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+      if (!clean) return false;
+      const alreadyExists = availableRoles.some(
+        (r) => r.trim().toLowerCase() === clean.toLowerCase()
+      );
+      if (alreadyExists) {
+        showToast(t.toastRoleExists, 'info');
+        return false;
+      }
+      const next = [...customRoles, clean];
+      setCustomRoles(next);
+      saveLocalCustomRoles(next, storageScopeUid);
+      showToast(t.toastRoleCreated, 'success');
+      return true;
+    },
+    [availableRoles, customRoles, storageScopeUid, showToast, t.toastRoleExists, t.toastRoleCreated]
+  );
+
+  const handleRemoveCustomRole = useCallback(
+    (roleToRemove: string) => {
+      const targetNorm = roleToRemove.trim().toLowerCase();
+      const next = customRoles.filter((r) => r.trim().toLowerCase() !== targetNorm);
+      setCustomRoles(next);
+      saveLocalCustomRoles(next, storageScopeUid);
+      showToast(t.toastRoleRemoved, 'info');
+    },
+    [customRoles, storageScopeUid, showToast, t.toastRoleRemoved]
+  );
+
+  const commitBatchRoleChanges = useCallback(
+    async (
+      updatedEntries: AttendanceEntry[],
+      nextEntries: AttendanceEntry[],
+      targetRole: string
+    ) => {
+      const cleanTarget = targetRole.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+      if (!cleanTarget || updatedEntries.length === 0) {
+        showToast(t.toastNoRoleChanges, 'info');
+        return;
+      }
+      setEntries(nextEntries);
+      saveLocalEntries(sessionId, nextEntries, storageScopeUid);
+      syncChannelRef.current?.postMessage({
+        type: 'entries',
+        sessionId,
+        entries: nextEntries,
+      });
+
+      if (!customRoles.some((r) => r.trim().toLowerCase() === cleanTarget.toLowerCase())) {
+        const nextCustom = [...customRoles, cleanTarget];
+        setCustomRoles(nextCustom);
+        saveLocalCustomRoles(nextCustom, storageScopeUid);
+      }
+
+      if (isCloudConnected && user) {
+        try {
+          await batchUpdateCloudEntriesRole(
+            sessionId,
+            updatedEntries,
+            meta.isPublicCheckIn,
+            meta.allowParticipantViewList ?? true
+          );
+        } catch (err) {
+          console.error('Failed to batch update roles in cloud:', err);
+          showToast(t.toastCloudSaveError, 'error');
+          return;
+        }
+      }
+
+      showToast(t.toastRoleMerged(updatedEntries.length, cleanTarget), 'success');
+    },
+    [
+      sessionId,
+      storageScopeUid,
+      customRoles,
+      isCloudConnected,
+      user,
+      meta.isPublicCheckIn,
+      meta.allowParticipantViewList,
+      showToast,
+      t,
+    ]
+  );
+
+  const handleMergeRoles = useCallback(
+    async (sourceRoles: string[], targetRole: string) => {
+      const { nextEntries, updatedEntries } = mergeRolesInEntries(entries, sourceRoles, targetRole);
+      await commitBatchRoleChanges(updatedEntries, nextEntries, targetRole);
+    },
+    [entries, commitBatchRoleChanges]
+  );
+
+  const handleReassignEntriesRole = useCallback(
+    async (entryIds: string[], targetRole: string) => {
+      const { nextEntries, updatedEntries } = reassignEntriesRole(entries, entryIds, targetRole);
+      await commitBatchRoleChanges(updatedEntries, nextEntries, targetRole);
+    },
+    [entries, commitBatchRoleChanges]
   );
 
   const handleConfirmDelete = useCallback(async () => {
@@ -2050,6 +2171,9 @@ function AttendanceAppContent() {
                   voiceEnabledExternal={adminVoiceEnabled}
                   onToggleVoiceExternal={handleToggleAdminVoice}
                   language={language}
+                  availableRoles={availableRoles}
+                  customRoleMap={enRolesMap}
+                  onCreateRole={handleCreateCustomRole}
                   onSubmitEntry={handleSubmitEntry}
                   onNotify={showToast}
                 />
@@ -2065,6 +2189,10 @@ function AttendanceAppContent() {
                   onDeleteSingle={(entry) => setConfirmState({ mode: 'single', entry })}
                   onClearAll={() => setConfirmState({ mode: 'all' })}
                   onSeedDemo={() => void handleSeedDemo()}
+                  onOpenRoleManager={(initialRole) => {
+                    setRoleManagerInitialRole(initialRole || null);
+                    setRoleManagerOpen(true);
+                  }}
                 />
               </div>
             </div>
@@ -2143,10 +2271,32 @@ function AttendanceAppContent() {
       <EditEntryModal
         entry={editingEntry}
         language={language}
+        availableRoles={availableRoles}
+        customRoleMap={enRolesMap}
+        onCreateRole={handleCreateCustomRole}
         onClose={() => setEditingEntry(null)}
         onSave={handleSaveEditedEntry}
         onNotify={showToast}
       />
+
+      {canViewFullDashboard && !isParticipantMode && (
+        <RoleManagerModal
+          open={roleManagerOpen}
+          entries={entries}
+          customRoles={customRoles}
+          initialSourceRole={roleManagerInitialRole}
+          language={language}
+          customRoleMap={enRolesMap}
+          onMergeRoles={handleMergeRoles}
+          onReassignEntries={handleReassignEntriesRole}
+          onCreateRole={handleCreateCustomRole}
+          onRemoveCustomRole={handleRemoveCustomRole}
+          onClose={() => {
+            setRoleManagerOpen(false);
+            setRoleManagerInitialRole(null);
+          }}
+        />
+      )}
 
       {isSuperAdmin && (
         <AdminRequestsModal

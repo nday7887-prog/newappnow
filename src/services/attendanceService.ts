@@ -333,6 +333,40 @@ export function saveLocalPhotos(
   }
 }
 
+export function loadLocalCustomRoles(scopeUid?: string | null): string[] {
+  try {
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_custom_roles`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalCustomRoles(roles: readonly string[], scopeUid?: string | null): void {
+  try {
+    const scope = normalizeScope(scopeUid);
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const r of roles) {
+      const clean = r.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        deduped.push(clean);
+      }
+    }
+    localStorage.setItem(
+      `${LOCAL_STORAGE_PREFIX}${scope}_custom_roles`,
+      JSON.stringify(deduped.slice(0, 100))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function isSuperAdminEmail(email?: string | null): boolean {
   return Boolean(email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
 }
@@ -945,6 +979,59 @@ export async function updateCloudEntry(
     }
 
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function batchUpdateCloudEntriesRole(
+  sessionId: string,
+  updatedEntries: readonly AttendanceEntry[],
+  isPublicCheckIn = true,
+  allowParticipantViewList = true
+): Promise<void> {
+  if (updatedEntries.length === 0) return;
+  const path = `sessions/${sessionId}/entries`;
+  try {
+    const CHUNK_SIZE = 150; // 2 writes per entry = 300 ops (< 500 batch limit)
+    for (let i = 0; i < updatedEntries.length; i += CHUNK_SIZE) {
+      const chunk = updatedEntries.slice(i, i + CHUNK_SIZE);
+      const pubSnaps = await Promise.all(
+        chunk.map((entry) =>
+          getDoc(doc(db, 'sessions', sessionId, 'publicEntries', entry.id)).catch(() => null)
+        )
+      );
+      const batch = writeBatch(db);
+      chunk.forEach((entry, idx) => {
+        const cleanRole = entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+        const fullName = entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX);
+        batch.update(doc(db, 'sessions', sessionId, 'entries', entry.id), {
+          role: cleanRole,
+          updatedAt: serverTimestamp(),
+        });
+        const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
+        const pubSnap = pubSnaps[idx];
+        if (pubSnap && pubSnap.exists()) {
+          batch.update(pubRef, {
+            role: cleanRole,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(pubRef, {
+            sessionId,
+            sessionOwnerId: entry.sessionOwnerId,
+            isPublicCheckIn: Boolean(isPublicCheckIn),
+            allowParticipantViewList: Boolean(allowParticipantViewList),
+            fullName,
+            gender: entry.gender,
+            role: cleanRole,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

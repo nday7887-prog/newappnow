@@ -10,6 +10,7 @@ import {
   primeSpeechVoices,
   saveStoredVoiceEnabled,
 } from '../utils/speechFeedback';
+import { RoleSelectorInput } from './RoleSelectorInput';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 
 interface AttendanceFormProps {
@@ -19,6 +20,9 @@ interface AttendanceFormProps {
   voiceEnabledExternal?: boolean;
   onToggleVoiceExternal?: (next: boolean) => void;
   language?: AppLanguage;
+  availableRoles?: readonly string[];
+  customRoleMap?: Record<string, string>;
+  onCreateRole?: (role: string) => boolean | void;
   onSubmitEntry: (data: {
     fullName: string;
     gender: Gender;
@@ -36,6 +40,9 @@ export function AttendanceForm({
   voiceEnabledExternal,
   onToggleVoiceExternal,
   language = 'km',
+  availableRoles,
+  customRoleMap,
+  onCreateRole,
   onSubmitEntry,
   onNotify,
 }: AttendanceFormProps) {
@@ -283,21 +290,36 @@ export function AttendanceForm({
           <label htmlFor="participantRole" className="block text-sm font-medium text-slate-700 mb-1">
             {t.roleLabel} <span className="text-rose-600">*</span>
           </label>
-          <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
-              <Briefcase className="w-4 h-4" />
-            </span>
-            <input
+          {!isParticipantMode && availableRoles ? (
+            <RoleSelectorInput
               id="participantRole"
-              type="text"
-              required
-              maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
               value={role}
-              onChange={(e) => setRole(e.target.value)}
+              onChange={setRole}
+              availableRoles={availableRoles}
+              customRoleMap={customRoleMap}
+              language={language}
+              required
               placeholder={t.rolePlaceholder}
-              className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              onCreateRole={onCreateRole}
+              testIdPrefix="admin-form-role"
             />
-          </div>
+          ) : (
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+                <Briefcase className="w-4 h-4" />
+              </span>
+              <input
+                id="participantRole"
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder={t.rolePlaceholder}
+                className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              />
+            </div>
+          )}
         </div>
 
         <div>

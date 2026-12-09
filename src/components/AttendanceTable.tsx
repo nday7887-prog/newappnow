@@ -3,6 +3,7 @@ import {
   Briefcase,
   ClipboardList,
   Edit3,
+  FolderGit2,
   Search,
   Sparkles,
   Trash2,
@@ -27,6 +28,7 @@ interface AttendanceTableProps {
   onDeleteSingle: (entry: AttendanceEntry) => void;
   onClearAll: () => void;
   onSeedDemo: () => void;
+  onOpenRoleManager?: (initialRole?: string) => void;
 }
 
 export function AttendanceTable({
@@ -39,6 +41,7 @@ export function AttendanceTable({
   onDeleteSingle,
   onClearAll,
   onSeedDemo,
+  onOpenRoleManager,
 }: AttendanceTableProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<GenderFilter>('ALL');
@@ -157,6 +160,18 @@ export function AttendanceTable({
                 className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white w-full sm:w-44"
               />
             </div>
+
+            {!readOnly && onOpenRoleManager && (
+              <button
+                type="button"
+                data-testid="table-manage-roles-btn"
+                onClick={() => onOpenRoleManager()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+              >
+                <FolderGit2 className="w-3.5 h-3.5" />
+                <span>{t.manageRolesBtn}</span>
+              </button>
+            )}
 
             {!readOnly && stats.total > 0 && (
               <button
@@ -368,10 +383,23 @@ export function AttendanceTable({
                 {t.roleSummaryTitle}
               </h3>
             </div>
-            <span className="text-xs text-slate-500 tabular-nums">
-              {roleSummaries.length} {t.roleCountSuffix} · {t.totalFemaleSummary} {stats.female}
-              {countSuffix}
-            </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs text-slate-500 tabular-nums">
+                {roleSummaries.length} {t.roleCountSuffix} · {t.totalFemaleSummary} {stats.female}
+                {countSuffix}
+              </span>
+              {!readOnly && onOpenRoleManager && (
+                <button
+                  type="button"
+                  data-testid="summary-group-roles-btn"
+                  onClick={() => onOpenRoleManager()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-md transition-colors whitespace-nowrap"
+                >
+                  <FolderGit2 className="w-3.5 h-3.5" />
+                  <span>{t.groupSimilarRolesBtn}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -383,6 +411,9 @@ export function AttendanceTable({
                   <th className="py-2.5 px-4 text-right w-24">{t.colTotal}</th>
                   <th className="py-2.5 px-4 text-right w-20">{t.statMale}</th>
                   <th className="py-2.5 px-4 text-right w-24">{t.statFemale}</th>
+                  {!readOnly && onOpenRoleManager && (
+                    <th className="py-2.5 px-4 text-right w-24">{t.colActions}</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -419,6 +450,19 @@ export function AttendanceTable({
                         {item.female}
                         {countSuffix}
                       </td>
+                      {!readOnly && onOpenRoleManager && (
+                        <td className="py-2.5 px-4 text-right">
+                          <button
+                            type="button"
+                            data-testid={`quick-group-role-${idx}`}
+                            aria-label={`${t.quickGroupRoleAria} ${item.role}`}
+                            onClick={() => onOpenRoleManager(item.role)}
+                            className="inline-flex items-center px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 border border-indigo-200 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            {t.quickGroupRoleShort}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -440,6 +484,7 @@ export function AttendanceTable({
                     {stats.female}
                     {countSuffix}
                   </td>
+                  {!readOnly && onOpenRoleManager && <td className="py-2.5 px-4" />}
                 </tr>
               </tfoot>
             </table>

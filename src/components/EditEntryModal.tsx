@@ -3,11 +3,15 @@ import { Edit3, X } from 'lucide-react';
 import type { AppLanguage, AttendanceEntry, Gender } from '../types/attendance';
 import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
 import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
+import { RoleSelectorInput } from './RoleSelectorInput';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 
 interface EditEntryModalProps {
   entry: AttendanceEntry | null;
   language?: AppLanguage;
+  availableRoles?: readonly string[];
+  customRoleMap?: Record<string, string>;
+  onCreateRole?: (role: string) => boolean | void;
   onClose: () => void;
   onSave: (updated: AttendanceEntry) => Promise<void>;
   onNotify: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -16,6 +20,9 @@ interface EditEntryModalProps {
 export function EditEntryModal({
   entry,
   language = 'km',
+  availableRoles,
+  customRoleMap,
+  onCreateRole,
   onClose,
   onSave,
   onNotify,
@@ -145,15 +152,30 @@ export function EditEntryModal({
             <label htmlFor="editRole" className="block text-xs font-semibold text-slate-700 mb-1">
               {t.roleLabel} <span className="text-rose-600">*</span>
             </label>
-            <input
-              id="editRole"
-              type="text"
-              required
-              maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
-            />
+            {availableRoles ? (
+              <RoleSelectorInput
+                id="editRole"
+                value={role}
+                onChange={setRole}
+                availableRoles={availableRoles}
+                customRoleMap={customRoleMap}
+                language={language}
+                required
+                placeholder={t.rolePlaceholder}
+                onCreateRole={onCreateRole}
+                testIdPrefix="edit-modal-role"
+              />
+            ) : (
+              <input
+                id="editRole"
+                type="text"
+                required
+                maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                className="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              />
+            )}
           </div>
 
           <div>
