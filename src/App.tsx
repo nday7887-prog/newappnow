@@ -19,6 +19,7 @@ import {
   LogOut,
   Printer,
   QrCode,
+  ShieldCheck,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -39,12 +40,14 @@ import {
   deleteCloudSessionPermanently,
   ensureCloudSession,
   fetchPublicCloudSession,
+  getLastActiveSessionForUser,
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
   loadLocalSessionIndex,
   permanentlyDeleteLocalSession,
   restoreLocalSession,
+  saveLastActiveSessionForUser,
   saveLocalEntries,
   saveLocalMeta,
   saveLocalPhotos,
@@ -79,6 +82,13 @@ import {
 } from './utils/attendanceLogic';
 import { exportAttendanceToExcel, exportAttendanceToWord } from './utils/exporters';
 import { getStoredLanguage, saveStoredLanguage, UI_COPY } from './utils/i18n';
+import {
+  announceRegistrationSuccess,
+  getStoredVoiceEnabled,
+  prepareAudioFeedback,
+  primeSpeechVoices,
+  saveStoredVoiceEnabled,
+} from './utils/speechFeedback';
 import { AttendanceForm } from './components/AttendanceForm';
 import { AttendanceTable } from './components/AttendanceTable';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -146,8 +156,11 @@ function AttendanceAppContent() {
   const [loadingSession, setLoadingSession] = useState(false);
 
   const [meta, setMeta] = useState<SessionMeta>(() => {
-    const local = loadLocalMeta(initial.sessionId);
-    const base = local || createDefaultSessionMeta(initial.sessionId);
+    const base =
+      initial.isParticipant || enteredViaParticipantLink
+        ? loadLocalMeta(initial.sessionId, 'guest') ||
+          createDefaultSessionMeta(initial.sessionId, 'guest')
+        : createDefaultSessionMeta(initial.sessionId, 'unauthenticated');
     return {
       ...base,
       title: initial.titleParam || base.title,
@@ -155,13 +168,18 @@ function AttendanceAppContent() {
     };
   });
   const [entries, setEntries] = useState<AttendanceEntry[]>(() =>
-    loadLocalEntries(initial.sessionId)
+    initial.isParticipant || enteredViaParticipantLink
+      ? loadLocalEntries(initial.sessionId, 'guest')
+      : []
   );
   const [photos, setPhotos] = useState<AppendixPhoto[]>(() =>
-    loadLocalPhotos(initial.sessionId)
+    initial.isParticipant || enteredViaParticipantLink
+      ? loadLocalPhotos(initial.sessionId, 'guest')
+      : []
   );
-  const [savedSessions, setSavedSessions] = useState<SessionListItem[]>(() =>
-    loadLocalSessionIndex()
+  const [savedSessions, setSavedSessions] = useState<SessionListItem[]>([]);
+  const [adminVoiceEnabled, setAdminVoiceEnabled] = useState<boolean>(() =>
+    getStoredVoiceEnabled()
   );
 
   // Modals & notifications
@@ -183,6 +201,16 @@ function AttendanceAppContent() {
   const toastTimerRef = useRef<number | null>(null);
   const cloudMetaDebounceRef = useRef<number | null>(null);
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
+  const activeAuthUidRef = useRef<string | null>(null);
+  const knownRemoteSessionRef = useRef<{ sessionId: string; ids: Set<string>; initialized: boolean }>({
+    sessionId: '',
+    ids: new Set(),
+    initialized: false,
+  });
+  const adminVoiceEnabledRef = useRef<boolean>(adminVoiceEnabled);
+  adminVoiceEnabledRef.current = adminVoiceEnabled;
+  const languageRef = useRef<AppLanguage>(language);
+  languageRef.current = language;
 
   const handleLanguageChange = useCallback((nextLang: AppLanguage) => {
     setLanguage(nextLang);
@@ -228,6 +256,8 @@ function AttendanceAppContent() {
     return () => unsubAuth();
   }, [showToast]);
 
+  const storageScopeUid = user && user.emailVerified ? user.uid : 'guest';
+
   const canViewFullDashboard = useMemo(
     () =>
       canViewFullOrganizerWorkspace({
@@ -240,6 +270,32 @@ function AttendanceAppContent() {
       }),
     [user, isAdminUser, meta.ownerId, enteredViaParticipantLink]
   );
+
+  const handleToggleAdminVoice = useCallback(
+    (next: boolean) => {
+      setAdminVoiceEnabled(next);
+      saveStoredVoiceEnabled(next);
+      if (next && !isParticipantMode && canViewFullDashboard) {
+        prepareAudioFeedback(language);
+        announceRegistrationSuccess(language);
+      }
+    },
+    [isParticipantMode, canViewFullDashboard, language]
+  );
+
+  // Unlock Admin Web Audio on first dashboard interaction so real-time QR check-in alerts sound reliably
+  useEffect(() => {
+    if (isParticipantMode || !canViewFullDashboard || !adminVoiceEnabled) return;
+    primeSpeechVoices(language);
+    const unlockOnce = () => {
+      prepareAudioFeedback(language);
+      window.removeEventListener('pointerdown', unlockOnce, true);
+    };
+    window.addEventListener('pointerdown', unlockOnce, true);
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce, true);
+    };
+  }, [isParticipantMode, canViewFullDashboard, adminVoiceEnabled, language]);
 
   // Real-time BroadcastChannel sync across local browser tabs
   useEffect(() => {
@@ -275,15 +331,23 @@ function AttendanceAppContent() {
     if (!authReady) return;
 
     if (!user || !user.emailVerified) {
+      if (activeAuthUidRef.current !== null) {
+        activeAuthUidRef.current = null;
+        knownRemoteSessionRef.current = { sessionId: '', ids: new Set(), initialized: false };
+        setEntries([]);
+        setPhotos([]);
+        setSavedSessions([]);
+        setMeta(createDefaultSessionMeta(sessionId, 'unauthenticated'));
+      }
+
       if (!isParticipantMode && !enteredViaParticipantLink) {
-        if (!loadLocalMeta(sessionId)) {
-          saveLocalMeta(createDefaultSessionMeta(sessionId, 'local'));
-        }
-        setSavedSessions(loadLocalSessionIndex());
+        setSavedSessions([]);
+        setEntries([]);
+        setPhotos([]);
         setIsCloudConnected(false);
         return;
       }
-      setSavedSessions(loadLocalSessionIndex());
+      setSavedSessions([]);
 
       let activeGuest = true;
       let unsubPublicEntries: (() => void) | null = null;
@@ -347,33 +411,107 @@ function AttendanceAppContent() {
       };
     }
 
+    // Account switched or freshly signed in: isolate state & switch to this admin's own room
+    const switchedAccount = activeAuthUidRef.current !== user.uid;
+    if (switchedAccount) {
+      activeAuthUidRef.current = user.uid;
+      knownRemoteSessionRef.current = { sessionId: '', ids: new Set(), initialized: false };
+      setEntries([]);
+      setPhotos([]);
+      setSavedSessions(loadLocalSessionIndex(user.uid));
+
+      if (!isParticipantMode && !enteredViaParticipantLink) {
+        const lastOwnedSession = getLastActiveSessionForUser(user.uid);
+        const userHasCurrentLocally = Boolean(loadLocalMeta(sessionId, user.uid));
+        if (!userHasCurrentLocally && lastOwnedSession && lastOwnedSession !== sessionId) {
+          setSessionId(lastOwnedSession);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('session', lastOwnedSession);
+            window.history.replaceState({}, '', url.toString());
+          } catch {
+            // Ignore history errors
+          }
+          return;
+        }
+      }
+    }
+
     let active = true;
     let unsubSession: (() => void) | null = null;
     let unsubSessionsList: (() => void) | null = null;
 
     setLoadingSession(true);
-    const localSeed = loadLocalMeta(sessionId) || createDefaultSessionMeta(sessionId, user.uid);
+    const localSeed =
+      loadLocalMeta(sessionId, user.uid) || createDefaultSessionMeta(sessionId, user.uid);
 
     void ensureCloudSession(sessionId, user, localSeed)
-      .then((cloudMeta) => {
+      .then((ensureResult) => {
         if (!active) return;
+        if (ensureResult.status === 'foreign_owner') {
+          if (isParticipantMode || enteredViaParticipantLink) {
+            setLoadingSession(false);
+            return;
+          }
+          const fallbackOwned = getLastActiveSessionForUser(user.uid);
+          const nextOwnId =
+            fallbackOwned && fallbackOwned !== sessionId ? fallbackOwned : generateSessionId();
+          saveLastActiveSessionForUser(user.uid, nextOwnId);
+          setSessionId(nextOwnId);
+          setMeta(createDefaultSessionMeta(nextOwnId, user.uid));
+          setEntries([]);
+          setPhotos([]);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('session', nextOwnId);
+            window.history.replaceState({}, '', url.toString());
+          } catch {
+            // Ignore history errors
+          }
+          setLoadingSession(false);
+          return;
+        }
+
+        const cloudMeta = ensureResult.meta;
+        saveLastActiveSessionForUser(user.uid, cloudMeta.id);
         setMeta(cloudMeta);
-        saveLocalMeta(cloudMeta);
+        saveLocalMeta(cloudMeta, user.uid);
         setIsCloudConnected(true);
         setLoadingSession(false);
 
         unsubSession = subscribeCloudSession(sessionId, user, cloudMeta.ownerId, isAdminUser, {
           onMeta: (m) => {
             setMeta(m);
-            saveLocalMeta(m);
+            saveLocalMeta(m, user.uid);
           },
           onEntries: (list) => {
+            const tracker = knownRemoteSessionRef.current;
+            if (tracker.sessionId !== sessionId) {
+              tracker.sessionId = sessionId;
+              tracker.ids = new Set(list.map((item) => item.id));
+              tracker.initialized = true;
+            } else if (!tracker.initialized) {
+              list.forEach((item) => tracker.ids.add(item.id));
+              tracker.initialized = true;
+            } else {
+              const newlyArrived = list.filter(
+                (item) => !tracker.ids.has(item.id) && item.submittedBy !== user.uid
+              );
+              list.forEach((item) => tracker.ids.add(item.id));
+              if (
+                newlyArrived.length > 0 &&
+                !isParticipantMode &&
+                adminVoiceEnabledRef.current
+              ) {
+                announceRegistrationSuccess(languageRef.current);
+              }
+            }
             setEntries(list);
-            saveLocalEntries(sessionId, list);
+            saveLocalEntries(sessionId, list, user.uid);
           },
           onPhotos: (photoList) => {
             setPhotos(photoList);
-            saveLocalPhotos(sessionId, photoList);
+            saveLocalPhotos(sessionId, photoList, user.uid);
           },
           onError: () => {
             setIsCloudConnected(false);
@@ -415,9 +553,9 @@ function AttendanceAppContent() {
           ...patch,
           updatedAtMs: Date.now(),
         };
-        saveLocalMeta(next);
+        saveLocalMeta(next, storageScopeUid);
         if (!isCloudConnected || !user) {
-          setSavedSessions(loadLocalSessionIndex());
+          setSavedSessions(loadLocalSessionIndex(storageScopeUid));
         }
         syncChannelRef.current?.postMessage({
           type: 'meta',
@@ -440,7 +578,7 @@ function AttendanceAppContent() {
         return next;
       });
     },
-    [isCloudConnected, user]
+    [isCloudConnected, user, storageScopeUid]
   );
 
   const handleTogglePublicCheckIn = useCallback(
@@ -542,7 +680,7 @@ function AttendanceAppContent() {
 
       setEntries((prev) => {
         const next = [...prev, newEntry];
-        saveLocalEntries(sessionId, next);
+        saveLocalEntries(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'entries',
           sessionId,
@@ -561,6 +699,7 @@ function AttendanceAppContent() {
       meta.allowParticipantViewList,
       user,
       isCloudConnected,
+      storageScopeUid,
       showToast,
       t.toastCloudSaveError,
       t.participantLinkClosedTitle,
@@ -571,7 +710,7 @@ function AttendanceAppContent() {
     async (updated: AttendanceEntry) => {
       setEntries((prev) => {
         const next = prev.map((item) => (item.id === updated.id ? updated : item));
-        saveLocalEntries(sessionId, next);
+        saveLocalEntries(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'entries',
           sessionId,
@@ -596,6 +735,7 @@ function AttendanceAppContent() {
       meta.allowParticipantViewList,
       isCloudConnected,
       user,
+      storageScopeUid,
       showToast,
       t.toastEntryUpdated,
     ]
@@ -605,7 +745,7 @@ function AttendanceAppContent() {
     if (!confirmState) return;
     if (confirmState.mode === 'session_permanent') {
       const targetId = confirmState.session.id;
-      const nextList = permanentlyDeleteLocalSession(targetId);
+      const nextList = permanentlyDeleteLocalSession(targetId, storageScopeUid);
       setSavedSessions(nextList);
       if (isCloudConnected && user) {
         await deleteCloudSessionPermanently(targetId);
@@ -617,7 +757,7 @@ function AttendanceAppContent() {
     if (confirmState.mode === 'all') {
       const toDelete = [...entries];
       setEntries([]);
-      saveLocalEntries(sessionId, []);
+      saveLocalEntries(sessionId, [], storageScopeUid);
       syncChannelRef.current?.postMessage({
         type: 'entries',
         sessionId,
@@ -631,7 +771,7 @@ function AttendanceAppContent() {
       const targetId = confirmState.entry.id;
       setEntries((prev) => {
         const next = prev.filter((item) => item.id !== targetId);
-        saveLocalEntries(sessionId, next);
+        saveLocalEntries(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'entries',
           sessionId,
@@ -651,6 +791,7 @@ function AttendanceAppContent() {
     sessionId,
     isCloudConnected,
     user,
+    storageScopeUid,
     showToast,
     t.toastAllDeleted,
     t.toastSingleDeleted,
@@ -665,7 +806,7 @@ function AttendanceAppContent() {
       };
       setPhotos((prev) => {
         const next = [...prev, photoWithOwner];
-        saveLocalPhotos(sessionId, next);
+        saveLocalPhotos(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'photos',
           sessionId,
@@ -677,28 +818,28 @@ function AttendanceAppContent() {
         await createCloudPhoto(sessionId, photoWithOwner);
       }
     },
-    [meta.ownerId, user, sessionId, isCloudConnected]
+    [meta.ownerId, user, sessionId, isCloudConnected, storageScopeUid]
   );
 
   const handleUpdatePhotoCaption = useCallback(
     (photoId: string, caption: string) => {
       setPhotos((prev) => {
         const next = prev.map((p) => (p.id === photoId ? { ...p, caption } : p));
-        saveLocalPhotos(sessionId, next);
+        saveLocalPhotos(sessionId, next, storageScopeUid);
         return next;
       });
       if (isCloudConnected && user) {
         void updateCloudPhotoCaption(sessionId, photoId, caption);
       }
     },
-    [sessionId, isCloudConnected, user]
+    [sessionId, isCloudConnected, user, storageScopeUid]
   );
 
   const handleRemovePhoto = useCallback(
     async (photoId: string) => {
       setPhotos((prev) => {
         const next = prev.filter((p) => p.id !== photoId);
-        saveLocalPhotos(sessionId, next);
+        saveLocalPhotos(sessionId, next, storageScopeUid);
         return next;
       });
       if (isCloudConnected && user) {
@@ -706,40 +847,52 @@ function AttendanceAppContent() {
       }
       showToast(t.toastPhotoRemoved, 'info');
     },
-    [sessionId, isCloudConnected, user, showToast, t.toastPhotoRemoved]
+    [sessionId, isCloudConnected, user, storageScopeUid, showToast, t.toastPhotoRemoved]
   );
 
-  const handleSwitchSession = useCallback((nextSessionId: string) => {
-    setSessionId(nextSessionId);
-    const localMeta = loadLocalMeta(nextSessionId) || createDefaultSessionMeta(nextSessionId);
-    setMeta(localMeta);
-    setEntries(loadLocalEntries(nextSessionId));
-    setPhotos(loadLocalPhotos(nextSessionId));
-    try {
-      setEnteredViaParticipantLink(
-        sessionStorage.getItem(`qr_participant_${nextSessionId}`) === '1'
-      );
-      const url = new URL(window.location.href);
-      url.searchParams.set('session', nextSessionId);
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      // Ignore history errors
-    }
-  }, []);
+  const handleSwitchSession = useCallback(
+    (nextSessionId: string) => {
+      setSessionId(nextSessionId);
+      if (user && user.emailVerified) {
+        saveLastActiveSessionForUser(user.uid, nextSessionId);
+      }
+      const localMeta =
+        loadLocalMeta(nextSessionId, storageScopeUid) ||
+        createDefaultSessionMeta(nextSessionId, storageScopeUid);
+      setMeta(localMeta);
+      setEntries(loadLocalEntries(nextSessionId, storageScopeUid));
+      setPhotos(loadLocalPhotos(nextSessionId, storageScopeUid));
+      try {
+        setEnteredViaParticipantLink(
+          sessionStorage.getItem(`qr_participant_${nextSessionId}`) === '1'
+        );
+        const url = new URL(window.location.href);
+        url.searchParams.set('session', nextSessionId);
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // Ignore history errors
+      }
+    },
+    [user, storageScopeUid]
+  );
 
   const handleCreateNewRoom = useCallback(() => {
     const newId = generateSessionId();
-    const freshMeta = createDefaultSessionMeta(newId, user?.uid || 'local');
-    saveLocalMeta(freshMeta);
-    setSavedSessions(loadLocalSessionIndex());
+    const ownerUid = user?.uid || 'guest';
+    const freshMeta = createDefaultSessionMeta(newId, ownerUid);
+    saveLocalMeta(freshMeta, storageScopeUid);
+    if (user && user.emailVerified) {
+      saveLastActiveSessionForUser(user.uid, newId);
+    }
+    setSavedSessions(loadLocalSessionIndex(storageScopeUid));
     setEnteredViaParticipantLink(false);
     handleSwitchSession(newId);
     showToast(`${t.toastNewRoom} ${newId}`, 'success');
-  }, [user, handleSwitchSession, showToast, t.toastNewRoom]);
+  }, [user, storageScopeUid, handleSwitchSession, showToast, t.toastNewRoom]);
 
   const handleSoftDeleteSession = useCallback(
     async (target: SessionListItem) => {
-      const nextList = softDeleteLocalSession(target.id);
+      const nextList = softDeleteLocalSession(target.id, storageScopeUid);
       setSavedSessions(nextList);
       if (isCloudConnected && user) {
         await setCloudSessionDeleted(target.id, true);
@@ -750,27 +903,35 @@ function AttendanceAppContent() {
           handleSwitchSession(nextActive.id);
         } else {
           const newId = generateSessionId();
-          const freshMeta = createDefaultSessionMeta(newId, user?.uid || 'local');
-          saveLocalMeta(freshMeta);
-          setSavedSessions(loadLocalSessionIndex());
+          const freshMeta = createDefaultSessionMeta(newId, user?.uid || 'guest');
+          saveLocalMeta(freshMeta, storageScopeUid);
+          setSavedSessions(loadLocalSessionIndex(storageScopeUid));
           handleSwitchSession(newId);
         }
       }
       showToast(t.toastSessionMovedToTrash, 'info');
     },
-    [isCloudConnected, user, sessionId, handleSwitchSession, showToast, t.toastSessionMovedToTrash]
+    [
+      isCloudConnected,
+      user,
+      storageScopeUid,
+      sessionId,
+      handleSwitchSession,
+      showToast,
+      t.toastSessionMovedToTrash,
+    ]
   );
 
   const handleRestoreSession = useCallback(
     async (target: SessionListItem) => {
-      const nextList = restoreLocalSession(target.id);
+      const nextList = restoreLocalSession(target.id, storageScopeUid);
       setSavedSessions(nextList);
       if (isCloudConnected && user) {
         await setCloudSessionDeleted(target.id, false);
       }
       showToast(t.toastSessionRestored, 'success');
     },
-    [isCloudConnected, user, showToast, t.toastSessionRestored]
+    [isCloudConnected, user, storageScopeUid, showToast, t.toastSessionRestored]
   );
 
   const handleToggleParticipantMode = useCallback((enabled: boolean) => {
@@ -919,8 +1080,9 @@ function AttendanceAppContent() {
 
   const handleSeedDemo = async () => {
     const demoEntries = createSeedDemoEntries(sessionId, user?.uid || 'local');
+    demoEntries.forEach((item) => knownRemoteSessionRef.current.ids.add(item.id));
     setEntries(demoEntries);
-    saveLocalEntries(sessionId, demoEntries);
+    saveLocalEntries(sessionId, demoEntries, storageScopeUid);
     if (isCloudConnected && user) {
       await Promise.all(
         demoEntries.map((item) =>
@@ -1199,11 +1361,51 @@ function AttendanceAppContent() {
               <AttendanceForm
                 isParticipantMode
                 isCloudConnected={isCloudConnected}
+                allowVoiceFeedback={false}
                 language={language}
                 onSubmitEntry={handleSubmitEntry}
                 onNotify={showToast}
               />
             )}
+          </div>
+        ) : !canViewFullDashboard && !enteredViaParticipantLink ? (
+          <div className="max-w-lg mx-auto py-8 sm:py-14">
+            <section
+              data-testid="admin-signin-gate"
+              className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+            >
+              <div className="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-700 flex items-center justify-center mx-auto border border-indigo-200">
+                <ShieldCheck className="w-8 h-8" />
+              </div>
+              {!authReady || (user && user.emailVerified && loadingSession) ? (
+                <div className="space-y-2">
+                  <div className="w-7 h-7 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-sm font-medium text-slate-700">{t.adminGateChecking}</p>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <h1 className="text-xl font-bold text-slate-900">{t.adminGateTitle}</h1>
+                    <p className="text-sm text-slate-600 leading-relaxed">{t.adminGateDesc}</p>
+                  </div>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      data-testid="admin-gate-signin-btn"
+                      disabled={isSigningIn}
+                      onClick={() => void handleGoogleSignIn()}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors shadow-xs"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      <span>{isSigningIn ? t.signingIn : t.adminGateSignInBtn}</span>
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500 pt-3 border-t border-slate-100">
+                    {t.adminGateParticipantHint}
+                  </p>
+                </>
+              )}
+            </section>
           </div>
         ) : !canViewFullDashboard ? (
           <div className="max-w-5xl mx-auto space-y-4">
@@ -1552,6 +1754,9 @@ function AttendanceAppContent() {
                 <AttendanceForm
                   isParticipantMode={false}
                   isCloudConnected={isCloudConnected}
+                  allowVoiceFeedback
+                  voiceEnabledExternal={adminVoiceEnabled}
+                  onToggleVoiceExternal={handleToggleAdminVoice}
                   language={language}
                   onSubmitEntry={handleSubmitEntry}
                   onNotify={showToast}

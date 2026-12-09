@@ -29,13 +29,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isAdmin() {
-      return isVerifiedUser() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'nday7887@gmail.com'
-      );
-    }
-
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
@@ -154,16 +147,10 @@ service cloud.firestore {
         resource == null ||
         existing().isPublicCheckIn == true ||
         existing().allowParticipantViewList == true ||
-        (isVerifiedUser() && (
-          existing().ownerId == request.auth.uid ||
-          isAdmin()
-        ))
+        (isVerifiedUser() && existing().ownerId == request.auth.uid)
       );
 
-      allow list: if isVerifiedUser() && (
-        resource.data.ownerId == request.auth.uid ||
-        isAdmin()
-      );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
 
       allow create: if isVerifiedUser()
         && isValidId(sessionId)
@@ -175,7 +162,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(sessionId)
         && isValidSession(incoming())
-        && (existing().ownerId == request.auth.uid || isAdmin())
+        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -190,22 +177,18 @@ service cloud.firestore {
           'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList', 'isDeleted', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(sessionId) && isVerifiedUser() && (
-        existing().ownerId == request.auth.uid || isAdmin()
-      );
+      allow delete: if isValidId(sessionId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
 
-      // Participant Attendance Entries (contains phone PII & signature - read/list/update/delete strictly restricted to owner/submitter/admin)
+      // Participant Attendance Entries (contains phone PII & signature - read/list/update/delete strictly restricted to session owner or verified submitter)
       match /entries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
           existing().sessionOwnerId == request.auth.uid ||
-          existing().submittedBy == request.auth.uid ||
-          isAdmin()
+          existing().submittedBy == request.auth.uid
         );
 
         allow list: if isVerifiedUser() && (
           resource.data.sessionOwnerId == request.auth.uid ||
-          resource.data.submittedBy == request.auth.uid ||
-          isAdmin()
+          resource.data.submittedBy == request.auth.uid
         );
 
         // Allow both verified users and unauthenticated QR participants to submit entries to an active public check-in session
@@ -222,8 +205,7 @@ service cloud.firestore {
               && incoming().submittedBy == request.auth.uid
               && (
                 get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
-                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
-                isAdmin()
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
               )
             )
             ||
@@ -240,8 +222,7 @@ service cloud.firestore {
           && isValidEntry(incoming(), sessionId)
           && (
             existing().sessionOwnerId == request.auth.uid ||
-            existing().submittedBy == request.auth.uid ||
-            isAdmin()
+            existing().submittedBy == request.auth.uid
           )
           && incoming().sessionId == existing().sessionId
           && incoming().sessionOwnerId == existing().sessionOwnerId
@@ -254,8 +235,7 @@ service cloud.firestore {
 
         allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
           existing().sessionOwnerId == request.auth.uid ||
-          existing().submittedBy == request.auth.uid ||
-          isAdmin()
+          existing().submittedBy == request.auth.uid
         );
       }
 
@@ -264,18 +244,12 @@ service cloud.firestore {
         allow get: if isValidId(sessionId) && isValidId(entryId) && (
           existing().allowParticipantViewList == true ||
           (!('allowParticipantViewList' in existing()) && existing().isPublicCheckIn == true) ||
-          (isVerifiedUser() && (
-            existing().sessionOwnerId == request.auth.uid ||
-            isAdmin()
-          ))
+          (isVerifiedUser() && existing().sessionOwnerId == request.auth.uid)
         );
 
         allow list: if resource.data.allowParticipantViewList == true ||
           (!('allowParticipantViewList' in resource.data) && resource.data.isPublicCheckIn == true) || (
-          isVerifiedUser() && (
-            resource.data.sessionOwnerId == request.auth.uid ||
-            isAdmin()
-          )
+          isVerifiedUser() && resource.data.sessionOwnerId == request.auth.uid
         );
 
         allow create: if isValidId(sessionId)
@@ -302,8 +276,7 @@ service cloud.firestore {
               isVerifiedUser()
               && (
                 get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
-                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true ||
-                isAdmin()
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
               )
             )
             ||
@@ -318,10 +291,7 @@ service cloud.firestore {
           && isValidId(sessionId)
           && isValidId(entryId)
           && isValidPublicEntry(incoming(), sessionId)
-          && (
-            existing().sessionOwnerId == request.auth.uid ||
-            isAdmin()
-          )
+          && existing().sessionOwnerId == request.auth.uid
           && incoming().sessionId == existing().sessionId
           && incoming().sessionOwnerId == existing().sessionOwnerId
           && incoming().createdAt == existing().createdAt
@@ -330,21 +300,14 @@ service cloud.firestore {
             'fullName', 'gender', 'role', 'isPublicCheckIn', 'allowParticipantViewList', 'updatedAt'
           ]);
 
-        allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
-          existing().sessionOwnerId == request.auth.uid ||
-          isAdmin()
-        );
+        allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && existing().sessionOwnerId == request.auth.uid;
       }
 
       // Meeting Appendix Photos
       match /photos/{photoId} {
-        allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
-          existing().ownerId == request.auth.uid || isAdmin()
-        );
+        allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
 
-        allow list: if isVerifiedUser() && (
-          resource.data.ownerId == request.auth.uid || isAdmin()
-        );
+        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
 
         allow create: if isValidId(sessionId)
           && isValidId(photoId)
@@ -357,16 +320,14 @@ service cloud.firestore {
         allow update: if isValidId(sessionId)
           && isValidId(photoId)
           && isValidPhoto(incoming(), sessionId)
-          && (existing().ownerId == request.auth.uid || isAdmin())
+          && existing().ownerId == request.auth.uid
           && incoming().sessionId == existing().sessionId
           && incoming().ownerId == existing().ownerId
           && incoming().dataUrl == existing().dataUrl
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['caption']);
 
-        allow delete: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
-          existing().ownerId == request.auth.uid || isAdmin()
-        );
+        allow delete: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
       }
     }
   }

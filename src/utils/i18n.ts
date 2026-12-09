@@ -430,6 +430,13 @@ export const UI_COPY = {
     voiceOff: 'បិទសំឡេង',
     voiceSuccessMessage: 'បានចុះឈ្មោះដោយជោគជ័យ',
     replayVoiceBtn: 'ស្តាប់សំឡេងប្រកាស',
+    adminVoiceOnlyBadge: 'សំឡេងប្រកាស (Admin)',
+    adminGateTitle: 'សូមចូលគណនី Admin ជាមុនសិន',
+    adminGateDesc:
+      'មុនពេលប្រើប្រាស់ផ្ទាំងគ្រប់គ្រង បង្កើតបន្ទប់ប្រជុំ ស្តាប់សំឡេងប្រកាស និងទាញយករបាយការណ៍ សូមចូលគណនី Google Admin របស់អ្នកជាមុនសិន។ គណនី Admin ផ្សេងគ្នានឹងរក្សាទុកទិន្នន័យដាច់ដោយឡែកពីគ្នា។',
+    adminGateSignInBtn: 'ចូលគណនី Admin តាម Google',
+    adminGateChecking: 'កំពុងផ្ទៀងផ្ទាត់គណនី Admin...',
+    adminGateParticipantHint: 'អ្នកចូលរួមដែលស្កេន QR ឬបើកតំណភ្ជាប់ចុះវត្តមាន មិនចាំបាច់ចូលគណនីទេ។',
     // PWA Install
     installAppBtn: 'ដំឡើងកម្មវិធី',
     installIosBtn: 'ដំឡើងលើ iOS',
@@ -733,6 +740,13 @@ export const UI_COPY = {
     voiceOff: 'Sound Off',
     voiceSuccessMessage: 'Checked in successfully',
     replayVoiceBtn: 'Play Voice Confirmation',
+    adminVoiceOnlyBadge: 'Voice Alert (Admin)',
+    adminGateTitle: 'Sign In to Admin Account First',
+    adminGateDesc:
+      'Before accessing the organizer dashboard, creating rooms, listening to voice alerts, or exporting reports, please sign in with your Google Admin account. Each admin account keeps its own isolated data.',
+    adminGateSignInBtn: 'Sign in with Google Admin',
+    adminGateChecking: 'Verifying Admin account...',
+    adminGateParticipantHint: 'Participants opening a shared QR check-in link do not need to sign in.',
     // PWA Install
     installAppBtn: 'Install App',
     installIosBtn: 'Install on iOS',

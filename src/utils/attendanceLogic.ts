@@ -235,22 +235,10 @@ export function canViewFullOrganizerWorkspace(params: {
   sessionOwnerId: string;
   enteredViaParticipantLink: boolean;
 }): boolean {
-  const isAdmin =
-    Boolean(params.isAdminUser) ||
-    (params.isSignedInVerified && params.userEmail === ADMIN_EMAIL);
-  if (isAdmin) return true;
-
-  if (
-    params.isSignedInVerified &&
-    params.userUid &&
-    (params.userUid === params.sessionOwnerId || params.sessionOwnerId === 'local')
-  ) {
-    return true;
+  if (!params.isSignedInVerified || !params.userUid) {
+    return false;
   }
-
-  if (params.enteredViaParticipantLink) return false;
-  if (params.sessionOwnerId && params.sessionOwnerId !== 'local') return false;
-  return true;
+  return params.sessionOwnerId === params.userUid;
 }
 
 export function sanitizeSessionMetaForSave(meta: SessionMeta): SessionMeta {

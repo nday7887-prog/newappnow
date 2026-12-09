@@ -24,10 +24,30 @@ import {
   sanitizeSessionMetaForSave,
 } from '../utils/attendanceLogic';
 
-const LOCAL_ENTRIES_PREFIX = 'khmer_attendance_entries_v2_';
-const LOCAL_META_PREFIX = 'khmer_attendance_meta_v2_';
-const LOCAL_PHOTOS_PREFIX = 'khmer_attendance_photos_v2_';
-const LOCAL_SESSION_INDEX_KEY = 'khmer_attendance_sessions_index_v2';
+const LOCAL_STORAGE_PREFIX = 'khmer_attendance_v3_';
+const LAST_SESSION_PREFIX = 'khmer_attendance_last_session_v3_';
+
+function normalizeScope(scopeUid?: string | null): string {
+  const cleaned = (scopeUid || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned || 'guest';
+}
+
+export function getLastActiveSessionForUser(uid: string): string | null {
+  try {
+    const val = localStorage.getItem(`${LAST_SESSION_PREFIX}${normalizeScope(uid)}`);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastActiveSessionForUser(uid: string, sessionId: string): void {
+  try {
+    localStorage.setItem(`${LAST_SESSION_PREFIX}${normalizeScope(uid)}`, sessionId);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function timestampToMs(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -114,22 +134,26 @@ function hydrateSessionMeta(sessionId: string, raw: Partial<SessionMeta>, ownerI
   };
 }
 
-// Local storage helpers (for unauthenticated preview / offline resilience)
-export function loadLocalMeta(sessionId: string): SessionMeta | null {
+// Account-scoped local storage helpers (prevents cross-admin cache leakage on shared devices)
+export function loadLocalMeta(sessionId: string, scopeUid?: string | null): SessionMeta | null {
   try {
-    const raw = localStorage.getItem(`${LOCAL_META_PREFIX}${sessionId}`);
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_meta_${sessionId}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SessionMeta>;
-    return hydrateSessionMeta(sessionId, parsed);
+    return hydrateSessionMeta(sessionId, parsed, scope);
   } catch {
     return null;
   }
 }
 
-export function saveLocalMeta(meta: SessionMeta): void {
+export function saveLocalMeta(meta: SessionMeta, scopeUid?: string | null): void {
   try {
-    localStorage.setItem(`${LOCAL_META_PREFIX}${meta.id}`, JSON.stringify(meta));
-    const list = loadLocalSessionIndex();
+    const scope = normalizeScope(scopeUid ?? meta.ownerId);
+    const scopedMeta: SessionMeta = { ...meta, ownerId: meta.ownerId || scope };
+    localStorage.setItem(`${LOCAL_STORAGE_PREFIX}${scope}_meta_${meta.id}`, JSON.stringify(scopedMeta));
+    const indexKey = `${LOCAL_STORAGE_PREFIX}${scope}_sessions_index`;
+    const list = loadLocalSessionIndex(scope);
     const existingItem = list.find((s) => s.id === meta.id);
     const filtered = list.filter((s) => s.id !== meta.id);
     const isDeleted = Boolean(meta.isDeleted);
@@ -141,15 +165,16 @@ export function saveLocalMeta(meta: SessionMeta): void {
       isDeleted,
       deletedAtMs: isDeleted ? existingItem?.deletedAtMs || Date.now() : undefined,
     });
-    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(filtered.slice(0, 50)));
+    localStorage.setItem(indexKey, JSON.stringify(filtered.slice(0, 50)));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadLocalSessionIndex(): SessionListItem[] {
+export function loadLocalSessionIndex(scopeUid?: string | null): SessionListItem[] {
   try {
-    const raw = localStorage.getItem(LOCAL_SESSION_INDEX_KEY);
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_sessions_index`);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? (parsed as SessionListItem[]) : [];
   } catch {
@@ -157,20 +182,21 @@ export function loadLocalSessionIndex(): SessionListItem[] {
   }
 }
 
-export function softDeleteLocalSession(sessionId: string): SessionListItem[] {
-  const existingMeta = loadLocalMeta(sessionId);
+export function softDeleteLocalSession(sessionId: string, scopeUid?: string | null): SessionListItem[] {
+  const scope = normalizeScope(scopeUid);
+  const existingMeta = loadLocalMeta(sessionId, scope);
   const now = Date.now();
   if (existingMeta) {
     try {
       localStorage.setItem(
-        `${LOCAL_META_PREFIX}${sessionId}`,
+        `${LOCAL_STORAGE_PREFIX}${scope}_meta_${sessionId}`,
         JSON.stringify({ ...existingMeta, isDeleted: true, updatedAtMs: now })
       );
     } catch {
       // Ignore storage errors
     }
   }
-  const list = loadLocalSessionIndex();
+  const list = loadLocalSessionIndex(scope);
   const hasItem = list.some((item) => item.id === sessionId);
   const next: SessionListItem[] = hasItem
     ? list.map((item) =>
@@ -188,58 +214,64 @@ export function softDeleteLocalSession(sessionId: string): SessionListItem[] {
         ...list,
       ];
   try {
-    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+    localStorage.setItem(`${LOCAL_STORAGE_PREFIX}${scope}_sessions_index`, JSON.stringify(next));
   } catch {
     // Ignore storage errors
   }
   return next;
 }
 
-export function restoreLocalSession(sessionId: string): SessionListItem[] {
-  const existingMeta = loadLocalMeta(sessionId);
+export function restoreLocalSession(sessionId: string, scopeUid?: string | null): SessionListItem[] {
+  const scope = normalizeScope(scopeUid);
+  const existingMeta = loadLocalMeta(sessionId, scope);
   const now = Date.now();
   if (existingMeta) {
     try {
       localStorage.setItem(
-        `${LOCAL_META_PREFIX}${sessionId}`,
+        `${LOCAL_STORAGE_PREFIX}${scope}_meta_${sessionId}`,
         JSON.stringify({ ...existingMeta, isDeleted: false, updatedAtMs: now })
       );
     } catch {
       // Ignore storage errors
     }
   }
-  const list = loadLocalSessionIndex();
+  const list = loadLocalSessionIndex(scope);
   const next = list.map((item) =>
     item.id === sessionId ? { ...item, isDeleted: false, deletedAtMs: undefined } : item
   );
   try {
-    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+    localStorage.setItem(`${LOCAL_STORAGE_PREFIX}${scope}_sessions_index`, JSON.stringify(next));
   } catch {
     // Ignore storage errors
   }
   return next;
 }
 
-export function permanentlyDeleteLocalSession(sessionId: string): SessionListItem[] {
+export function permanentlyDeleteLocalSession(
+  sessionId: string,
+  scopeUid?: string | null
+): SessionListItem[] {
+  const scope = normalizeScope(scopeUid);
   try {
-    localStorage.removeItem(`${LOCAL_META_PREFIX}${sessionId}`);
-    localStorage.removeItem(`${LOCAL_ENTRIES_PREFIX}${sessionId}`);
-    localStorage.removeItem(`${LOCAL_PHOTOS_PREFIX}${sessionId}`);
+    localStorage.removeItem(`${LOCAL_STORAGE_PREFIX}${scope}_meta_${sessionId}`);
+    localStorage.removeItem(`${LOCAL_STORAGE_PREFIX}${scope}_entries_${sessionId}`);
+    localStorage.removeItem(`${LOCAL_STORAGE_PREFIX}${scope}_photos_${sessionId}`);
   } catch {
     // Ignore storage errors
   }
-  const next = loadLocalSessionIndex().filter((item) => item.id !== sessionId);
+  const next = loadLocalSessionIndex(scope).filter((item) => item.id !== sessionId);
   try {
-    localStorage.setItem(LOCAL_SESSION_INDEX_KEY, JSON.stringify(next));
+    localStorage.setItem(`${LOCAL_STORAGE_PREFIX}${scope}_sessions_index`, JSON.stringify(next));
   } catch {
     // Ignore storage errors
   }
   return next;
 }
 
-export function loadLocalEntries(sessionId: string): AttendanceEntry[] {
+export function loadLocalEntries(sessionId: string, scopeUid?: string | null): AttendanceEntry[] {
   try {
-    const raw = localStorage.getItem(`${LOCAL_ENTRIES_PREFIX}${sessionId}`);
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_entries_${sessionId}`);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? (parsed as AttendanceEntry[]) : [];
   } catch {
@@ -247,17 +279,26 @@ export function loadLocalEntries(sessionId: string): AttendanceEntry[] {
   }
 }
 
-export function saveLocalEntries(sessionId: string, entries: AttendanceEntry[]): void {
+export function saveLocalEntries(
+  sessionId: string,
+  entries: AttendanceEntry[],
+  scopeUid?: string | null
+): void {
   try {
-    localStorage.setItem(`${LOCAL_ENTRIES_PREFIX}${sessionId}`, JSON.stringify(entries));
+    const scope = normalizeScope(scopeUid);
+    localStorage.setItem(
+      `${LOCAL_STORAGE_PREFIX}${scope}_entries_${sessionId}`,
+      JSON.stringify(entries)
+    );
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadLocalPhotos(sessionId: string): AppendixPhoto[] {
+export function loadLocalPhotos(sessionId: string, scopeUid?: string | null): AppendixPhoto[] {
   try {
-    const raw = localStorage.getItem(`${LOCAL_PHOTOS_PREFIX}${sessionId}`);
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_photos_${sessionId}`);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? (parsed as AppendixPhoto[]) : [];
   } catch {
@@ -265,9 +306,17 @@ export function loadLocalPhotos(sessionId: string): AppendixPhoto[] {
   }
 }
 
-export function saveLocalPhotos(sessionId: string, photos: AppendixPhoto[]): void {
+export function saveLocalPhotos(
+  sessionId: string,
+  photos: AppendixPhoto[],
+  scopeUid?: string | null
+): void {
   try {
-    localStorage.setItem(`${LOCAL_PHOTOS_PREFIX}${sessionId}`, JSON.stringify(photos));
+    const scope = normalizeScope(scopeUid);
+    localStorage.setItem(
+      `${LOCAL_STORAGE_PREFIX}${scope}_photos_${sessionId}`,
+      JSON.stringify(photos)
+    );
   } catch {
     // Ignore storage quota errors
   }
@@ -371,17 +420,40 @@ export async function fetchPublicCloudSession(
   }
 }
 
+export type EnsureCloudSessionResult =
+  | { status: 'ok'; meta: SessionMeta }
+  | { status: 'foreign_owner'; ownerId: string };
+
 export async function ensureCloudSession(
   sessionId: string,
   user: User,
   seedMeta: SessionMeta
-): Promise<SessionMeta> {
+): Promise<EnsureCloudSessionResult> {
   const path = `sessions/${sessionId}`;
   const docRef = doc(db, 'sessions', sessionId);
   try {
-    const snap = await getDoc(docRef);
+    let snap;
+    try {
+      snap = await getDoc(docRef);
+    } catch (readErr) {
+      const code = (readErr as { code?: string } | null)?.code || '';
+      const msg = readErr instanceof Error ? readErr.message : String(readErr);
+      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        return { status: 'foreign_owner', ownerId: 'other' };
+      }
+      throw readErr;
+    }
+
     if (snap.exists()) {
-      return mapCloudSessionData(snap.id, snap.data() as Record<string, unknown>, user.uid);
+      const data = snap.data() as Record<string, unknown>;
+      const existingOwner = String(data.ownerId || '');
+      if (existingOwner && existingOwner !== user.uid) {
+        return { status: 'foreign_owner', ownerId: existingOwner };
+      }
+      return {
+        status: 'ok',
+        meta: mapCloudSessionData(snap.id, data, user.uid),
+      };
     }
 
     const sanitized = sanitizeSessionMetaForSave(seedMeta);
@@ -419,7 +491,7 @@ export async function ensureCloudSession(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return { ...sanitized, ownerId: user.uid };
+    return { status: 'ok', meta: { ...sanitized, ownerId: user.uid } };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -775,7 +847,7 @@ export function subscribeCloudSession(
   sessionId: string,
   user: User,
   sessionOwnerId: string,
-  isAdminUser: boolean,
+  _isAdminUser: boolean,
   callbacks: {
     onMeta: (meta: SessionMeta) => void;
     onEntries: (entries: AttendanceEntry[]) => void;
@@ -783,7 +855,7 @@ export function subscribeCloudSession(
     onError: (err: unknown) => void;
   }
 ): Unsubscribe {
-  const isOwner = isAdminUser || user.uid === sessionOwnerId || user.email === ADMIN_EMAIL;
+  const isOwner = user.uid === sessionOwnerId;
   const metaPath = `sessions/${sessionId}`;
   let currentPublicCheckIn = true;
   let currentAllowParticipantViewList = true;

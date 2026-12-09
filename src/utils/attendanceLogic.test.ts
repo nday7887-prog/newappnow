@@ -163,7 +163,7 @@ test('validateAttendanceInput rejects empty fields and oversized values', () => 
   );
 });
 
-test('canViewFullOrganizerWorkspace restricts participants while allowing admin and organizer', () => {
+test('canViewFullOrganizerWorkspace enforces admin login and strict per-admin isolation', () => {
   // Participant who entered via QR link (not signed in) -> restricted
   assert.equal(
     canViewFullOrganizerWorkspace({
@@ -176,7 +176,7 @@ test('canViewFullOrganizerWorkspace restricts participants while allowing admin 
     false
   );
 
-  // Different signed-in user viewing someone else's session -> restricted
+  // Different signed-in admin viewing someone else's session -> restricted (strict multi-tenant isolation)
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: true,
@@ -188,7 +188,7 @@ test('canViewFullOrganizerWorkspace restricts participants while allowing admin 
     false
   );
 
-  // Admin account -> full access even if entered via participant link
+  // Another email (even former global admin email) cannot cross into another admin's room
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: true,
@@ -197,22 +197,22 @@ test('canViewFullOrganizerWorkspace restricts participants while allowing admin 
       sessionOwnerId: 'owner_uid',
       enteredViaParticipantLink: true,
     }),
-    true
+    false
   );
 
-  // Organizer (session owner) -> full access even if testing their own QR link
+  // Signed-in verified admin viewing their own room -> full access
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: true,
       userUid: 'owner_uid',
       userEmail: 'org@example.com',
       sessionOwnerId: 'owner_uid',
-      enteredViaParticipantLink: true,
+      enteredViaParticipantLink: false,
     }),
     true
   );
 
-  // Fresh local organizer workspace (not entered via participant link) -> full access
+  // Unauthenticated browser opening main app -> must sign in as admin first (no local bypass)
   assert.equal(
     canViewFullOrganizerWorkspace({
       isSignedInVerified: false,
@@ -221,7 +221,7 @@ test('canViewFullOrganizerWorkspace restricts participants while allowing admin 
       sessionOwnerId: 'local',
       enteredViaParticipantLink: false,
     }),
-    true
+    false
   );
 });
 

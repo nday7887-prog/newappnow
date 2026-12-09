@@ -69,3 +69,11 @@ test('Rules enforce strict key checks and blueprint limits synchronously', () =>
   assert.match(rulesContent, /isOptionalBool\(data,\s*'allowParticipantViewList'\)/);
   assert.match(rulesContent, /allowParticipantViewList\s*==\s*true/);
 });
+
+test('Rules strictly isolate sessions, entries, and photos per admin UID with no cross-tenant override', () => {
+  assert.doesNotMatch(rulesContent, /function\s+isAdmin\s*\(/);
+  assert.doesNotMatch(rulesContent, /nday7887@gmail\.com/);
+  assert.match(rulesContent, /existing\(\)\.ownerId\s*==\s*request\.auth\.uid/);
+  assert.match(rulesContent, /resource\.data\.ownerId\s*==\s*request\.auth\.uid/);
+  assert.match(rulesContent, /existing\(\)\.sessionOwnerId\s*==\s*request\.auth\.uid/);
+});
