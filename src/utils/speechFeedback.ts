@@ -107,6 +107,16 @@ export function saveStoredVoiceEnabled(enabled: boolean): void {
   }
 }
 
+export function resolveEffectiveVoiceEnabled(params: {
+  allowVoiceFeedback: boolean;
+  lockVoiceOn?: boolean;
+  preferredEnabled?: boolean;
+}): boolean {
+  if (!params.allowVoiceFeedback) return false;
+  if (params.lockVoiceOn) return true;
+  return params.preferredEnabled ?? true;
+}
+
 function getOrCreateAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   try {

@@ -476,6 +476,9 @@ export const UI_COPY = {
     voiceLabel: 'សំឡេងប្រកាស',
     voiceOn: 'បើកសំឡេង',
     voiceOff: 'បិទសំឡេង',
+    voiceAutoLocked: 'បើកសំឡេងស្វ័យប្រវត្តិ',
+    voiceAutoLockedTitle:
+      'មុខងារសំឡេងត្រូវបានបើកដោយស្វ័យប្រវត្តិសម្រាប់អ្នកចុះឈ្មោះ (មិនអាចបិទបានទេ)',
     voiceSuccessMessage: 'បានចុះឈ្មោះដោយជោគជ័យ',
     replayVoiceBtn: 'ស្តាប់សំឡេងប្រកាស',
     adminVoiceOnlyBadge: 'សំឡេងប្រកាស (Admin)',
@@ -885,6 +888,9 @@ export const UI_COPY = {
     voiceLabel: 'Voice Alert',
     voiceOn: 'Sound On',
     voiceOff: 'Sound Off',
+    voiceAutoLocked: 'Auto Voice On',
+    voiceAutoLockedTitle:
+      'Voice confirmation is automatically enabled for registrants and cannot be turned off',
     voiceSuccessMessage: 'Checked in successfully',
     replayVoiceBtn: 'Play Voice Confirmation',
     adminVoiceOnlyBadge: 'Voice Alert (Admin)',

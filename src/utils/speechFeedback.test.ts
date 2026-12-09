@@ -4,6 +4,7 @@ import {
   getEmbeddedVoiceBase64,
   getVoiceAnnouncementConfig,
   getVoiceClipUrl,
+  resolveEffectiveVoiceEnabled,
   selectPreferredVoice,
 } from './speechFeedback';
 
@@ -48,4 +49,31 @@ test('selectPreferredVoice picks exact or language-prefix voice accurately', () 
     'Android Khmer'
   );
   assert.equal(selectPreferredVoice([{ lang: 'ja-JP', name: 'Japanese' }], 'km'), null);
+});
+
+test('resolveEffectiveVoiceEnabled locks voice ON for registrants and prevents turning off', () => {
+  assert.equal(
+    resolveEffectiveVoiceEnabled({
+      allowVoiceFeedback: true,
+      lockVoiceOn: true,
+      preferredEnabled: false,
+    }),
+    true
+  );
+  assert.equal(
+    resolveEffectiveVoiceEnabled({
+      allowVoiceFeedback: true,
+      lockVoiceOn: false,
+      preferredEnabled: false,
+    }),
+    false
+  );
+  assert.equal(
+    resolveEffectiveVoiceEnabled({
+      allowVoiceFeedback: false,
+      lockVoiceOn: true,
+      preferredEnabled: true,
+    }),
+    false
+  );
 });

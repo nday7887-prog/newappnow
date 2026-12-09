@@ -1615,7 +1615,8 @@ function AttendanceAppContent() {
               <AttendanceForm
                 isParticipantMode
                 isCloudConnected={isCloudConnected}
-                allowVoiceFeedback={false}
+                allowVoiceFeedback
+                lockVoiceOn
                 language={language}
                 onSubmitEntry={handleSubmitEntry}
                 onNotify={showToast}

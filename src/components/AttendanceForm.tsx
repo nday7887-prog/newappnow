@@ -8,6 +8,7 @@ import {
   getStoredVoiceEnabled,
   prepareAudioFeedback,
   primeSpeechVoices,
+  resolveEffectiveVoiceEnabled,
   saveStoredVoiceEnabled,
 } from '../utils/speechFeedback';
 import { RoleSelectorInput } from './RoleSelectorInput';
@@ -17,6 +18,7 @@ interface AttendanceFormProps {
   isParticipantMode: boolean;
   isCloudConnected: boolean;
   allowVoiceFeedback?: boolean;
+  lockVoiceOn?: boolean;
   voiceEnabledExternal?: boolean;
   onToggleVoiceExternal?: (next: boolean) => void;
   language?: AppLanguage;
@@ -37,6 +39,7 @@ export function AttendanceForm({
   isParticipantMode,
   isCloudConnected,
   allowVoiceFeedback = false,
+  lockVoiceOn = false,
   voiceEnabledExternal,
   onToggleVoiceExternal,
   language = 'km',
@@ -54,8 +57,12 @@ export function AttendanceForm({
   const [internalVoiceEnabled, setInternalVoiceEnabled] = useState<boolean>(() =>
     getStoredVoiceEnabled()
   );
-  const voiceEnabled =
-    typeof voiceEnabledExternal === 'boolean' ? voiceEnabledExternal : internalVoiceEnabled;
+  const voiceEnabled = resolveEffectiveVoiceEnabled({
+    allowVoiceFeedback,
+    lockVoiceOn,
+    preferredEnabled:
+      typeof voiceEnabledExternal === 'boolean' ? voiceEnabledExternal : internalVoiceEnabled,
+  });
   const [submittedRecord, setSubmittedRecord] = useState<{
     fullName: string;
     gender: Gender;
@@ -66,13 +73,20 @@ export function AttendanceForm({
   const t = UI_COPY[language];
 
   useEffect(() => {
-    if (allowVoiceFeedback) {
-      primeSpeechVoices(language);
-    }
-  }, [allowVoiceFeedback, language]);
+    if (!allowVoiceFeedback || !voiceEnabled) return;
+    primeSpeechVoices(language);
+    const unlockOnce = () => {
+      prepareAudioFeedback(language);
+      window.removeEventListener('pointerdown', unlockOnce, true);
+    };
+    window.addEventListener('pointerdown', unlockOnce, true);
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce, true);
+    };
+  }, [allowVoiceFeedback, voiceEnabled, language]);
 
   const handleToggleVoice = () => {
-    if (!allowVoiceFeedback) return;
+    if (!allowVoiceFeedback || lockVoiceOn) return;
     const next = !voiceEnabled;
     setInternalVoiceEnabled(next);
     if (onToggleVoiceExternal) {
@@ -191,33 +205,43 @@ export function AttendanceForm({
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <UserPlus className="w-5 h-5 text-indigo-600 shrink-0" />
-          <h2 className="text-base font-semibold text-slate-900 truncate">{t.formHeading}</h2>
+          <h2 className="text-base font-semibold text-slate-900">{t.formHeading}</h2>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {allowVoiceFeedback && (
-            <button
-              type="button"
-              onClick={handleToggleVoice}
-              data-testid="voice-feedback-toggle"
-              aria-pressed={voiceEnabled}
-              title={voiceEnabled ? t.voiceOn : t.voiceOff}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                voiceEnabled
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'
-              }`}
-            >
-              {voiceEnabled ? (
+          {allowVoiceFeedback &&
+            (lockVoiceOn ? (
+              <span
+                data-testid="participant-voice-locked-indicator"
+                title={t.voiceAutoLockedTitle}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium whitespace-nowrap"
+              >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{voiceEnabled ? t.voiceOn : t.voiceOff}</span>
-            </button>
-          )}
+                <span>{t.voiceAutoLocked}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleToggleVoice}
+                data-testid="voice-feedback-toggle"
+                aria-pressed={voiceEnabled}
+                title={voiceEnabled ? t.voiceOn : t.voiceOff}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  voiceEnabled
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                {voiceEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{voiceEnabled ? t.voiceOn : t.voiceOff}</span>
+              </button>
+            ))}
           <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
             {isParticipantMode
               ? isCloudConnected
