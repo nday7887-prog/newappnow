@@ -19,7 +19,109 @@ const activeUtterances = new Set<SpeechSynthesisUtterance>();
 const activeBufferSources = new Set<AudioBufferSourceNode>();
 const decodedAudioBuffers: Partial<Record<AppLanguage, AudioBuffer>> = {};
 const decodedBufferPromises: Partial<Record<AppLanguage, Promise<AudioBuffer | null>>> = {};
+const decodedCountBuffers = new Map<string, AudioBuffer>();
+const decodedCountPromises = new Map<string, Promise<AudioBuffer | null>>();
 let voicesPrimed = false;
+
+export function getCountAudioClipUrl(clipKey: string): string {
+  const metaEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: { BASE_URL?: string } }).env
+      : undefined;
+  const rawBase = metaEnv?.BASE_URL || './';
+  const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  return `${normalizedBase}audio/count/${clipKey}.mp3`;
+}
+
+export function getAdminCountAnnouncementConfig(
+  count: number,
+  language: AppLanguage
+): VoiceAnnouncementConfig {
+  const safeCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  if (language === 'en') {
+    const noun = safeCount === 1 ? 'participant' : 'participants';
+    return {
+      text: `Total registered ${safeCount} ${noun}`,
+      langTag: 'en-US',
+      rate: 0.96,
+    };
+  }
+  return {
+    text: `បានចុះឈ្មោះចំនួន ${safeCount} នាក់`,
+    langTag: 'km-KH',
+    rate: 0.95,
+  };
+}
+
+function decomposeNumberClipsKm(n: number): string[] {
+  if (n <= 0) return ['km_0'];
+  const clips: string[] = [];
+  let rem = n;
+  if (rem >= 1000) {
+    const thousands = Math.floor(rem / 1000);
+    if (thousands > 0 && thousands <= 9) {
+      clips.push(`km_${thousands}`, 'km_1000');
+    } else if (thousands >= 10) {
+      clips.push(...decomposeNumberClipsKm(thousands), 'km_1000');
+    }
+    rem %= 1000;
+  }
+  if (rem >= 100) {
+    const hundreds = Math.floor(rem / 100);
+    clips.push(`km_${hundreds}`, 'km_100');
+    rem %= 100;
+  }
+  if (rem >= 10) {
+    const tens = Math.floor(rem / 10) * 10;
+    clips.push(`km_${tens}`);
+    rem %= 10;
+  }
+  if (rem > 0) {
+    clips.push(`km_${rem}`);
+  }
+  return clips;
+}
+
+function decomposeNumberClipsEn(n: number): string[] {
+  if (n <= 0) return ['en_0'];
+  const clips: string[] = [];
+  let rem = n;
+  if (rem >= 1000) {
+    const thousands = Math.floor(rem / 1000);
+    if (thousands > 0 && thousands <= 19) {
+      clips.push(`en_${thousands}`, 'en_1000');
+    } else {
+      clips.push(...decomposeNumberClipsEn(thousands), 'en_1000');
+    }
+    rem %= 1000;
+  }
+  if (rem >= 100) {
+    const hundreds = Math.floor(rem / 100);
+    clips.push(`en_${hundreds}`, 'en_100');
+    rem %= 100;
+  }
+  if (rem >= 20) {
+    const tens = Math.floor(rem / 10) * 10;
+    clips.push(`en_${tens}`);
+    rem %= 10;
+  } else if (rem > 0) {
+    clips.push(`en_${rem}`);
+    rem = 0;
+  }
+  if (rem > 0) {
+    clips.push(`en_${rem}`);
+  }
+  return clips;
+}
+
+export function buildCountAudioClipKeys(count: number, language: AppLanguage): string[] {
+  const safeCount = Math.max(0, Math.min(9999, Math.floor(Number.isFinite(count) ? count : 0)));
+  if (language === 'en') {
+    const suffix = safeCount === 1 ? 'en_suffix_one' : 'en_suffix_many';
+    return ['en_prefix', ...decomposeNumberClipsEn(safeCount), suffix];
+  }
+  return ['km_prefix', ...decomposeNumberClipsKm(safeCount), 'km_suffix'];
+}
 
 export function getVoiceAnnouncementConfig(language: AppLanguage): VoiceAnnouncementConfig {
   if (language === 'en') {
@@ -184,12 +286,67 @@ function getDecodedVoiceBuffer(
   return promise;
 }
 
+function getDecodedCountClipBuffer(
+  clipKey: string,
+  ctx: AudioContext
+): Promise<AudioBuffer | null> {
+  const cached = decodedCountBuffers.get(clipKey);
+  if (cached) return Promise.resolve(cached);
+
+  const inFlight = decodedCountPromises.get(clipKey);
+  if (inFlight) return inFlight;
+
+  const url = getCountAudioClipUrl(clipKey);
+  if (typeof fetch !== 'function' || typeof ctx.decodeAudioData !== 'function') {
+    return Promise.resolve(null);
+  }
+
+  const promise = fetch(url)
+    .then((res) => {
+      if (!res.ok) return null;
+      return res.arrayBuffer();
+    })
+    .then((bytes) => {
+      if (!bytes) return null;
+      return decodeAudioBufferCompat(ctx, bytes);
+    })
+    .then((decoded) => {
+      if (decoded) {
+        decodedCountBuffers.set(clipKey, decoded);
+      } else {
+        decodedCountPromises.delete(clipKey);
+      }
+      return decoded;
+    })
+    .catch(() => {
+      decodedCountPromises.delete(clipKey);
+      return null;
+    });
+
+  decodedCountPromises.set(clipKey, promise);
+  return promise;
+}
+
+export function primeCountVoiceClips(language: AppLanguage): void {
+  if (typeof window === 'undefined') return;
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) return;
+  const baseKeys =
+    language === 'en'
+      ? ['en_prefix', 'en_suffix_one', 'en_suffix_many']
+      : ['km_prefix', 'km_suffix'];
+  baseKeys.forEach((key) => {
+    void getDecodedCountClipBuffer(key, ctx);
+  });
+}
+
 export function primeSpeechVoices(language?: AppLanguage): void {
   if (typeof window === 'undefined') return;
   const ctx = getOrCreateAudioContext();
   if (ctx) {
     void getDecodedVoiceBuffer(language || 'km', ctx);
     void getDecodedVoiceBuffer(language === 'en' ? 'km' : 'en', ctx);
+    primeCountVoiceClips(language || 'km');
   }
 
   if (voicesPrimed) return;
@@ -480,5 +637,108 @@ export function announceRegistrationSuccess(language: AppLanguage): void {
     if (playedHtml) return;
 
     speakUtteranceWithFallback(language, true);
+  })();
+}
+
+function speakCustomUtterance(config: VoiceAnnouncementConfig, fallbackText?: string): void {
+  if (typeof window === 'undefined') return;
+  if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+    return;
+  }
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.paused) {
+      synth.resume();
+    }
+    const language: AppLanguage = config.langTag.startsWith('en') ? 'en' : 'km';
+    const preferredVoice = selectPreferredVoice(synth.getVoices(), language);
+    if (!preferredVoice && language === 'km' && fallbackText) {
+      const fallbackUtterance = new SpeechSynthesisUtterance(fallbackText);
+      fallbackUtterance.lang = 'en-US';
+      fallbackUtterance.rate = 0.96;
+      fallbackUtterance.volume = 1;
+      const enVoice = selectPreferredVoice(synth.getVoices(), 'en');
+      if (enVoice) fallbackUtterance.voice = enVoice;
+      synth.cancel();
+      synth.speak(fallbackUtterance);
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(config.text);
+    utterance.lang = config.langTag;
+    utterance.rate = config.rate;
+    utterance.volume = 1;
+    if (preferredVoice) utterance.voice = preferredVoice;
+    activeUtterances.add(utterance);
+    utterance.onend = () => activeUtterances.delete(utterance);
+    utterance.onerror = () => activeUtterances.delete(utterance);
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+      window.setTimeout(() => synth.speak(utterance), 60);
+    } else {
+      synth.speak(utterance);
+    }
+  } catch {
+    // Ignore speech synthesis errors
+  }
+}
+
+/**
+ * Announces the current total registered participant count for Admin accounts:
+ * Khmer: "បានចុះឈ្មោះចំនួន [N] នាក់"
+ * English: "Total registered [N] participant(s)"
+ */
+export function announceRegisteredCount(count: number, language: AppLanguage): void {
+  const safeCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  const clipKeys = buildCountAudioClipKeys(safeCount, language);
+
+  void (async () => {
+    const ctx = getOrCreateAudioContext();
+    let voiceStartTime = 0;
+
+    if (ctx) {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        voiceStartTime = scheduleChimeOnContext(ctx);
+      } catch {
+        // Ignore chime error
+      }
+
+      const buffers = await Promise.all(
+        clipKeys.map((key) => getDecodedCountClipBuffer(key, ctx))
+      );
+
+      if (buffers.every((b): b is AudioBuffer => b !== null) && buffers.length > 0) {
+        const output = getOutputStage(ctx);
+        let cursorTime = Math.max(ctx.currentTime + 0.02, voiceStartTime);
+        for (const buffer of buffers) {
+          try {
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            const gain = ctx.createGain();
+            gain.gain.value = 1.65;
+            source.connect(gain);
+            gain.connect(output);
+            activeBufferSources.add(source);
+            source.onended = () => {
+              activeBufferSources.delete(source);
+            };
+            source.start(cursorTime);
+            // Small natural breathing gap between words
+            cursorTime += buffer.duration + 0.035;
+          } catch {
+            // Skip failed node
+          }
+        }
+        return;
+      }
+    }
+
+    // Fallback to speechSynthesis if count audio files cannot be decoded (e.g., offline before cache)
+    const kmConfig = getAdminCountAnnouncementConfig(safeCount, language);
+    const enConfig = getAdminCountAnnouncementConfig(safeCount, 'en');
+    speakCustomUtterance(kmConfig, enConfig.text);
   })();
 }

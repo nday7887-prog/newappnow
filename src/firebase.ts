@@ -8,12 +8,19 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { classifyGoogleAuthError, type GoogleAuthErrorKind } from './utils/authHelpers';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -69,13 +76,35 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
-  try {
+  const probe = async () => {
     await getDocFromServer(doc(db, 'test', 'connection'));
+  };
+
+  try {
+    await probe();
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration (client is offline).');
-      return false;
+    const code = (error as { code?: string } | null)?.code;
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    const isTransientOffline =
+      code === 'unavailable' ||
+      msg.includes('the client is offline') ||
+      msg.includes('could not reach cloud firestore');
+
+    if (isTransientOffline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await probe();
+        return true;
+      } catch (retryError) {
+        const retryMsg =
+          retryError instanceof Error ? retryError.message.toLowerCase() : String(retryError).toLowerCase();
+        if (retryMsg.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration (client is offline).');
+          return false;
+        }
+        return (retryError as { code?: string } | null)?.code !== 'unavailable';
+      }
     }
     // Any server response (including permission-denied on test/connection) confirms connectivity
     return true;

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCountAudioClipKeys,
+  getAdminCountAnnouncementConfig,
+  getCountAudioClipUrl,
   getEmbeddedVoiceBase64,
   getVoiceAnnouncementConfig,
   getVoiceClipUrl,
@@ -76,4 +79,32 @@ test('resolveEffectiveVoiceEnabled locks voice ON for registrants and prevents t
     }),
     false
   );
+});
+
+test('getAdminCountAnnouncementConfig and buildCountAudioClipKeys build accurate Khmer and English counts', () => {
+  assert.equal(getAdminCountAnnouncementConfig(18, 'km').text, 'បានចុះឈ្មោះចំនួន 18 នាក់');
+  assert.equal(getAdminCountAnnouncementConfig(1, 'en').text, 'Total registered 1 participant');
+  assert.equal(getAdminCountAnnouncementConfig(18, 'en').text, 'Total registered 18 participants');
+
+  assert.deepEqual(buildCountAudioClipKeys(0, 'km'), ['km_prefix', 'km_0', 'km_suffix']);
+  assert.deepEqual(buildCountAudioClipKeys(10, 'km'), ['km_prefix', 'km_10', 'km_suffix']);
+  assert.deepEqual(buildCountAudioClipKeys(18, 'km'), ['km_prefix', 'km_10', 'km_8', 'km_suffix']);
+  assert.deepEqual(buildCountAudioClipKeys(25, 'km'), ['km_prefix', 'km_20', 'km_5', 'km_suffix']);
+  assert.deepEqual(buildCountAudioClipKeys(124, 'km'), [
+    'km_prefix',
+    'km_1',
+    'km_100',
+    'km_20',
+    'km_4',
+    'km_suffix',
+  ]);
+  assert.deepEqual(buildCountAudioClipKeys(1, 'en'), ['en_prefix', 'en_1', 'en_suffix_one']);
+  assert.deepEqual(buildCountAudioClipKeys(18, 'en'), ['en_prefix', 'en_18', 'en_suffix_many']);
+  assert.deepEqual(buildCountAudioClipKeys(42, 'en'), [
+    'en_prefix',
+    'en_40',
+    'en_2',
+    'en_suffix_many',
+  ]);
+  assert.equal(getCountAudioClipUrl('km_prefix'), './audio/count/km_prefix.mp3');
 });

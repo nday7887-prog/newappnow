@@ -4,6 +4,7 @@ import type { AppLanguage, Gender } from '../types/attendance';
 import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
 import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import {
+  announceRegisteredCount,
   announceRegistrationSuccess,
   getStoredVoiceEnabled,
   prepareAudioFeedback,
@@ -19,6 +20,8 @@ interface AttendanceFormProps {
   isCloudConnected: boolean;
   allowVoiceFeedback?: boolean;
   lockVoiceOn?: boolean;
+  voiceAnnouncementMode?: 'success' | 'count';
+  currentCount?: number;
   voiceEnabledExternal?: boolean;
   onToggleVoiceExternal?: (next: boolean) => void;
   language?: AppLanguage;
@@ -40,6 +43,8 @@ export function AttendanceForm({
   isCloudConnected,
   allowVoiceFeedback = false,
   lockVoiceOn = false,
+  voiceAnnouncementMode = 'success',
+  currentCount = 0,
   voiceEnabledExternal,
   onToggleVoiceExternal,
   language = 'km',
@@ -96,7 +101,11 @@ export function AttendanceForm({
     saveStoredVoiceEnabled(next);
     if (next) {
       prepareAudioFeedback(language);
-      announceRegistrationSuccess(language);
+      if (voiceAnnouncementMode === 'count') {
+        announceRegisteredCount(currentCount, language);
+      } else {
+        announceRegistrationSuccess(language);
+      }
     }
   };
 
@@ -148,7 +157,11 @@ export function AttendanceForm({
         sigPadRef.current?.clear();
         onNotify(t.entrySavedSuccess, 'success');
         if (allowVoiceFeedback && voiceEnabled) {
-          announceRegistrationSuccess(language);
+          if (voiceAnnouncementMode === 'count') {
+            announceRegisteredCount(currentCount + 1, language);
+          } else {
+            announceRegistrationSuccess(language);
+          }
         }
 
         if (isParticipantMode) {
@@ -227,7 +240,13 @@ export function AttendanceForm({
                 onClick={handleToggleVoice}
                 data-testid="voice-feedback-toggle"
                 aria-pressed={voiceEnabled}
-                title={voiceEnabled ? t.voiceOn : t.voiceOff}
+                title={
+                  voiceEnabled
+                    ? voiceAnnouncementMode === 'count'
+                      ? t.voiceAdminCountLabel(currentCount)
+                      : t.voiceOn
+                    : t.voiceOff
+                }
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
                   voiceEnabled
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'

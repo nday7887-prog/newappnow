@@ -101,7 +101,7 @@ import {
 import { exportAttendanceToExcel, exportAttendanceToWord } from './utils/exporters';
 import { getStoredLanguage, saveStoredLanguage, UI_COPY } from './utils/i18n';
 import {
-  announceRegistrationSuccess,
+  announceRegisteredCount,
   getStoredVoiceEnabled,
   prepareAudioFeedback,
   primeSpeechVoices,
@@ -247,6 +247,8 @@ function AttendanceAppContent() {
   });
   const adminVoiceEnabledRef = useRef<boolean>(adminVoiceEnabled);
   adminVoiceEnabledRef.current = adminVoiceEnabled;
+  const entriesCountRef = useRef<number>(entries.length);
+  entriesCountRef.current = entries.length;
   const languageRef = useRef<AppLanguage>(language);
   languageRef.current = language;
 
@@ -380,7 +382,7 @@ function AttendanceAppContent() {
       saveStoredVoiceEnabled(next);
       if (next && !isParticipantMode && canViewFullDashboard) {
         prepareAudioFeedback(language);
-        announceRegistrationSuccess(language);
+        announceRegisteredCount(entriesCountRef.current, language);
       }
     },
     [isParticipantMode, canViewFullDashboard, language]
@@ -632,7 +634,7 @@ function AttendanceAppContent() {
                 !isParticipantMode &&
                 adminVoiceEnabledRef.current
               ) {
-                announceRegistrationSuccess(languageRef.current);
+                announceRegisteredCount(list.length, languageRef.current);
               }
             }
             setEntries(list);
@@ -2263,6 +2265,8 @@ function AttendanceAppContent() {
                   isParticipantMode={false}
                   isCloudConnected={isCloudConnected}
                   allowVoiceFeedback
+                  voiceAnnouncementMode="count"
+                  currentCount={entries.length}
                   voiceEnabledExternal={adminVoiceEnabled}
                   onToggleVoiceExternal={handleToggleAdminVoice}
                   language={language}

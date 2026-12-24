@@ -157,7 +157,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'sessionId', 'sessionOwnerId', 'isPublicCheckIn', 'allowParticipantViewList',
-          'fullName', 'gender', 'role', 'createdAt', 'updatedAt'
+          'fullName', 'gender', 'role', 'signature', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.sessionId) && data.sessionId == sessionId
         && isValidId(data.sessionOwnerId)
@@ -166,6 +166,7 @@ service cloud.firestore {
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
         && data.gender is string && (data.gender == 'ប្រុស' || data.gender == 'ស្រី')
         && data.role is string && data.role.size() >= 1 && data.role.size() <= 120
+        && isOptionalString(data, 'signature', 150000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -356,7 +357,7 @@ service cloud.firestore {
         );
       }
 
-      // Public Non-PII Attendance Roster Projection (no phone, no signature)
+      // Public Attendance Roster Projection (no phone PII; optional signature shown to guests)
       match /publicEntries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && (
           existing().allowParticipantViewList == true ||
@@ -414,7 +415,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'gender', 'role', 'isPublicCheckIn', 'allowParticipantViewList', 'updatedAt'
+            'fullName', 'gender', 'role', 'signature', 'isPublicCheckIn', 'allowParticipantViewList', 'updatedAt'
           ]);
 
         allow delete: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && existing().sessionOwnerId == request.auth.uid;

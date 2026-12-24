@@ -102,8 +102,8 @@ export function AttendanceTable({
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">{t.tableTitle}</h2>
-            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+            <h2 className="text-base sm:text-lg font-bold text-slate-950 font-battambang">{t.tableTitle}</h2>
+            <p className="text-xs sm:text-sm text-slate-700 font-medium mt-0.5 tabular-nums font-battambang">
               {t.showingPrefix} {filtered.length} {t.showingMiddle} {stats.total} {t.showingSuffix}
               {roleFilter && (
                 <>
@@ -223,29 +223,29 @@ export function AttendanceTable({
         ) : (
           <>
             {/* Mobile Clean Card List (< 768px) */}
-            <div className="md:hidden divide-y divide-slate-100">
+            <div className="md:hidden divide-y divide-slate-200">
               {filtered.map((item, idx) => (
-                <div key={item.id} className="p-4 space-y-3">
+                <div key={item.id} className="p-4 space-y-2.5 bg-white">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                        <span className="text-xs font-mono text-slate-400 tabular-nums">
+                    <div className="min-w-0 font-battambang">
+                      <div className="flex items-baseline gap-2 text-[15px] font-bold text-slate-950 leading-snug">
+                        <span className="text-sm font-semibold text-slate-600 tabular-nums shrink-0">
                           {idx + 1}.
                         </span>
                         <span className="truncate">{item.fullName}</span>
                         <span
-                          className={`text-xs font-medium shrink-0 ${
+                          className={`text-xs font-bold shrink-0 ${
                             item.gender === 'ស្រី' ? 'text-rose-700' : 'text-sky-700'
                           }`}
                         >
                           · {getGenderDisplayLabel(item.gender, language)}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-600 mt-1">
+                      <p className="text-sm font-medium text-slate-800 mt-1 pl-6 leading-snug">
                         {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </p>
                       {!readOnly && (
-                        <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
+                        <p className="text-xs font-mono font-medium text-slate-700 mt-0.5 pl-6 tabular-nums">
                           {item.phone}
                         </p>
                       )}
@@ -271,13 +271,15 @@ export function AttendanceTable({
                       </div>
                     )}
                   </div>
-                  {!readOnly && item.signature && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex items-center justify-between">
-                      <span className="text-xs text-slate-500">{t.signatureShort}</span>
+                  {item.signature && (
+                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-3 ml-6">
+                      <span className="text-xs font-semibold text-slate-700 font-battambang shrink-0">
+                        {t.signatureShort}
+                      </span>
                       <img
                         src={item.signature}
                         alt={`${t.signatureShort} ${item.fullName}`}
-                        className="h-10 w-auto max-w-[140px] object-contain bg-white rounded border border-slate-200 px-1"
+                        className="h-11 w-auto max-w-[160px] object-contain bg-white rounded border border-slate-200 px-1.5 py-0.5"
                       />
                     </div>
                   )}
@@ -287,78 +289,76 @@ export function AttendanceTable({
 
             {/* Desktop Data Table (>= 768px) */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse font-battambang">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-800">
                     <th className="py-3 px-4 text-center w-12">{t.colNo}</th>
                     <th className="py-3 px-4">{t.colName}</th>
                     <th className="py-3 px-4 text-center w-20">{t.colGender}</th>
                     <th className="py-3 px-4">{t.colRole}</th>
-                    {!readOnly && (
-                      <>
-                        <th className="py-3 px-4">{t.colPhone}</th>
-                        <th className="py-3 px-4 text-center">{t.colSignature}</th>
-                        <th className="py-3 px-4 text-center w-24">{t.colActions}</th>
-                      </>
-                    )}
+                    {!readOnly && <th className="py-3 px-4">{t.colPhone}</th>}
+                    <th className="py-3 px-4 text-center w-36">{t.colSignature}</th>
+                    {!readOnly && <th className="py-3 px-4 text-center w-24">{t.colActions}</th>}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
+                <tbody className="divide-y divide-slate-200 text-sm">
                   {filtered.map((item, idx) => (
                     <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4 text-center text-slate-500 font-mono text-xs tabular-nums">
+                      <td className="py-3 px-4 text-center text-slate-700 font-semibold text-xs tabular-nums">
                         {idx + 1}
                       </td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">
+                      <td className="py-3 px-4 font-bold text-slate-950">
                         {item.fullName}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <span
-                          className={`text-xs font-medium ${
+                          className={`text-xs font-bold ${
                             item.gender === 'ស្រី' ? 'text-rose-700' : 'text-sky-700'
                           }`}
                         >
                           {getGenderDisplayLabel(item.gender, language)}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-slate-700">
+                      <td className="py-3 px-4 font-medium text-slate-900">
                         {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </td>
                       {!readOnly && (
-                        <>
-                          <td className="py-3 px-4 text-slate-700 font-mono text-xs tabular-nums">
-                            {item.phone}
-                          </td>
-                          <td className="py-2 px-4 text-center">
-                            {item.signature && (
-                              <img
-                                src={item.signature}
-                                alt={`${t.signatureShort} ${item.fullName}`}
-                                className="h-11 w-auto max-w-[110px] object-contain mx-auto bg-white rounded border border-slate-200 p-0.5"
-                              />
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => onEdit(item)}
-                                aria-label={`${t.editAriaPrefix} ${item.fullName}`}
-                                className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
-                              >
-                                <Edit3 className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteSingle(item)}
-                                aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
-                                className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </>
+                        <td className="py-3 px-4 text-slate-800 font-mono text-xs font-medium tabular-nums">
+                          {item.phone}
+                        </td>
+                      )}
+                      <td className="py-2 px-4 text-center">
+                        {item.signature ? (
+                          <img
+                            src={item.signature}
+                            alt={`${t.signatureShort} ${item.fullName}`}
+                            className="h-11 w-auto max-w-[120px] object-contain mx-auto bg-white rounded border border-slate-200 p-0.5"
+                          />
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      {!readOnly && (
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEdit(item)}
+                              aria-label={`${t.editAriaPrefix} ${item.fullName}`}
+                              className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSingle(item)}
+                              aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
+                              className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
                       )}
                     </tr>
                   ))}
@@ -379,12 +379,12 @@ export function AttendanceTable({
           <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <Briefcase className="w-4 h-4 text-indigo-600 shrink-0" />
-              <h3 id="role-summary-heading" className="text-sm font-semibold text-slate-900">
+              <h3 id="role-summary-heading" className="text-sm sm:text-base font-bold text-slate-950 font-battambang">
                 {t.roleSummaryTitle}
               </h3>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs font-medium text-slate-700 tabular-nums font-battambang">
                 {roleSummaries.length} {t.roleCountSuffix} · {t.totalFemaleSummary} {stats.female}
                 {countSuffix}
               </span>
@@ -403,9 +403,9 @@ export function AttendanceTable({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left border-collapse font-battambang">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <tr className="bg-slate-100/80 border-b border-slate-200 text-xs font-bold text-slate-800">
                   <th className="py-2.5 px-4 text-center w-12">{t.colNo}</th>
                   <th className="py-2.5 px-4">{t.colRoleAlt}</th>
                   <th className="py-2.5 px-4 text-right w-24">{t.colTotal}</th>
@@ -416,7 +416,7 @@ export function AttendanceTable({
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
+              <tbody className="divide-y divide-slate-200 text-sm">
                 {roleSummaries.map((item, idx) => {
                   const isActive = roleFilter.toLowerCase() === item.role.toLowerCase();
                   return (
@@ -426,27 +426,27 @@ export function AttendanceTable({
                         isActive ? 'bg-indigo-50/70' : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="py-2.5 px-4 text-center text-slate-500 font-mono text-xs tabular-nums">
+                      <td className="py-2.5 px-4 text-center text-slate-700 font-semibold text-xs tabular-nums">
                         {idx + 1}
                       </td>
                       <td className="py-2.5 px-4">
                         <button
                           type="button"
                           onClick={() => setRoleFilter(isActive ? '' : item.role)}
-                          className="text-left font-medium text-slate-900 hover:text-indigo-700 transition-colors"
+                          className="text-left font-semibold text-slate-950 hover:text-indigo-700 transition-colors"
                         >
                           {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 text-right font-semibold text-slate-900 tabular-nums">
+                      <td className="py-2.5 px-4 text-right font-bold text-slate-950 tabular-nums">
                         {item.total}
                         {countSuffix}
                       </td>
-                      <td className="py-2.5 px-4 text-right text-sky-700 tabular-nums">
+                      <td className="py-2.5 px-4 text-right font-semibold text-sky-700 tabular-nums">
                         {item.male}
                         {countSuffix}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-semibold text-rose-700 tabular-nums">
+                      <td className="py-2.5 px-4 text-right font-bold text-rose-700 tabular-nums">
                         {item.female}
                         {countSuffix}
                       </td>
@@ -468,7 +468,7 @@ export function AttendanceTable({
                 })}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-50 border-t border-slate-200 text-xs font-semibold text-slate-900">
+                <tr className="bg-slate-100/80 border-t border-slate-200 text-xs sm:text-sm font-bold text-slate-950">
                   <td colSpan={2} className="py-2.5 px-4">
                     {t.grandTotalRow}
                   </td>

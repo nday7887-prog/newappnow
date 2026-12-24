@@ -43,7 +43,7 @@ test('Rules enforce temporal integrity using request.time and immutable fields',
   assert.match(rulesContent, /incoming\(\)\.createdAt\s*==\s*existing\(\)\.createdAt/);
 });
 
-test('Rules enforce PII isolation without get() inside allow list and keep phone/signature out of publicEntries', () => {
+test('Rules enforce phone PII isolation without get() inside allow list and bound optional public signature', () => {
   const listBlocks = rulesContent.match(/allow list:[\s\S]*?;/g) || [];
   assert.ok(listBlocks.length >= 4, 'Expected list rules for sessions, entries, publicEntries, and photos');
   for (const block of listBlocks) {
@@ -51,9 +51,10 @@ test('Rules enforce PII isolation without get() inside allow list and keep phone
     assert.doesNotMatch(block, /\bexists\s*\(/, 'allow list must not call exists()');
     assert.match(block, /resource\.data\./, 'allow list must evaluate resource.data');
   }
-  const publicProps = Object.keys(blueprint.entities.PublicAttendanceEntry.properties);
-  assert.equal(publicProps.includes('phone'), false);
-  assert.equal(publicProps.includes('signature'), false);
+  const publicProps = blueprint.entities.PublicAttendanceEntry.properties;
+  assert.equal(Object.keys(publicProps).includes('phone'), false);
+  assert.equal(publicProps.signature.maxLength, 150000);
+  assert.match(rulesContent, /isOptionalString\(data,\s*'signature',\s*150000\)/);
 });
 
 test('Rules enforce strict key checks and blueprint limits synchronously', () => {

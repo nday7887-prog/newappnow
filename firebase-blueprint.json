@@ -261,7 +261,7 @@
     },
     "PublicAttendanceEntry": {
       "title": "PublicAttendanceEntry",
-      "description": "Non-PII public roster projection allowing QR participants to view the attendance list and role summary without exposing phone numbers or signatures.",
+      "description": "Public roster projection allowing QR participants to view the attendance list, role summary, and signatures without exposing phone numbers.",
       "type": "object",
       "properties": {
         "sessionId": {
@@ -302,6 +302,11 @@
           "description": "Participant role or occupation.",
           "minLength": 1,
           "maxLength": 120
+        },
+        "signature": {
+          "type": "string",
+          "description": "Base64 PNG data URL of the participant signature shown in the attendance list.",
+          "maxLength": 150000
         },
         "createdAt": {
           "type": "string",

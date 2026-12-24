@@ -901,6 +901,8 @@ export async function createCloudEntry(
     const fullName = entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX);
     const role = entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
 
+    const signature = entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX);
+
     batch.set(doc(db, 'sessions', sessionId, 'entries', entry.id), {
       sessionId,
       sessionOwnerId: entry.sessionOwnerId,
@@ -909,7 +911,7 @@ export async function createCloudEntry(
       gender: entry.gender,
       role,
       phone: entry.phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
-      signature: entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
+      signature,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -922,6 +924,7 @@ export async function createCloudEntry(
       fullName,
       gender: entry.gender,
       role,
+      signature,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -945,13 +948,14 @@ export async function updateCloudEntry(
     const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
     const pubSnap = await getDoc(pubRef).catch(() => null);
 
+    const signature = entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX);
     const batch = writeBatch(db);
     batch.update(doc(db, 'sessions', sessionId, 'entries', entry.id), {
       fullName,
       gender: entry.gender,
       role,
       phone: entry.phone.trim().slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
-      signature: entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
+      signature,
       updatedAt: serverTimestamp(),
     });
 
@@ -960,6 +964,7 @@ export async function updateCloudEntry(
         fullName,
         gender: entry.gender,
         role,
+        signature,
         isPublicCheckIn: Boolean(isPublicCheckIn),
         allowParticipantViewList: Boolean(allowParticipantViewList),
         updatedAt: serverTimestamp(),
@@ -973,6 +978,7 @@ export async function updateCloudEntry(
         fullName,
         gender: entry.gender,
         role,
+        signature,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1025,6 +1031,7 @@ export async function batchUpdateCloudEntriesRole(
             fullName,
             gender: entry.gender,
             role: cleanRole,
+            signature: entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1103,6 +1110,7 @@ export async function syncPublicEntriesBackfill(
     for (const entry of entries) {
       const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
       const pubSnap = await getDoc(pubRef).catch(() => null);
+      const entrySig = entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX);
       if (!pubSnap || !pubSnap.exists()) {
         batch.set(pubRef, {
           sessionId,
@@ -1112,22 +1120,28 @@ export async function syncPublicEntriesBackfill(
           fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
           gender: entry.gender,
           role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+          signature: entrySig,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         pending += 1;
       } else {
         const d = pubSnap.data();
-        if (
+        const needsFlags =
           d.allowParticipantViewList === undefined ||
           Boolean(d.isPublicCheckIn) !== Boolean(isPublicCheckIn) ||
-          Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList)
-        ) {
-          batch.update(pubRef, {
+          Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList);
+        const needsSig = !d.signature && Boolean(entrySig);
+        if (needsFlags || needsSig) {
+          const patch: Record<string, unknown> = {
             isPublicCheckIn: Boolean(isPublicCheckIn),
             allowParticipantViewList: Boolean(allowParticipantViewList),
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (needsSig) {
+            patch.signature = entrySig;
+          }
+          batch.update(pubRef, patch);
           pending += 1;
         }
       }
@@ -1164,7 +1178,7 @@ export function subscribePublicCloudEntries(
           gender: d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
           role: String(d.role || ''),
           phone: '',
-          signature: '',
+          signature: String(d.signature || ''),
           createdAtMs: timestampToMs(d.createdAt),
           updatedAtMs: timestampToMs(d.updatedAt),
         });
