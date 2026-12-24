@@ -9,6 +9,7 @@ import {
   calculateAttendanceStats,
   calculateRoleSummaries,
   canViewFullOrganizerWorkspace,
+  computeReportSectionNumbers,
   createOfficialReportTemplateDefaults,
   filterAttendanceEntries,
   filterSavedSessions,
@@ -687,4 +688,143 @@ test('reassignEntriesRole updates only selected entry IDs to target role', () =>
   assert.equal(nextEntries.find((e) => e.id === 'e3')?.role, 'គណៈគ្រប់គ្រង');
   assert.equal(nextEntries.find((e) => e.id === 'e2')?.role, 'គ្រូបង្រៀន');
 });
+
+test('computeReportSectionNumbers skips empty sections and numbers sequentially', () => {
+  const full = computeReportSectionNumbers(
+    {
+      reportObjectives: 'obj',
+      reportProcess: 'proc',
+      reportStrengths: 'good',
+      reportImprovements: 'fix',
+      reportChallenges: 'chal',
+      reportSolutions: 'sol',
+      reportSuggestions: 'sug',
+      reportNextSteps: 'next',
+      reportConclusion: 'end',
+    },
+    'km'
+  );
+  assert.equal(full.objectives, 'I');
+  assert.equal(full.composition, 'II');
+  assert.equal(full.process, 'III');
+  assert.equal(full.achievements, 'IV');
+  assert.equal(full.strengthsSub, '១');
+  assert.equal(full.improvementsSub, '២');
+  assert.equal(full.challenges, 'V');
+  assert.equal(full.solutions, 'VI');
+  assert.equal(full.suggestions, 'VII');
+  assert.equal(full.nextSteps, 'VIII');
+  assert.equal(full.conclusion, 'IX');
+
+  // When Section III (process) is empty, achievements becomes III, challenges IV, solutions V
+  const missingProcess = computeReportSectionNumbers(
+    {
+      reportObjectives: 'obj',
+      reportProcess: '   ',
+      reportStrengths: 'good',
+      reportImprovements: 'fix',
+      reportChallenges: 'chal',
+      reportSolutions: 'sol',
+      reportSuggestions: '',
+      reportNextSteps: '',
+      reportConclusion: '',
+    },
+    'km'
+  );
+  assert.equal(missingProcess.objectives, 'I');
+  assert.equal(missingProcess.composition, 'II');
+  assert.equal(missingProcess.process, null);
+  assert.equal(missingProcess.achievements, 'III');
+  assert.equal(missingProcess.challenges, 'IV');
+  assert.equal(missingProcess.solutions, 'V');
+  assert.equal(missingProcess.suggestions, null);
+  assert.equal(missingProcess.nextSteps, null);
+  assert.equal(missingProcess.conclusion, null);
+
+  // When objectives and strengths are empty, composition becomes I and improvements sub-number becomes ១ (KM) / 1 (EN)
+  const sparseKm = computeReportSectionNumbers(
+    {
+      reportObjectives: '',
+      reportProcess: '',
+      reportStrengths: '',
+      reportImprovements: 'only improve',
+      reportChallenges: '',
+      reportSolutions: '',
+      reportSuggestions: '',
+      reportNextSteps: '',
+      reportConclusion: 'done',
+    },
+    'km'
+  );
+  assert.equal(sparseKm.objectives, null);
+  assert.equal(sparseKm.composition, 'I');
+  assert.equal(sparseKm.achievements, 'II');
+  assert.equal(sparseKm.strengthsSub, null);
+  assert.equal(sparseKm.improvementsSub, '១');
+  assert.equal(sparseKm.conclusion, 'III');
+
+  const sparseEn = computeReportSectionNumbers(
+    {
+      reportObjectives: '',
+      reportProcess: '',
+      reportStrengths: '',
+      reportImprovements: 'only improve',
+      reportChallenges: '',
+      reportSolutions: '',
+      reportSuggestions: '',
+      reportNextSteps: '',
+      reportConclusion: '',
+    },
+    'en'
+  );
+  assert.equal(sparseEn.improvementsSub, '1');
+});
+
+test('Khmer report displays Khmer numerals in solar date and Word export skips empty Roman numerals', () => {
+  const customMeta = makeMeta({
+    date: 'ថ្ងៃទី24 ខែធ្នូ ឆ្នាំ2026',
+    reportObjectives: 'គោលបំណងសាកល្បង',
+    reportProcess: '',
+    reportStrengths: 'ចំណុចល្អ',
+    reportImprovements: 'ចំណុចកែលម្អ',
+    reportChallenges: 'បញ្ហាប្រឈម',
+    reportSolutions: 'ដំណោះស្រាយ',
+    reportSolarDate: 'ភ្នំពេញ, ត្រូវនឹងថ្ងៃទី24 ខែធ្នូ ឆ្នាំ2026',
+  });
+
+  const kmResolved = resolveReportViewData(customMeta, 'km');
+  assert.equal(kmResolved.date, 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦');
+  assert.equal(kmResolved.reportSolarDate, 'ភ្នំពេញ, ត្រូវនឹងថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦');
+
+  const enResolved = resolveReportViewData(
+    makeMeta({
+      date: 'December 24, 2026',
+      reportSolarDate: 'Phnom Penh, December 24, 2026',
+    }),
+    'en'
+  );
+  assert.equal(enResolved.date, 'December 24, 2026');
+  assert.equal(enResolved.reportSolarDate, 'Phnom Penh, December 24, 2026');
+
+  const kmDefaultPatch = createOfficialReportTemplateDefaults(
+    makeMeta({ date: 'ថ្ងៃទី24 ខែធ្នូ ឆ្នាំ2026' }),
+    'km'
+  );
+  assert.equal(kmDefaultPatch.reportSolarDate, '..............., ត្រូវនឹងថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦');
+
+  const html = buildWordExportHtml({
+    meta: customMeta,
+    entries: sampleEntries,
+    photos: [],
+    language: 'km',
+  });
+  assert.match(html, /I\.\s*គោលបំណង/);
+  assert.match(html, /II\.\s*សមាសភាពចូលរួម/);
+  assert.doesNotMatch(html, /ដំណើរការប្រព្រឹត្តទៅ/);
+  assert.match(html, /III\.\s*លទ្ធផលសម្រេចបាន/);
+  assert.match(html, /IV\.\s*បញ្ហាប្រឈម/);
+  assert.match(html, /V\.\s*ដំណោះស្រាយ/);
+  assert.ok(html.includes('ភ្នំពេញ, ត្រូវនឹងថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦'));
+});
+
 

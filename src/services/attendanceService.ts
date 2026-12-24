@@ -1226,7 +1226,7 @@ export function subscribeCloudSession(
   sessionOwnerId: string,
   _isAdminUser: boolean,
   callbacks: {
-    onMeta: (meta: SessionMeta) => void;
+    onMeta: (meta: SessionMeta, isLocalEcho?: boolean) => void;
     onEntries: (entries: AttendanceEntry[]) => void;
     onPhotos: (photos: AppendixPhoto[]) => void;
     onError: (err: unknown) => void;
@@ -1244,7 +1244,7 @@ export function subscribeCloudSession(
       const mapped = mapCloudSessionData(snap.id, snap.data() as Record<string, unknown>, sessionOwnerId);
       currentPublicCheckIn = mapped.isPublicCheckIn;
       currentAllowParticipantViewList = mapped.allowParticipantViewList ?? true;
-      callbacks.onMeta(mapped);
+      callbacks.onMeta(mapped, snap.metadata.hasPendingWrites);
     },
     (err) => {
       callbacks.onError(err);

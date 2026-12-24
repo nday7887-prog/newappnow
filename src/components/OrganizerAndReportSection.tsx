@@ -29,6 +29,7 @@ import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
 import { countTranslatedFields } from '../utils/reportTranslation';
 import { ReportTranslationModal } from './ReportTranslationModal';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
+import { SmoothInput, SmoothTextarea } from './SmoothField';
 
 interface OrganizerAndReportSectionProps {
   meta: SessionMeta;
@@ -152,15 +153,15 @@ export function OrganizerAndReportSection({
             <label htmlFor="organizerName" className="block text-sm font-medium text-slate-700 mb-1.5">
               {t.organizerNameLabel}
             </label>
-            <input
+            <SmoothInput
               id="organizerName"
               type="text"
               maxLength={BLUEPRINT_LIMITS.NAME_MAX}
               value={meta.organizerName}
-              onChange={(e) => onMetaChange({ organizerName: e.target.value }, false)}
-              onBlur={() => onMetaChange({}, true)}
+              onValueChange={(val) => onMetaChange({ organizerName: val }, false)}
+              onCommit={() => onMetaChange({}, true)}
               placeholder={t.organizerNamePlaceholder}
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             />
           </div>
 
@@ -168,15 +169,15 @@ export function OrganizerAndReportSection({
             <label htmlFor="organizerRole" className="block text-sm font-medium text-slate-700 mb-1.5">
               {t.organizerRoleLabel}
             </label>
-            <input
+            <SmoothInput
               id="organizerRole"
               type="text"
               maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
               value={meta.organizerRole}
-              onChange={(e) => onMetaChange({ organizerRole: e.target.value }, false)}
-              onBlur={() => onMetaChange({}, true)}
+              onValueChange={(val) => onMetaChange({ organizerRole: val }, false)}
+              onCommit={() => onMetaChange({}, true)}
               placeholder={t.organizerRolePlaceholder}
-              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
             />
           </div>
 
@@ -319,15 +320,15 @@ export function OrganizerAndReportSection({
                 <label htmlFor="reportTitle" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t.reportProgramTitleLabel}
                 </label>
-                <input
+                <SmoothInput
                   id="reportTitle"
                   type="text"
                   maxLength={BLUEPRINT_LIMITS.TITLE_MAX}
                   value={meta.reportTitle}
-                  onChange={(e) => onMetaChange({ reportTitle: e.target.value }, false)}
-                  onBlur={() => onMetaChange({}, true)}
+                  onValueChange={(val) => onMetaChange({ reportTitle: val }, false)}
+                  onCommit={() => onMetaChange({}, true)}
                   placeholder={t.reportProgramTitlePlaceholder}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
 
@@ -336,19 +337,19 @@ export function OrganizerAndReportSection({
                   <label htmlFor="institutionHeader" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.institutionHeaderLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="institutionHeader"
                     rows={3}
                     maxLength={BLUEPRINT_LIMITS.INSTITUTION_MAX}
                     value={meta.institutionHeader}
-                    onChange={(e) => onMetaChange({ institutionHeader: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ institutionHeader: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={
                       isEn
                         ? 'Ministry of Education, Youth and Sport\nGeneral Department of Education\nPrimary Education Department'
                         : 'ក្រសួងអប់រំ យុវជន និងកីឡា\nអគ្គនាយកដ្ឋានអប់រំ\nនាយកដ្ឋានបឋមសិក្សា'
                     }
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div className="space-y-3">
@@ -356,30 +357,30 @@ export function OrganizerAndReportSection({
                     <label htmlFor="reportLocation" className="block text-xs font-semibold text-slate-700 mb-1">
                       {t.reportLocationLabel}
                     </label>
-                    <input
+                    <SmoothInput
                       id="reportLocation"
                       type="text"
                       maxLength={BLUEPRINT_LIMITS.LOCATION_MAX}
                       value={meta.reportLocation}
-                      onChange={(e) => onMetaChange({ reportLocation: e.target.value }, false)}
-                      onBlur={() => onMetaChange({}, true)}
+                      onValueChange={(val) => onMetaChange({ reportLocation: val }, false)}
+                      onCommit={() => onMetaChange({}, true)}
                       placeholder={t.reportLocationPlaceholder}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                     />
                   </div>
                   <div>
                     <label htmlFor="reportReference" className="block text-xs font-semibold text-slate-700 mb-1">
                       {t.reportReferenceLabel}
                     </label>
-                    <input
+                    <SmoothInput
                       id="reportReference"
                       type="text"
                       maxLength={BLUEPRINT_LIMITS.REFERENCE_MAX}
                       value={meta.reportReference}
-                      onChange={(e) => onMetaChange({ reportReference: e.target.value }, false)}
-                      onBlur={() => onMetaChange({}, true)}
+                      onValueChange={(val) => onMetaChange({ reportReference: val }, false)}
+                      onCommit={() => onMetaChange({}, true)}
                       placeholder={t.reportReferencePlaceholder}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                     />
                   </div>
                 </div>
@@ -389,15 +390,15 @@ export function OrganizerAndReportSection({
                 <label htmlFor="reportIntro" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t.reportIntroLabel}
                 </label>
-                <textarea
+                <SmoothTextarea
                   id="reportIntro"
                   rows={2}
                   maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                   value={meta.reportIntro}
-                  onChange={(e) => onMetaChange({ reportIntro: e.target.value }, false)}
-                  onBlur={() => onMetaChange({}, true)}
+                  onValueChange={(val) => onMetaChange({ reportIntro: val }, false)}
+                  onCommit={() => onMetaChange({}, true)}
                   placeholder={t.reportIntroPlaceholder}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
 
@@ -405,15 +406,15 @@ export function OrganizerAndReportSection({
                 <label htmlFor="reportObjectives" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t.reportObjectivesLabel}
                 </label>
-                <textarea
+                <SmoothTextarea
                   id="reportObjectives"
                   rows={3}
                   maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                   value={meta.reportObjectives}
-                  onChange={(e) => onMetaChange({ reportObjectives: e.target.value }, false)}
-                  onBlur={() => onMetaChange({}, true)}
+                  onValueChange={(val) => onMetaChange({ reportObjectives: val }, false)}
+                  onCommit={() => onMetaChange({}, true)}
                   placeholder={t.reportObjectivesPlaceholder}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
 
@@ -453,15 +454,15 @@ export function OrganizerAndReportSection({
                 <label htmlFor="reportProcess" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t.reportProcessLabel}
                 </label>
-                <textarea
+                <SmoothTextarea
                   id="reportProcess"
                   rows={4}
                   maxLength={BLUEPRINT_LIMITS.PROCESS_MAX}
                   value={meta.reportProcess}
-                  onChange={(e) => onMetaChange({ reportProcess: e.target.value }, false)}
-                  onBlur={() => onMetaChange({}, true)}
+                  onValueChange={(val) => onMetaChange({ reportProcess: val }, false)}
+                  onCommit={() => onMetaChange({}, true)}
                   placeholder={t.reportProcessPlaceholder}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
             </>
@@ -474,30 +475,30 @@ export function OrganizerAndReportSection({
                   <label htmlFor="reportStrengths" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportStrengthsLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportStrengths"
                     rows={3}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportStrengths}
-                    onChange={(e) => onMetaChange({ reportStrengths: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportStrengths: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportStrengthsPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportImprovements" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportImprovementsLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportImprovements"
                     rows={3}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportImprovements}
-                    onChange={(e) => onMetaChange({ reportImprovements: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportImprovements: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportImprovementsPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
               </div>
@@ -507,30 +508,30 @@ export function OrganizerAndReportSection({
                   <label htmlFor="reportChallenges" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportChallengesLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportChallenges"
                     rows={2}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportChallenges}
-                    onChange={(e) => onMetaChange({ reportChallenges: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportChallenges: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportChallengesPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportSolutions" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportSolutionsLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportSolutions"
                     rows={2}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportSolutions}
-                    onChange={(e) => onMetaChange({ reportSolutions: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportSolutions: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportSolutionsPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
               </div>
@@ -540,30 +541,30 @@ export function OrganizerAndReportSection({
                   <label htmlFor="reportSuggestions" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportSuggestionsLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportSuggestions"
                     rows={2}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportSuggestions}
-                    onChange={(e) => onMetaChange({ reportSuggestions: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportSuggestions: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportSuggestionsPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportNextSteps" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportNextStepsLabel}
                   </label>
-                  <textarea
+                  <SmoothTextarea
                     id="reportNextSteps"
                     rows={2}
                     maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                     value={meta.reportNextSteps}
-                    onChange={(e) => onMetaChange({ reportNextSteps: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportNextSteps: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportNextStepsPlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
               </div>
@@ -572,15 +573,15 @@ export function OrganizerAndReportSection({
                 <label htmlFor="reportConclusion" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t.reportConclusionLabel}
                 </label>
-                <textarea
+                <SmoothTextarea
                   id="reportConclusion"
                   rows={3}
                   maxLength={BLUEPRINT_LIMITS.SECTION_MAX}
                   value={meta.reportConclusion}
-                  onChange={(e) => onMetaChange({ reportConclusion: e.target.value }, false)}
-                  onBlur={() => onMetaChange({}, true)}
+                  onValueChange={(val) => onMetaChange({ reportConclusion: val }, false)}
+                  onCommit={() => onMetaChange({}, true)}
                   placeholder={t.reportConclusionPlaceholder}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 />
               </div>
             </div>
@@ -593,79 +594,79 @@ export function OrganizerAndReportSection({
                   <label htmlFor="reportLunarDate" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportLunarDateLabel}
                   </label>
-                  <input
+                  <SmoothInput
                     id="reportLunarDate"
                     type="text"
                     maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
                     value={meta.reportLunarDate}
-                    onChange={(e) => onMetaChange({ reportLunarDate: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportLunarDate: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder="ថ្ងៃ............... ខែ......... ឆ្នាំមមី អដ្ឋស័ក ព.ស.២៥៧០"
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportSolarDate" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportSolarDateLabel}
                   </label>
-                  <input
+                  <SmoothInput
                     id="reportSolarDate"
                     type="text"
                     maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
                     value={meta.reportSolarDate}
-                    onChange={(e) => onMetaChange({ reportSolarDate: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportSolarDate: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={
                       isEn
                         ? 'Date: ..........................'
                         : '..............., ត្រូវនឹងថ្ងៃទី....... ខែ...... ឆ្នាំ២០២៦'
                     }
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportApprovalTitle" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportApprovalTitleLabel}
                   </label>
-                  <input
+                  <SmoothInput
                     id="reportApprovalTitle"
                     type="text"
                     maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
                     value={meta.reportApprovalTitle}
-                    onChange={(e) => onMetaChange({ reportApprovalTitle: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportApprovalTitle: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={isEn ? 'Management Committee' : 'គណៈគ្រប់គ្រងវគ្គ'}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportReporterLabel" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportReporterLabelField}
                   </label>
-                  <input
+                  <SmoothInput
                     id="reportReporterLabel"
                     type="text"
                     maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
                     value={meta.reportReporterLabel}
-                    onChange={(e) => onMetaChange({ reportReporterLabel: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportReporterLabel: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={isEn ? 'Prepared by' : 'អ្នកធ្វើរបាយការណ៍'}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
                 <div>
                   <label htmlFor="reportApprovalName" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportApprovalNameLabel}
                   </label>
-                  <input
+                  <SmoothInput
                     id="reportApprovalName"
                     type="text"
                     maxLength={BLUEPRINT_LIMITS.NAME_MAX}
                     value={meta.reportApprovalName}
-                    onChange={(e) => onMetaChange({ reportApprovalName: e.target.value }, false)}
-                    onBlur={() => onMetaChange({}, true)}
+                    onValueChange={(val) => onMetaChange({ reportApprovalName: val }, false)}
+                    onCommit={() => onMetaChange({}, true)}
                     placeholder={t.reportApprovalNamePlaceholder}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
                 </div>
               </div>
@@ -738,14 +739,14 @@ export function OrganizerAndReportSection({
                           <label htmlFor={`caption_${photo.id}`} className="sr-only">
                             {`${t.photoShortPrefix} ${idx + 1}`}
                           </label>
-                          <input
+                          <SmoothInput
                             id={`caption_${photo.id}`}
                             type="text"
                             maxLength={BLUEPRINT_LIMITS.CAPTION_MAX}
                             value={photo.caption}
-                            onChange={(e) => onUpdatePhotoCaption(photo.id, e.target.value)}
+                            onValueChange={(val) => onUpdatePhotoCaption(photo.id, val)}
                             placeholder={`${t.photoShortPrefix} ${idx + 1}`}
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-md text-sm font-battambang leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                           />
                         </div>
                       </div>

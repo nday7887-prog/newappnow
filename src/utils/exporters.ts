@@ -10,10 +10,12 @@ import {
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
+  computeReportSectionNumbers,
   getReportEnglishRolesMap,
   hasStructuredReportContent,
   resolveReportViewData,
   sanitizeExportFileName,
+  toKhmerDigits,
 } from './attendanceLogic';
 import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
 
@@ -328,41 +330,82 @@ export async function exportAttendanceToExcel(params: {
       );
     }
 
-    appendTextBlock(isEn ? 'I. Objectives' : 'I. គោលបំណង', resolved.reportObjectives);
+    const secNums = computeReportSectionNumbers(resolved, language);
+
+    if (secNums.objectives) {
+      appendTextBlock(
+        `${secNums.objectives}. ${isEn ? 'Objectives' : 'គោលបំណង'}`,
+        resolved.reportObjectives
+      );
+    }
 
     if (roleSummaries.length > 0) {
       const compLines = roleSummaries
         .map((r) =>
           isEn
             ? `− ${getLocalizedRoleLabel(r.role, language, enRolesMap)}: Total ${r.total} (Female ${r.female})`
-            : `− ${r.role} : សរុប ${r.total} នាក់ (ស្រី ${r.female} នាក់)`
+            : `− ${r.role} : សរុប ${toKhmerDigits(r.total)} នាក់ (ស្រី ${toKhmerDigits(r.female)} នាក់)`
         )
         .concat(
           isEn
             ? `Grand Total: ${stats.total} participants (Female ${stats.female})`
-            : `សរុបរួម : ${stats.total} នាក់ (ស្រី ${stats.female} នាក់)`
+            : `សរុបរួម : ${toKhmerDigits(stats.total)} នាក់ (ស្រី ${toKhmerDigits(stats.female)} នាក់)`
         )
         .join('\n');
-      appendTextBlock(isEn ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម', compLines);
+      appendTextBlock(
+        `${secNums.composition}. ${isEn ? 'Participant Composition' : 'សមាសភាពចូលរួម'}`,
+        compLines
+      );
     }
 
-    appendTextBlock(
-      isEn ? 'III. Workshop / Meeting Process' : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ',
-      resolved.reportProcess
-    );
-    appendTextBlock(isEn ? 'IV.1 Strengths' : 'IV.១ ចំណុចល្អ', resolved.reportStrengths);
-    appendTextBlock(
-      isEn ? 'IV.2 Areas for Improvement' : 'IV.២ ចំណុចកែលម្អ',
-      resolved.reportImprovements
-    );
-    appendTextBlock(
-      isEn ? 'V. Challenges / Remaining Issues' : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់',
-      resolved.reportChallenges
-    );
-    appendTextBlock(isEn ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ', resolved.reportSolutions);
-    appendTextBlock(isEn ? 'VII. Suggestions' : 'VII. សំណូមពរ', resolved.reportSuggestions);
-    appendTextBlock(isEn ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់', resolved.reportNextSteps);
-    appendTextBlock(isEn ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន', resolved.reportConclusion);
+    if (secNums.process) {
+      appendTextBlock(
+        `${secNums.process}. ${isEn ? 'Workshop / Meeting Process' : 'ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}`,
+        resolved.reportProcess
+      );
+    }
+    if (secNums.achievements && secNums.strengthsSub) {
+      appendTextBlock(
+        `${secNums.achievements}.${secNums.strengthsSub} ${isEn ? 'Strengths' : 'ចំណុចល្អ'}`,
+        resolved.reportStrengths
+      );
+    }
+    if (secNums.achievements && secNums.improvementsSub) {
+      appendTextBlock(
+        `${secNums.achievements}.${secNums.improvementsSub} ${isEn ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}`,
+        resolved.reportImprovements
+      );
+    }
+    if (secNums.challenges) {
+      appendTextBlock(
+        `${secNums.challenges}. ${isEn ? 'Challenges / Remaining Issues' : 'បញ្ហាប្រឈម/ចំណុចសេសសល់'}`,
+        resolved.reportChallenges
+      );
+    }
+    if (secNums.solutions) {
+      appendTextBlock(
+        `${secNums.solutions}. ${isEn ? 'Solutions' : 'ដំណោះស្រាយ'}`,
+        resolved.reportSolutions
+      );
+    }
+    if (secNums.suggestions) {
+      appendTextBlock(
+        `${secNums.suggestions}. ${isEn ? 'Suggestions' : 'សំណូមពរ'}`,
+        resolved.reportSuggestions
+      );
+    }
+    if (secNums.nextSteps) {
+      appendTextBlock(
+        `${secNums.nextSteps}. ${isEn ? 'Next Steps' : 'ជំហានបន្ទាប់'}`,
+        resolved.reportNextSteps
+      );
+    }
+    if (secNums.conclusion) {
+      appendTextBlock(
+        `${secNums.conclusion}. ${isEn ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}`,
+        resolved.reportConclusion
+      );
+    }
 
     if (photos.length > 0) {
       reportSheet.mergeCells(`A${rCursor}:B${rCursor}`);

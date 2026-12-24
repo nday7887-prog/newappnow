@@ -232,6 +232,12 @@ function AttendanceAppContent() {
 
   const toastTimerRef = useRef<number | null>(null);
   const cloudMetaDebounceRef = useRef<number | null>(null);
+  const localMetaDebounceRef = useRef<number | null>(null);
+  const lastLocalMetaEditAtRef = useRef<number>(0);
+  const hasPendingCloudMetaRef = useRef<boolean>(false);
+  const metaWriteSeqRef = useRef<number>(0);
+  const metaRef = useRef<SessionMeta>(meta);
+  metaRef.current = meta;
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const activeAuthUidRef = useRef<string | null>(null);
   const knownRemoteSessionRef = useRef<{ sessionId: string; ids: Set<string>; initialized: boolean }>({
@@ -411,7 +417,13 @@ function AttendanceAppContent() {
       if (msg.type === 'entries' && Array.isArray(msg.entries)) {
         setEntries(msg.entries);
       } else if (msg.type === 'meta' && msg.meta) {
-        setMeta(msg.meta);
+        if (
+          !hasPendingCloudMetaRef.current &&
+          Date.now() - lastLocalMetaEditAtRef.current >= 1500
+        ) {
+          metaRef.current = msg.meta;
+          setMeta(msg.meta);
+        }
       } else if (msg.type === 'photos' && Array.isArray(msg.photos)) {
         setPhotos(msg.photos);
       }
@@ -585,7 +597,19 @@ function AttendanceAppContent() {
         setLoadingSession(false);
 
         unsubSession = subscribeCloudSession(sessionId, user, cloudMeta.ownerId, isAdminUser, {
-          onMeta: (m) => {
+          onMeta: (m, isLocalEcho) => {
+            if (
+              isLocalEcho ||
+              hasPendingCloudMetaRef.current ||
+              Date.now() - lastLocalMetaEditAtRef.current < 2000
+            ) {
+              return;
+            }
+            const cur = metaRef.current;
+            if (m.id === cur.id && m.updatedAtMs < cur.updatedAtMs) {
+              return;
+            }
+            metaRef.current = m;
             setMeta(m);
             saveLocalMeta(m, user.uid);
           },
@@ -652,36 +676,95 @@ function AttendanceAppContent() {
 
   const handleMetaChange = useCallback(
     (patch: Partial<SessionMeta>, commitCloud = false) => {
-      setMeta((prev) => {
-        const next: SessionMeta = {
-          ...prev,
-          ...patch,
-          updatedAtMs: Date.now(),
-        };
+      const hasPatchKeys = Object.keys(patch).length > 0;
+      if (!hasPatchKeys && !commitCloud) return;
+
+      const flushCloud = (target: SessionMeta) => {
+        if (!isCloudConnected || !user) return;
+        const seq = ++metaWriteSeqRef.current;
+        void updateCloudSessionMeta(target.id, target).finally(() => {
+          if (metaWriteSeqRef.current === seq) {
+            hasPendingCloudMetaRef.current = false;
+          }
+        });
+      };
+
+      if (!hasPatchKeys && commitCloud) {
+        if (localMetaDebounceRef.current) {
+          window.clearTimeout(localMetaDebounceRef.current);
+          localMetaDebounceRef.current = null;
+        }
+        if (cloudMetaDebounceRef.current) {
+          window.clearTimeout(cloudMetaDebounceRef.current);
+          cloudMetaDebounceRef.current = null;
+        }
+        if (!hasPendingCloudMetaRef.current) return;
+        const current = metaRef.current;
+        saveLocalMeta(current, storageScopeUid);
+        if (!isCloudConnected || !user) {
+          setSavedSessions(loadLocalSessionIndex(storageScopeUid));
+          hasPendingCloudMetaRef.current = false;
+        } else {
+          flushCloud(current);
+        }
+        return;
+      }
+
+      const prev = metaRef.current;
+      const next: SessionMeta = {
+        ...prev,
+        ...patch,
+        updatedAtMs: Date.now(),
+      };
+      metaRef.current = next;
+      lastLocalMetaEditAtRef.current = next.updatedAtMs;
+      hasPendingCloudMetaRef.current = true;
+      setMeta(next);
+
+      if (localMetaDebounceRef.current) {
+        window.clearTimeout(localMetaDebounceRef.current);
+        localMetaDebounceRef.current = null;
+      }
+      if (cloudMetaDebounceRef.current) {
+        window.clearTimeout(cloudMetaDebounceRef.current);
+        cloudMetaDebounceRef.current = null;
+      }
+
+      if (commitCloud) {
         saveLocalMeta(next, storageScopeUid);
         if (!isCloudConnected || !user) {
           setSavedSessions(loadLocalSessionIndex(storageScopeUid));
+          hasPendingCloudMetaRef.current = false;
         }
         syncChannelRef.current?.postMessage({
           type: 'meta',
           sessionId: next.id,
           meta: next,
         });
+        flushCloud(next);
+      } else {
+        localMetaDebounceRef.current = window.setTimeout(() => {
+          localMetaDebounceRef.current = null;
+          const latest = metaRef.current;
+          saveLocalMeta(latest, storageScopeUid);
+          if (!isCloudConnected || !user) {
+            setSavedSessions(loadLocalSessionIndex(storageScopeUid));
+            hasPendingCloudMetaRef.current = false;
+          }
+          syncChannelRef.current?.postMessage({
+            type: 'meta',
+            sessionId: latest.id,
+            meta: latest,
+          });
+        }, 420);
 
         if (isCloudConnected && user) {
-          if (cloudMetaDebounceRef.current) {
-            window.clearTimeout(cloudMetaDebounceRef.current);
-          }
-          if (commitCloud) {
-            void updateCloudSessionMeta(next.id, next);
-          } else {
-            cloudMetaDebounceRef.current = window.setTimeout(() => {
-              void updateCloudSessionMeta(next.id, next);
-            }, 600);
-          }
+          cloudMetaDebounceRef.current = window.setTimeout(() => {
+            cloudMetaDebounceRef.current = null;
+            flushCloud(metaRef.current);
+          }, 900);
         }
-        return next;
-      });
+      }
     },
     [isCloudConnected, user, storageScopeUid]
   );
@@ -1066,6 +1149,17 @@ function AttendanceAppContent() {
       const localMeta =
         loadLocalMeta(nextSessionId, storageScopeUid) ||
         createDefaultSessionMeta(nextSessionId, storageScopeUid);
+      if (localMetaDebounceRef.current) {
+        window.clearTimeout(localMetaDebounceRef.current);
+        localMetaDebounceRef.current = null;
+      }
+      if (cloudMetaDebounceRef.current) {
+        window.clearTimeout(cloudMetaDebounceRef.current);
+        cloudMetaDebounceRef.current = null;
+      }
+      hasPendingCloudMetaRef.current = false;
+      lastLocalMetaEditAtRef.current = 0;
+      metaRef.current = localMeta;
       setMeta(localMeta);
       setEntries(loadLocalEntries(nextSessionId, storageScopeUid));
       setPhotos(loadLocalPhotos(nextSessionId, storageScopeUid));

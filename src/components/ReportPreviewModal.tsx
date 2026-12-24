@@ -11,6 +11,7 @@ import {
   buildDefaultExportFileName,
   calculateAttendanceStats,
   calculateRoleSummaries,
+  computeReportSectionNumbers,
   getReportEnglishRolesMap,
   resolveReportViewData,
   sanitizeExportFileName,
@@ -90,6 +91,10 @@ export function ReportPreviewModal({
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
   const resolved = useMemo(() => resolveReportViewData(meta, language), [meta, language]);
+  const secNums = useMemo(
+    () => computeReportSectionNumbers(resolved, language),
+    [resolved, language]
+  );
   const enRolesMap = useMemo(
     () => (language === 'en' ? getReportEnglishRolesMap(meta) : undefined),
     [language, meta]
@@ -405,10 +410,10 @@ export function ReportPreviewModal({
                       ? renderFormattedLines(resolved.meetingReport)
                       : null}
 
-                  {resolved.reportObjectives && (
+                  {resolved.reportObjectives && secNums.objectives && (
                     <div className="space-y-1">
                       <p className="font-bold">
-                        {isEnglishView ? 'I. Objectives:' : 'I. គោលបំណង៖'}
+                        {secNums.objectives}. {isEnglishView ? 'Objectives:' : 'គោលបំណង៖'}
                       </p>
                       {renderFormattedLines(resolved.reportObjectives)}
                     </div>
@@ -416,7 +421,8 @@ export function ReportPreviewModal({
 
                   <div className="space-y-1">
                     <p className="font-bold">
-                      {isEnglishView ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម'}
+                      {secNums.composition}.{' '}
+                      {isEnglishView ? 'Participant Composition' : 'សមាសភាពចូលរួម'}
                     </p>
                     {roleSummaries.length > 0 ? (
                       <div className="pl-5 space-y-0.5">
@@ -466,34 +472,37 @@ export function ReportPreviewModal({
                     )}
                   </div>
 
-                  {resolved.reportProcess && (
+                  {resolved.reportProcess && secNums.process && (
                     <div className="space-y-1">
                       <p className="font-bold">
+                        {secNums.process}.{' '}
                         {isEnglishView
-                          ? 'III. Workshop / Meeting Process'
-                          : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
+                          ? 'Workshop / Meeting Process'
+                          : 'ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
                       </p>
                       {renderFormattedLines(resolved.reportProcess)}
                     </div>
                   )}
 
-                  {(resolved.reportStrengths || resolved.reportImprovements) && (
+                  {secNums.achievements && (
                     <div className="space-y-1.5">
                       <p className="font-bold">
-                        {isEnglishView ? 'IV. Achievements' : 'IV. លទ្ធផលសម្រេចបាន'}
+                        {secNums.achievements}.{' '}
+                        {isEnglishView ? 'Achievements' : 'លទ្ធផលសម្រេចបាន'}
                       </p>
-                      {resolved.reportStrengths && (
+                      {resolved.reportStrengths && secNums.strengthsSub && (
                         <div className="space-y-1">
                           <p className="font-bold pl-4">
-                            {isEnglishView ? '1. Strengths' : '១. ចំណុចល្អ'}
+                            {secNums.strengthsSub}. {isEnglishView ? 'Strengths' : 'ចំណុចល្អ'}
                           </p>
                           {renderFormattedLines(resolved.reportStrengths)}
                         </div>
                       )}
-                      {resolved.reportImprovements && (
+                      {resolved.reportImprovements && secNums.improvementsSub && (
                         <div className="space-y-1">
                           <p className="font-bold pl-4">
-                            {isEnglishView ? '2. Areas for Improvement' : '២. ចំណុចកែលម្អ'}
+                            {secNums.improvementsSub}.{' '}
+                            {isEnglishView ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}
                           </p>
                           {renderFormattedLines(resolved.reportImprovements)}
                         </div>
@@ -501,44 +510,45 @@ export function ReportPreviewModal({
                     </div>
                   )}
 
-                  {resolved.reportChallenges && (
+                  {resolved.reportChallenges && secNums.challenges && (
                     <div className="space-y-1">
                       <p className="font-bold">
+                        {secNums.challenges}.{' '}
                         {isEnglishView
-                          ? 'V. Challenges / Remaining Issues'
-                          : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់'}
+                          ? 'Challenges / Remaining Issues'
+                          : 'បញ្ហាប្រឈម/ចំណុចសេសសល់'}
                       </p>
                       {renderFormattedLines(resolved.reportChallenges)}
                     </div>
                   )}
-                  {resolved.reportSolutions && (
+                  {resolved.reportSolutions && secNums.solutions && (
                     <div className="space-y-1">
                       <p className="font-bold">
-                        {isEnglishView ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ'}
+                        {secNums.solutions}. {isEnglishView ? 'Solutions' : 'ដំណោះស្រាយ'}
                       </p>
                       {renderFormattedLines(resolved.reportSolutions)}
                     </div>
                   )}
-                  {resolved.reportSuggestions && (
+                  {resolved.reportSuggestions && secNums.suggestions && (
                     <div className="space-y-1">
                       <p className="font-bold">
-                        {isEnglishView ? 'VII. Suggestions' : 'VII. សំណូមពរ'}
+                        {secNums.suggestions}. {isEnglishView ? 'Suggestions' : 'សំណូមពរ'}
                       </p>
                       {renderFormattedLines(resolved.reportSuggestions)}
                     </div>
                   )}
-                  {resolved.reportNextSteps && (
+                  {resolved.reportNextSteps && secNums.nextSteps && (
                     <div className="space-y-1">
                       <p className="font-bold">
-                        {isEnglishView ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់'}
+                        {secNums.nextSteps}. {isEnglishView ? 'Next Steps' : 'ជំហានបន្ទាប់'}
                       </p>
                       {renderFormattedLines(resolved.reportNextSteps)}
                     </div>
                   )}
-                  {resolved.reportConclusion && (
+                  {resolved.reportConclusion && secNums.conclusion && (
                     <div className="space-y-1">
                       <p className="font-bold">
-                        {isEnglishView ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន'}
+                        {secNums.conclusion}. {isEnglishView ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}
                       </p>
                       {renderFormattedLines(resolved.reportConclusion)}
                     </div>

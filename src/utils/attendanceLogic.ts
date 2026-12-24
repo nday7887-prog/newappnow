@@ -59,6 +59,96 @@ export function toKhmerDigits(value: number | string): string {
   return String(value).replace(/\d/g, (d) => KHMER_DIGITS[Number(d)] ?? d);
 }
 
+const ROMAN_NUMERALS: readonly string[] = [
+  'I',
+  'II',
+  'III',
+  'IV',
+  'V',
+  'VI',
+  'VII',
+  'VIII',
+  'IX',
+  'X',
+  'XI',
+  'XII',
+];
+
+export function toRomanNumeral(num: number): string {
+  if (num >= 1 && num <= ROMAN_NUMERALS.length) {
+    return ROMAN_NUMERALS[num - 1];
+  }
+  return String(num);
+}
+
+export interface ReportSectionNumbers {
+  objectives: string | null;
+  composition: string;
+  process: string | null;
+  achievements: string | null;
+  strengthsSub: string | null;
+  improvementsSub: string | null;
+  challenges: string | null;
+  solutions: string | null;
+  suggestions: string | null;
+  nextSteps: string | null;
+  conclusion: string | null;
+}
+
+export function computeReportSectionNumbers(
+  content: Pick<
+    ResolvedReportContent,
+    | 'reportObjectives'
+    | 'reportProcess'
+    | 'reportStrengths'
+    | 'reportImprovements'
+    | 'reportChallenges'
+    | 'reportSolutions'
+    | 'reportSuggestions'
+    | 'reportNextSteps'
+    | 'reportConclusion'
+  >,
+  language: AppLanguage = 'km'
+): ReportSectionNumbers {
+  let cursor = 0;
+  const nextRoman = () => {
+    cursor += 1;
+    return toRomanNumeral(cursor);
+  };
+  const fmtSub = (n: number) => (language === 'en' ? String(n) : toKhmerDigits(n));
+
+  const objectives = content.reportObjectives.trim() ? nextRoman() : null;
+  const composition = nextRoman();
+  const process = content.reportProcess.trim() ? nextRoman() : null;
+  const hasStrengths = Boolean(content.reportStrengths.trim());
+  const hasImprovements = Boolean(content.reportImprovements.trim());
+  const achievements = hasStrengths || hasImprovements ? nextRoman() : null;
+
+  let subCursor = 0;
+  const strengthsSub = hasStrengths ? fmtSub(++subCursor) : null;
+  const improvementsSub = hasImprovements ? fmtSub(++subCursor) : null;
+
+  const challenges = content.reportChallenges.trim() ? nextRoman() : null;
+  const solutions = content.reportSolutions.trim() ? nextRoman() : null;
+  const suggestions = content.reportSuggestions.trim() ? nextRoman() : null;
+  const nextSteps = content.reportNextSteps.trim() ? nextRoman() : null;
+  const conclusion = content.reportConclusion.trim() ? nextRoman() : null;
+
+  return {
+    objectives,
+    composition,
+    process,
+    achievements,
+    strengthsSub,
+    improvementsSub,
+    challenges,
+    solutions,
+    suggestions,
+    nextSteps,
+    conclusion,
+  };
+}
+
 export const ENGLISH_MONTHS = [
   'January',
   'February',
@@ -376,7 +466,7 @@ function buildStaticOfficialTemplate(
     reportConclusion:
       'ជារួម វគ្គសិក្ខាសាលាបានប្រព្រឹត្តទៅដោយរលូន និងទទួលបានលទ្ធផលគួរជាទីមោទនៈ។ តាមរយៈវគ្គបណ្តុះបណ្តាលនេះ អ្នកចូលរួមទទួលបាននូវចំណេះដឹង ជំនាញ និងឧបករណ៍បច្ចេកទេសច្បាស់លាស់ សំដៅលើកកម្ពស់គុណភាពការងារឱ្យកាន់តែប្រសើរឡើង។',
     reportLunarDate: 'ថ្ងៃ............... ខែ......... ឆ្នាំមមី អដ្ឋស័ក ព.ស.២៥៧០',
-    reportSolarDate: `..............., ត្រូវនឹង${dateText}`,
+    reportSolarDate: `..............., ត្រូវនឹង${toKhmerDigits(dateText)}`,
     reportApprovalTitle: 'គណៈគ្រប់គ្រងវគ្គ',
     reportReporterLabel: 'អ្នកធ្វើរបាយការណ៍',
   };
@@ -964,15 +1054,18 @@ export function resolveReportViewData(
     : lunarRaw || 'ថ្ងៃ............... ខែ......... ឆ្នាំ...... ព.ស.២៥៧០';
 
   const solarRaw = meta.reportSolarDate.trim();
-  const reportSolarDate =
+  const kmLegacySolarDefault = `..............., ត្រូវនឹង${rawDate ? formatReportDateForLanguage(rawDate, 'km') : getDefaultKhmerDate()}`;
+  const rawResolvedSolarDate =
     (isEn && enStr('reportSolarDate')) ||
     (!solarRaw ||
     solarRaw === sourceTpl.reportSolarDate.trim() ||
-    solarRaw === targetTpl.reportSolarDate.trim()
+    solarRaw === targetTpl.reportSolarDate.trim() ||
+    (!isEn && solarRaw === kmLegacySolarDefault)
       ? isEn
         ? date || 'Date: ..........................'
-        : `..............., ត្រូវនឹង${date || 'ថ្ងៃទី...... ខែ...... ឆ្នាំ២០២៦'}`
+        : `..............., ត្រូវនឹង${date ? toKhmerDigits(date) : 'ថ្ងៃទី...... ខែ...... ឆ្នាំ២០២៦'}`
       : solarRaw);
+  const reportSolarDate = isEn ? rawResolvedSolarDate : toKhmerDigits(rawResolvedSolarDate);
 
   const reportApprovalTitle =
     (isEn && enStr('reportApprovalTitle')) ||
@@ -1005,7 +1098,7 @@ export function resolveReportViewData(
     title,
     attendanceTitle,
     linkedProgramTitle,
-    date,
+    date: isEn ? date : toKhmerDigits(date),
     reportLocation,
     reportReference:
       (isEn && enStr('reportReference')) ||
@@ -1111,6 +1204,7 @@ export function buildWordExportHtml(params: {
 
   let officialReportSectionHtml = '';
   if (shouldRenderReportSection) {
+    const secNums = computeReportSectionNumbers(resolved, language);
     const sections: string[] = [];
     if (resolved.reportReference) {
       sections.push(
@@ -1123,14 +1217,14 @@ export function buildWordExportHtml(params: {
       sections.push(formatLinesAsHtmlParagraphs(resolved.meetingReport));
     }
 
-    if (resolved.reportObjectives) {
+    if (resolved.reportObjectives && secNums.objectives) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'I. Objectives:' : 'I. គោលបំណង៖'}</p>${formatLinesAsHtmlParagraphs(resolved.reportObjectives)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.objectives}. ${isEnglish ? 'Objectives:' : 'គោលបំណង៖'}</p>${formatLinesAsHtmlParagraphs(resolved.reportObjectives)}`
       );
     }
 
     sections.push(`
-      <p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'II. Participant Composition' : 'II. សមាសភាពចូលរួម'}</p>
+      <p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.composition}. ${isEnglish ? 'Participant Composition' : 'សមាសភាពចូលរួម'}</p>
       <table style="width: 100%; border-collapse: collapse; font-family: ${bodyFont}; font-size: 10pt;">
         <tbody>
           ${compositionLinesHtml}
@@ -1143,51 +1237,51 @@ export function buildWordExportHtml(params: {
       </table>
     `);
 
-    if (resolved.reportProcess) {
+    if (resolved.reportProcess && secNums.process) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'III. Workshop / Meeting Process' : 'III. ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportProcess)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.process}. ${isEnglish ? 'Workshop / Meeting Process' : 'ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportProcess)}`
       );
     }
 
-    if (resolved.reportStrengths || resolved.reportImprovements) {
+    if (secNums.achievements) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'IV. Achievements' : 'IV. លទ្ធផលសម្រេចបាន'}</p>`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.achievements}. ${isEnglish ? 'Achievements' : 'លទ្ធផលសម្រេចបាន'}</p>`
       );
-      if (resolved.reportStrengths) {
+      if (resolved.reportStrengths && secNums.strengthsSub) {
         sections.push(
-          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${isEnglish ? '1. Strengths' : '១. ចំណុចល្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportStrengths)}`
+          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${secNums.strengthsSub}. ${isEnglish ? 'Strengths' : 'ចំណុចល្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportStrengths)}`
         );
       }
-      if (resolved.reportImprovements) {
+      if (resolved.reportImprovements && secNums.improvementsSub) {
         sections.push(
-          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${isEnglish ? '2. Areas for Improvement' : '២. ចំណុចកែលម្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportImprovements)}`
+          `<p style="margin: 4px 0 2px 16px; font-weight: bold;">${secNums.improvementsSub}. ${isEnglish ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportImprovements)}`
         );
       }
     }
 
-    if (resolved.reportChallenges) {
+    if (resolved.reportChallenges && secNums.challenges) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'V. Challenges / Remaining Issues' : 'V. បញ្ហាប្រឈម/ចំណុចសេសសល់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportChallenges)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.challenges}. ${isEnglish ? 'Challenges / Remaining Issues' : 'បញ្ហាប្រឈម/ចំណុចសេសសល់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportChallenges)}`
       );
     }
-    if (resolved.reportSolutions) {
+    if (resolved.reportSolutions && secNums.solutions) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VI. Solutions' : 'VI. ដំណោះស្រាយ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSolutions)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.solutions}. ${isEnglish ? 'Solutions' : 'ដំណោះស្រាយ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSolutions)}`
       );
     }
-    if (resolved.reportSuggestions) {
+    if (resolved.reportSuggestions && secNums.suggestions) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VII. Suggestions' : 'VII. សំណូមពរ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSuggestions)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.suggestions}. ${isEnglish ? 'Suggestions' : 'សំណូមពរ'}</p>${formatLinesAsHtmlParagraphs(resolved.reportSuggestions)}`
       );
     }
-    if (resolved.reportNextSteps) {
+    if (resolved.reportNextSteps && secNums.nextSteps) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'VIII. Next Steps' : 'VIII. ជំហានបន្ទាប់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportNextSteps)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.nextSteps}. ${isEnglish ? 'Next Steps' : 'ជំហានបន្ទាប់'}</p>${formatLinesAsHtmlParagraphs(resolved.reportNextSteps)}`
       );
     }
-    if (resolved.reportConclusion) {
+    if (resolved.reportConclusion && secNums.conclusion) {
       sections.push(
-        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${isEnglish ? 'IX. Conclusion' : 'IX. សេចក្តីសន្និដ្ឋាន'}</p>${formatLinesAsHtmlParagraphs(resolved.reportConclusion)}`
+        `<p style="margin: 10px 0 3px 0; font-weight: bold;">${secNums.conclusion}. ${isEnglish ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}</p>${formatLinesAsHtmlParagraphs(resolved.reportConclusion)}`
       );
     }
 
