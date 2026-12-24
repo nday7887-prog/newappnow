@@ -107,4 +107,17 @@ test('getAdminCountAnnouncementConfig and buildCountAudioClipKeys build accurate
     'en_suffix_many',
   ]);
   assert.equal(getCountAudioClipUrl('km_prefix'), './audio/count/km_prefix.mp3');
+  assert.equal(getCountAudioClipUrl('km_full_18'), './audio/count/km_full_18.mp3');
+});
+
+test('getFullCountAudioClipKey selects whole-sentence clips within pre-generated bounds', async () => {
+  const { getFullCountAudioClipKey } = await import('./speechFeedback');
+  assert.equal(getFullCountAudioClipKey(0, 'km'), 'km_full_0');
+  assert.equal(getFullCountAudioClipKey(1, 'km'), 'km_full_1');
+  assert.equal(getFullCountAudioClipKey(100, 'km'), 'km_full_100');
+  assert.equal(getFullCountAudioClipKey(101, 'km'), null);
+  assert.equal(getFullCountAudioClipKey(-1, 'km'), null);
+  assert.equal(getFullCountAudioClipKey(0, 'en'), 'en_full_0');
+  assert.equal(getFullCountAudioClipKey(60, 'en'), 'en_full_60');
+  assert.equal(getFullCountAudioClipKey(61, 'en'), null);
 });

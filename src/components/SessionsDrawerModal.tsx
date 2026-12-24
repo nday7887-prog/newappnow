@@ -11,6 +11,8 @@ interface SessionsDrawerModalProps {
   currentSessionId: string;
   sessions: readonly SessionListItem[];
   language?: AppLanguage;
+  readOnly?: boolean;
+  subtitleOverride?: string;
   onSelectSession: (sessionId: string) => void;
   onCreateNewSession: () => void;
   onSoftDeleteSession: (session: SessionListItem) => void;
@@ -24,6 +26,8 @@ export function SessionsDrawerModal({
   currentSessionId,
   sessions,
   language = 'km',
+  readOnly = false,
+  subtitleOverride,
   onSelectSession,
   onCreateNewSession,
   onSoftDeleteSession,
@@ -67,7 +71,9 @@ export function SessionsDrawerModal({
               <h2 id="sessions-modal-title" className="text-base font-semibold text-slate-900 truncate">
                 {t.sessionsTitle}
               </h2>
-              <p className="text-xs text-slate-500 truncate">{t.sessionsSubtitle}</p>
+              <p className="text-xs text-slate-500 truncate">
+                {subtitleOverride || t.sessionsSubtitle}
+              </p>
             </div>
           </div>
           <button
@@ -190,7 +196,7 @@ export function SessionsDrawerModal({
                     </div>
                   )}
 
-                  {viewTab === 'active' ? (
+                  {!readOnly && (viewTab === 'active' ? (
                     <button
                       type="button"
                       onClick={() => onSoftDeleteSession(item)}
@@ -219,7 +225,7 @@ export function SessionsDrawerModal({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  )}
+                  ))}
                 </div>
               );
             })
@@ -227,17 +233,21 @@ export function SessionsDrawerModal({
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              onCreateNewSession();
-              onClose();
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t.createNewSessionBtn}</span>
-          </button>
+          {!readOnly ? (
+            <button
+              type="button"
+              onClick={() => {
+                onCreateNewSession();
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t.createNewSessionBtn}</span>
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

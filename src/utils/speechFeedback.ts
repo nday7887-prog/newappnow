@@ -114,6 +114,21 @@ function decomposeNumberClipsEn(n: number): string[] {
   return clips;
 }
 
+export const FULL_KM_COUNT_MAX = 100;
+export const FULL_EN_COUNT_MAX = 60;
+
+export function getFullCountAudioClipKey(
+  count: number,
+  language: AppLanguage
+): string | null {
+  const safeCount = Math.floor(Number.isFinite(count) ? count : -1);
+  if (safeCount < 0) return null;
+  if (language === 'en') {
+    return safeCount <= FULL_EN_COUNT_MAX ? `en_full_${safeCount}` : null;
+  }
+  return safeCount <= FULL_KM_COUNT_MAX ? `km_full_${safeCount}` : null;
+}
+
 export function buildCountAudioClipKeys(count: number, language: AppLanguage): string[] {
   const safeCount = Math.max(0, Math.min(9999, Math.floor(Number.isFinite(count) ? count : 0)));
   if (language === 'en') {
@@ -333,8 +348,8 @@ export function primeCountVoiceClips(language: AppLanguage): void {
   if (!ctx) return;
   const baseKeys =
     language === 'en'
-      ? ['en_prefix', 'en_suffix_one', 'en_suffix_many']
-      : ['km_prefix', 'km_suffix'];
+      ? ['en_full_1', 'en_prefix', 'en_suffix_one', 'en_suffix_many']
+      : ['km_full_1', 'km_prefix', 'km_suffix'];
   baseKeys.forEach((key) => {
     void getDecodedCountClipBuffer(key, ctx);
   });
@@ -461,7 +476,8 @@ function startBufferOnContext(
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
-    gain.gain.value = 1.65;
+    // Guest clips are pre-normalized to ~-10.8 dB; keep slight warmth without over-compressing
+    gain.gain.value = 1.12;
     source.connect(gain);
     gain.connect(getOutputStage(ctx));
 
@@ -687,9 +703,12 @@ function speakCustomUtterance(config: VoiceAnnouncementConfig, fallbackText?: st
  * Announces the current total registered participant count for Admin accounts:
  * Khmer: "បានចុះឈ្មោះចំនួន [N] នាក់"
  * English: "Total registered [N] participant(s)"
+ * Prefers single continuous studio-normalized sentence clips for smooth, natural prosody
+ * matching the guest check-in voice, then falls back smoothly to normalized word clips.
  */
 export function announceRegisteredCount(count: number, language: AppLanguage): void {
   const safeCount = Math.max(0, Math.floor(Number.isFinite(count) ? count : 0));
+  const fullKey = getFullCountAudioClipKey(safeCount, language);
   const clipKeys = buildCountAudioClipKeys(safeCount, language);
 
   void (async () => {
@@ -706,6 +725,21 @@ export function announceRegisteredCount(count: number, language: AppLanguage): v
         // Ignore chime error
       }
 
+      // 1. Preferred: play whole natural single-sentence clip (zero seams, identical warmth)
+      if (fullKey) {
+        const fullBuffer = await getDecodedCountClipBuffer(fullKey, ctx);
+        if (fullBuffer) {
+          const started = startBufferOnContext(ctx, fullBuffer, voiceStartTime);
+          // Warm the next count clip quietly so the next arrival plays with zero delay
+          const nextKey = getFullCountAudioClipKey(safeCount + 1, language);
+          if (nextKey) {
+            void getDecodedCountClipBuffer(nextKey, ctx);
+          }
+          if (started) return;
+        }
+      }
+
+      // 2. Fallback for counts > 100 (KM) / > 60 (EN): loudness-normalized clips with smooth micro-fades
       const buffers = await Promise.all(
         clipKeys.map((key) => getDecodedCountClipBuffer(key, ctx))
       );
@@ -718,7 +752,12 @@ export function announceRegisteredCount(count: number, language: AppLanguage): v
             const source = ctx.createBufferSource();
             source.buffer = buffer;
             const gain = ctx.createGain();
-            gain.gain.value = 1.65;
+            const fade = Math.min(0.012, buffer.duration * 0.15);
+            const endAt = cursorTime + buffer.duration;
+            gain.gain.setValueAtTime(0.001, cursorTime);
+            gain.gain.linearRampToValueAtTime(1.08, cursorTime + fade);
+            gain.gain.setValueAtTime(1.08, Math.max(cursorTime + fade, endAt - fade));
+            gain.gain.linearRampToValueAtTime(0.001, endAt);
             source.connect(gain);
             gain.connect(output);
             activeBufferSources.add(source);
@@ -726,8 +765,7 @@ export function announceRegisteredCount(count: number, language: AppLanguage): v
               activeBufferSources.delete(source);
             };
             source.start(cursorTime);
-            // Small natural breathing gap between words
-            cursorTime += buffer.duration + 0.035;
+            cursorTime += Math.max(0.05, buffer.duration + 0.015);
           } catch {
             // Skip failed node
           }
@@ -736,7 +774,7 @@ export function announceRegisteredCount(count: number, language: AppLanguage): v
       }
     }
 
-    // Fallback to speechSynthesis if count audio files cannot be decoded (e.g., offline before cache)
+    // 3. Final fallback to speechSynthesis if audio clips cannot be decoded
     const kmConfig = getAdminCountAnnouncementConfig(safeCount, language);
     const enConfig = getAdminCountAnnouncementConfig(safeCount, 'en');
     speakCustomUtterance(kmConfig, enConfig.text);

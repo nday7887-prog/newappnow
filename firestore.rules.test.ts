@@ -71,7 +71,7 @@ test('Rules enforce strict key checks and blueprint limits synchronously', () =>
   assert.match(rulesContent, /allowParticipantViewList\s*==\s*true/);
 });
 
-test('Rules enforce approved-admin RBAC for sessions & requests while keeping strict per-owner data isolation', () => {
+test('Rules enforce approved-admin RBAC isolation with read-only Super Admin oversight', () => {
   assert.match(rulesContent, /function\s+isSuperAdmin\s*\(/);
   assert.match(rulesContent, /function\s+isApprovedAdmin\s*\(/);
   assert.match(rulesContent, /match\s+\/adminRequests\/\{requesterUid\}/);
@@ -80,8 +80,19 @@ test('Rules enforce approved-admin RBAC for sessions & requests while keeping st
   assert.match(rulesContent, /existing\(\)\.ownerId\s*==\s*request\.auth\.uid/);
   assert.match(rulesContent, /resource\.data\.ownerId\s*==\s*request\.auth\.uid/);
   assert.match(rulesContent, /existing\(\)\.sessionOwnerId\s*==\s*request\.auth\.uid/);
-  // Ensure Super Admin does NOT bypass ownerId checks on sessions, entries, or photos
+
   const sessionsMatch = rulesContent.match(/match \/sessions\/\{sessionId\}\s*\{[\s\S]*$/);
   assert.ok(sessionsMatch, 'Expected sessions match block');
-  assert.doesNotMatch(sessionsMatch[0], /isSuperAdmin\s*\(/);
+  const sessionsBlock = sessionsMatch[0];
+
+  // Super Admin IS permitted on get/list inside sessions, entries, publicEntries, photos
+  const superAdminRefs = sessionsBlock.match(/isSuperAdmin\s*\(\)/g) || [];
+  assert.equal(superAdminRefs.length, 8, 'Expected exactly 8 read-only isSuperAdmin() checks (get+list across 4 collections)');
+
+  // Ensure NO create, update, or delete block inside sessions allows isSuperAdmin()
+  const writeBlocks = sessionsBlock.match(/allow\s+(create|update|delete):[\s\S]*?;/g) || [];
+  assert.ok(writeBlocks.length >= 12, 'Expected write rules for sessions, entries, publicEntries, photos');
+  for (const block of writeBlocks) {
+    assert.doesNotMatch(block, /isSuperAdmin\s*\(/, 'Write operations must remain strictly owner-isolated');
+  }
 });

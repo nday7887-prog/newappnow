@@ -1235,6 +1235,19 @@ export async function deleteCloudPhoto(sessionId: string, photoId: string): Prom
   }
 }
 
+export async function fetchCloudSessionMeta(
+  sessionId: string
+): Promise<SessionMeta | null> {
+  try {
+    const snap = await getDoc(doc(db, 'sessions', sessionId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return mapCloudSessionData(snap.id, data, String(data.ownerId || ''));
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeCloudSession(
   sessionId: string,
   user: User,
@@ -1245,9 +1258,13 @@ export function subscribeCloudSession(
     onEntries: (entries: AttendanceEntry[]) => void;
     onPhotos: (photos: AppendixPhoto[]) => void;
     onError: (err: unknown) => void;
+  },
+  options?: {
+    readOnlyOversight?: boolean;
   }
 ): Unsubscribe {
   const isOwner = user.uid === sessionOwnerId;
+  const canReadFullRecords = isOwner || Boolean(options?.readOnlyOversight);
   const metaPath = `sessions/${sessionId}`;
   let currentPublicCheckIn = true;
   let currentAllowParticipantViewList = true;
@@ -1271,7 +1288,7 @@ export function subscribeCloudSession(
   const entriesPath = `sessions/${sessionId}/entries`;
   let unsubEntries: Unsubscribe;
 
-  if (isOwner) {
+  if (canReadFullRecords) {
     const entriesQuery = query(
       collection(db, 'sessions', sessionId, 'entries'),
       where('sessionOwnerId', '==', sessionOwnerId)
@@ -1298,12 +1315,14 @@ export function subscribeCloudSession(
         });
         items.sort((a, b) => a.createdAtMs - b.createdAtMs);
         callbacks.onEntries(items);
-        void syncPublicEntriesBackfill(
-          sessionId,
-          currentPublicCheckIn,
-          currentAllowParticipantViewList,
-          items
-        );
+        if (isOwner) {
+          void syncPublicEntriesBackfill(
+            sessionId,
+            currentPublicCheckIn,
+            currentAllowParticipantViewList,
+            items
+          );
+        }
       },
       (err) => {
         callbacks.onError(err);
@@ -1320,7 +1339,7 @@ export function subscribeCloudSession(
   }
 
   let unsubPhotos: Unsubscribe = () => {};
-  if (isOwner) {
+  if (canReadFullRecords) {
     const photosPath = `sessions/${sessionId}/photos`;
     const photosQuery = query(
       collection(db, 'sessions', sessionId, 'photos'),
@@ -1361,11 +1380,13 @@ export function subscribeCloudSession(
 export function subscribeUserSessionsList(
   user: User,
   onSessions: (sessions: SessionListItem[]) => void,
-  onError: (err: unknown) => void
+  onError: (err: unknown) => void,
+  targetOwnerUid?: string
 ): Unsubscribe {
+  const ownerUid = targetOwnerUid || user.uid;
   const sessionsQuery = query(
     collection(db, 'sessions'),
-    where('ownerId', '==', user.uid)
+    where('ownerId', '==', ownerUid)
   );
   return onSnapshot(
     sessionsQuery,

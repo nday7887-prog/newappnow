@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   ClipboardList,
@@ -22,6 +22,8 @@ interface AttendanceTableProps {
   entries: readonly AttendanceEntry[];
   loading: boolean;
   readOnly?: boolean;
+  showPhone?: boolean;
+  highlightName?: string;
   language?: AppLanguage;
   customRoleMap?: Record<string, string>;
   onEdit: (entry: AttendanceEntry) => void;
@@ -35,6 +37,8 @@ export function AttendanceTable({
   entries,
   loading,
   readOnly = false,
+  showPhone,
+  highlightName = '',
   language = 'km',
   customRoleMap,
   onEdit,
@@ -46,6 +50,17 @@ export function AttendanceTable({
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<GenderFilter>('ALL');
   const [roleFilter, setRoleFilter] = useState('');
+  const highlightedRowRef = useRef<HTMLDivElement | HTMLTableRowElement | null>(null);
+  const canShowPhone = showPhone ?? !readOnly;
+  const normalizedHighlight = highlightName.trim().toLowerCase();
+
+  useEffect(() => {
+    if (!normalizedHighlight || loading) return;
+    const timer = window.setTimeout(() => {
+      highlightedRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [normalizedHighlight, loading, entries.length]);
 
   const t = UI_COPY[language];
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
@@ -224,8 +239,18 @@ export function AttendanceTable({
           <>
             {/* Mobile Clean Card List (< 768px) */}
             <div className="md:hidden divide-y divide-slate-200">
-              {filtered.map((item, idx) => (
-                <div key={item.id} className="p-4 space-y-2.5 bg-white">
+              {filtered.map((item, idx) => {
+                const isHighlighted =
+                  Boolean(normalizedHighlight) &&
+                  item.fullName.trim().toLowerCase() === normalizedHighlight;
+                return (
+                <div
+                  key={item.id}
+                  ref={isHighlighted ? (el) => { highlightedRowRef.current = el; } : undefined}
+                  className={`p-4 space-y-2.5 transition-colors ${
+                    isHighlighted ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400' : 'bg-white'
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 font-battambang">
                       <div className="flex items-baseline gap-2 text-[15px] font-bold text-slate-950 leading-snug">
@@ -244,7 +269,7 @@ export function AttendanceTable({
                       <p className="text-sm font-medium text-slate-800 mt-1 pl-6 leading-snug">
                         {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </p>
-                      {!readOnly && (
+                      {canShowPhone && (
                         <p className="text-xs font-mono font-medium text-slate-700 mt-0.5 pl-6 tabular-nums">
                           {item.phone}
                         </p>
@@ -284,7 +309,8 @@ export function AttendanceTable({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop Data Table (>= 768px) */}
@@ -296,14 +322,26 @@ export function AttendanceTable({
                     <th className="py-3 px-4">{t.colName}</th>
                     <th className="py-3 px-4 text-center w-20">{t.colGender}</th>
                     <th className="py-3 px-4">{t.colRole}</th>
-                    {!readOnly && <th className="py-3 px-4">{t.colPhone}</th>}
+                    {canShowPhone && <th className="py-3 px-4">{t.colPhone}</th>}
                     <th className="py-3 px-4 text-center w-36">{t.colSignature}</th>
                     {!readOnly && <th className="py-3 px-4 text-center w-24">{t.colActions}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
-                  {filtered.map((item, idx) => (
-                    <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                  {filtered.map((item, idx) => {
+                    const isHighlighted =
+                      Boolean(normalizedHighlight) &&
+                      item.fullName.trim().toLowerCase() === normalizedHighlight;
+                    return (
+                    <tr
+                      key={item.id}
+                      ref={isHighlighted ? (el) => { highlightedRowRef.current = el; } : undefined}
+                      className={`transition-colors ${
+                        isHighlighted
+                          ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400'
+                          : 'hover:bg-slate-50/80'
+                      }`}
+                    >
                       <td className="py-3 px-4 text-center text-slate-700 font-semibold text-xs tabular-nums">
                         {idx + 1}
                       </td>
@@ -322,7 +360,7 @@ export function AttendanceTable({
                       <td className="py-3 px-4 font-medium text-slate-900">
                         {getLocalizedRoleLabel(item.role, language, customRoleMap)}
                       </td>
-                      {!readOnly && (
+                      {canShowPhone && (
                         <td className="py-3 px-4 text-slate-800 font-mono text-xs font-medium tabular-nums">
                           {item.phone}
                         </td>
@@ -361,7 +399,8 @@ export function AttendanceTable({
                         </td>
                       )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

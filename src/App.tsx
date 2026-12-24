@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
+  ArrowLeft,
   Calendar,
   ClipboardList,
   Clock,
@@ -43,6 +44,7 @@ import {
   deleteCloudPhoto,
   deleteCloudSessionPermanently,
   ensureCloudSession,
+  fetchCloudSessionMeta,
   fetchPublicCloudSession,
   getLastActiveSessionForUser,
   isSuperAdminEmail,
@@ -229,6 +231,14 @@ function AttendanceAppContent() {
     'word' | 'excel' | 'pdf' | null
   >(null);
   const [editingEntry, setEditingEntry] = useState<AttendanceEntry | null>(null);
+  const [inspectedAdmin, setInspectedAdmin] = useState<AdminAccount | null>(null);
+  const [inspectedSessions, setInspectedSessions] = useState<SessionListItem[]>([]);
+  const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(null);
+  const [inspectedMeta, setInspectedMeta] = useState<SessionMeta | null>(null);
+  const [inspectedEntries, setInspectedEntries] = useState<AttendanceEntry[]>([]);
+  const [inspectedPhotos, setInspectedPhotos] = useState<AppendixPhoto[]>([]);
+  const [inspectedLoading, setInspectedLoading] = useState(false);
+  const [highlightedParticipantName, setHighlightedParticipantName] = useState('');
   const [confirmState, setConfirmState] = useState<
     | { mode: 'single'; entry: AttendanceEntry }
     | { mode: 'all' }
@@ -677,6 +687,107 @@ function AttendanceAppContent() {
     };
   }, [authReady, adminStatusReady, user, isAdminUser, sessionId, isParticipantMode, enteredViaParticipantLink]);
 
+  const isInspectingSubAdmin = Boolean(isSuperAdmin && inspectedAdmin);
+
+  // Super Admin read-only inspection: list selected sub-admin's sessions
+  useEffect(() => {
+    if (!isSuperAdmin || !user || !inspectedAdmin) {
+      setInspectedSessions([]);
+      setInspectedSessionId(null);
+      setInspectedMeta(null);
+      setInspectedEntries([]);
+      setInspectedPhotos([]);
+      setInspectedLoading(false);
+      return;
+    }
+
+    setInspectedLoading(true);
+    const unsubList = subscribeUserSessionsList(
+      user,
+      (list) => {
+        setInspectedSessions(list);
+        setInspectedSessionId((prev) => {
+          if (prev && list.some((s) => s.id === prev)) return prev;
+          const firstActive = list.find((s) => !s.isDeleted);
+          return firstActive ? firstActive.id : null;
+        });
+        if (list.every((s) => s.isDeleted)) {
+          setInspectedLoading(false);
+        }
+      },
+      () => {
+        setInspectedLoading(false);
+      },
+      inspectedAdmin.uid
+    );
+
+    return () => {
+      unsubList();
+    };
+  }, [isSuperAdmin, user, inspectedAdmin]);
+
+  // Super Admin read-only inspection: subscribe to selected sub-admin session details
+  useEffect(() => {
+    if (!isSuperAdmin || !user || !inspectedAdmin || !inspectedSessionId) {
+      setInspectedMeta(null);
+      setInspectedEntries([]);
+      setInspectedPhotos([]);
+      return;
+    }
+
+    let active = true;
+    setInspectedLoading(true);
+    void fetchCloudSessionMeta(inspectedSessionId).then((fetched) => {
+      if (!active) return;
+      if (fetched) {
+        setInspectedMeta(fetched);
+      }
+      setInspectedLoading(false);
+    });
+
+    const unsubSession = subscribeCloudSession(
+      inspectedSessionId,
+      user,
+      inspectedAdmin.uid,
+      true,
+      {
+        onMeta: (m) => {
+          if (!active) return;
+          setInspectedMeta(m);
+        },
+        onEntries: (list) => {
+          if (!active) return;
+          setInspectedEntries(dedupeEntriesById(list));
+          setInspectedLoading(false);
+        },
+        onPhotos: (photoList) => {
+          if (!active) return;
+          setInspectedPhotos(photoList);
+        },
+        onError: () => {
+          if (!active) return;
+          setInspectedLoading(false);
+        },
+      },
+      { readOnlyOversight: true }
+    );
+
+    return () => {
+      active = false;
+      unsubSession();
+    };
+  }, [isSuperAdmin, user, inspectedAdmin, inspectedSessionId]);
+
+  const activeMeta = isInspectingSubAdmin
+    ? inspectedMeta || createDefaultSessionMeta(inspectedSessionId || 'none', inspectedAdmin?.uid || '')
+    : meta;
+  const activeEntries = isInspectingSubAdmin ? inspectedEntries : entries;
+  const activePhotos = isInspectingSubAdmin ? inspectedPhotos : photos;
+  const activeEnRolesMap = useMemo(
+    () => (language === 'en' ? getReportEnglishRolesMap(activeMeta) : undefined),
+    [language, activeMeta]
+  );
+
   const shareUrl = useMemo(() => {
     return buildParticipantShareUrl(window.location.href, {
       sessionId,
@@ -687,6 +798,7 @@ function AttendanceAppContent() {
 
   const handleMetaChange = useCallback(
     (patch: Partial<SessionMeta>, commitCloud = false) => {
+      if (isInspectingSubAdmin) return;
       const hasPatchKeys = Object.keys(patch).length > 0;
       if (!hasPatchKeys && !commitCloud) return;
 
@@ -777,7 +889,7 @@ function AttendanceAppContent() {
         }
       }
     },
-    [isCloudConnected, user, storageScopeUid]
+    [isInspectingSubAdmin, isCloudConnected, user, storageScopeUid]
   );
 
   const handleTogglePublicCheckIn = useCallback(
@@ -842,6 +954,7 @@ function AttendanceAppContent() {
       phone: string;
       signature: string;
     }): Promise<boolean> => {
+      if (isInspectingSubAdmin) return false;
       if (isParticipantMode && meta.isPublicCheckIn === false) {
         showToast(t.participantLinkClosedTitle, 'error');
         return false;
@@ -1262,6 +1375,43 @@ function AttendanceAppContent() {
     }
   }, []);
 
+  const handleCheckParticipantName = useCallback(
+    (submittedFullName: string) => {
+      if (meta.allowParticipantViewList === false) {
+        showToast(t.participantListClosedTitle, 'info');
+        return;
+      }
+      setHighlightedParticipantName(submittedFullName.trim());
+      setEnteredViaParticipantLink(true);
+      handleToggleParticipantMode(false);
+    },
+    [
+      meta.allowParticipantViewList,
+      showToast,
+      t.participantListClosedTitle,
+      handleToggleParticipantMode,
+    ]
+  );
+
+  const handleInspectSubAdmin = useCallback((admin: AdminAccount) => {
+    setIsParticipantMode(false);
+    setInspectedAdmin(admin);
+    setInspectedSessionId(null);
+    setInspectedMeta(null);
+    setInspectedEntries([]);
+    setInspectedPhotos([]);
+    setInspectedSessions([]);
+  }, []);
+
+  const handleExitInspectSubAdmin = useCallback(() => {
+    setInspectedAdmin(null);
+    setInspectedSessionId(null);
+    setInspectedMeta(null);
+    setInspectedEntries([]);
+    setInspectedPhotos([]);
+    setInspectedSessions([]);
+  }, []);
+
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
     setUnauthorizedDomain(null);
@@ -1320,6 +1470,9 @@ function AttendanceAppContent() {
   const handleRevokeAdminAcc = async (admin: AdminAccount) => {
     if (!user) return;
     await revokeAdminAccount(user, admin);
+    if (inspectedAdmin?.uid === admin.uid) {
+      handleExitInspectSubAdmin();
+    }
     showToast(t.adminRevokedToast, 'info');
   };
 
@@ -1333,16 +1486,16 @@ function AttendanceAppContent() {
         : format === 'pdf'
           ? t.toastNoDataPdf
           : t.toastNoDataWord;
-    if (scope === 'attendance' && format && entries.length === 0) {
+    if (scope === 'attendance' && format && activeEntries.length === 0) {
       showToast(emptyMsg, 'error');
       return;
     }
     if (
       scope !== 'attendance' &&
       format !== null &&
-      entries.length === 0 &&
-      !hasStructuredReportContent(meta) &&
-      photos.length === 0
+      activeEntries.length === 0 &&
+      !hasStructuredReportContent(activeMeta) &&
+      activePhotos.length === 0
     ) {
       showToast(emptyMsg, 'error');
       return;
@@ -1357,24 +1510,24 @@ function AttendanceAppContent() {
     exportScope: ExportScope = previewScope,
     customFileName?: string
   ) => {
-    if (exportScope === 'attendance' && entries.length === 0) {
+    if (exportScope === 'attendance' && activeEntries.length === 0) {
       showToast(t.toastNoDataExcel, 'error');
       return;
     }
     if (
       exportScope !== 'attendance' &&
-      entries.length === 0 &&
-      !hasStructuredReportContent(meta) &&
-      photos.length === 0
+      activeEntries.length === 0 &&
+      !hasStructuredReportContent(activeMeta) &&
+      activePhotos.length === 0
     ) {
       showToast(t.toastNoDataExcel, 'error');
       return;
     }
     try {
       await exportAttendanceToExcel({
-        meta,
-        entries,
-        photos,
+        meta: activeMeta,
+        entries: activeEntries,
+        photos: activePhotos,
         language: exportLang,
         scope: exportScope,
         customFileName,
@@ -1391,23 +1544,23 @@ function AttendanceAppContent() {
     exportScope: ExportScope = previewScope,
     customFileName?: string
   ) => {
-    if (exportScope === 'attendance' && entries.length === 0) {
+    if (exportScope === 'attendance' && activeEntries.length === 0) {
       showToast(t.toastNoDataWord, 'error');
       return;
     }
     if (
       exportScope !== 'attendance' &&
-      entries.length === 0 &&
-      !hasStructuredReportContent(meta) &&
-      photos.length === 0
+      activeEntries.length === 0 &&
+      !hasStructuredReportContent(activeMeta) &&
+      activePhotos.length === 0
     ) {
       showToast(t.toastNoDataWord, 'error');
       return;
     }
     exportAttendanceToWord({
-      meta,
-      entries,
-      photos,
+      meta: activeMeta,
+      entries: activeEntries,
+      photos: activePhotos,
       language: exportLang,
       scope: exportScope,
       customFileName,
@@ -1424,15 +1577,15 @@ function AttendanceAppContent() {
     exportScope: ExportScope = previewScope,
     customFileName?: string
   ) => {
-    if (exportScope === 'attendance' && entries.length === 0) {
+    if (exportScope === 'attendance' && activeEntries.length === 0) {
       showToast(t.toastNoDataPdf, 'error');
       return;
     }
     if (
       exportScope !== 'attendance' &&
-      entries.length === 0 &&
-      !hasStructuredReportContent(meta) &&
-      photos.length === 0
+      activeEntries.length === 0 &&
+      !hasStructuredReportContent(activeMeta) &&
+      activePhotos.length === 0
     ) {
       showToast(t.toastNoDataPdf, 'error');
       return;
@@ -1444,7 +1597,7 @@ function AttendanceAppContent() {
     try {
       await exportReportToPdf({
         element,
-        meta,
+        meta: activeMeta,
         language: exportLang,
         scope: exportScope,
         customFileName,
@@ -1758,6 +1911,7 @@ function AttendanceAppContent() {
                 lockVoiceOn
                 language={language}
                 onSubmitEntry={handleSubmitEntry}
+                onCheckName={handleCheckParticipantName}
                 onNotify={showToast}
               />
             )}
@@ -2002,6 +2156,7 @@ function AttendanceAppContent() {
                 entries={entries}
                 loading={loadingSession}
                 readOnly
+                highlightName={highlightedParticipantName}
                 language={language}
                 customRoleMap={enRolesMap}
                 onEdit={() => {}}
@@ -2009,6 +2164,125 @@ function AttendanceAppContent() {
                 onClearAll={() => {}}
                 onSeedDemo={() => {}}
               />
+            )}
+          </div>
+        ) : isInspectingSubAdmin && inspectedAdmin ? (
+          <div className="space-y-4">
+            {/* Super Admin Read-Only Sub-Admin Oversight Banner */}
+            <div
+              data-testid="super-admin-inspect-banner"
+              className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <Eye className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-indigo-950 truncate">
+                    {t.adminInspectingLabel}{' '}
+                    <span>{inspectedAdmin.displayName || inspectedAdmin.email}</span>
+                  </p>
+                  <p className="text-xs text-indigo-800 truncate">
+                    {inspectedAdmin.email}
+                    {inspectedAdmin.organization ? ` · ${inspectedAdmin.organization}` : ''}
+                  </p>
+                  <p className="text-[11px] font-medium text-indigo-700 mt-0.5">
+                    {t.adminInspectingReadOnly}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="inspect-switch-room-btn"
+                  onClick={() => setSessionsOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  <span>
+                    {t.adminInspectRoomsBtn} ({inspectedSessions.filter((s) => !s.isDeleted).length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="exit-inspect-admin-btn"
+                  onClick={handleExitInspectSubAdmin}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{t.adminExitInspectBtn}</span>
+                </button>
+              </div>
+            </div>
+
+            {!inspectedSessionId ? (
+              <section className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+                <FolderOpen className="w-8 h-8 text-slate-400 mx-auto" />
+                <p className="text-sm font-medium text-slate-700">{t.adminInspectNoSessions}</p>
+              </section>
+            ) : (
+              <>
+                <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs text-slate-500 font-mono">
+                      {t.meetingRoomLabel} {inspectedSessionId}
+                    </div>
+                    <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                      {activeMeta.title || t.defaultSessionTitle}
+                    </h2>
+                    {activeMeta.date && (
+                      <p className="text-xs text-slate-600">{activeMeta.date}</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreviewBeforeDownload(null, 'both')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>{t.previewA4Btn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreviewBeforeDownload('excel', 'both')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>{t.downloadExcelBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreviewBeforeDownload('word', 'both')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>{t.downloadWordBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreviewBeforeDownload('pdf', 'both')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <FileDown className="w-4 h-4" />
+                      <span>{t.downloadPdfBtn}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <AttendanceTable
+                  entries={activeEntries}
+                  loading={inspectedLoading}
+                  readOnly
+                  showPhone
+                  language={language}
+                  customRoleMap={activeEnRolesMap}
+                  onEdit={() => {}}
+                  onDeleteSingle={() => {}}
+                  onClearAll={() => {}}
+                  onSeedDemo={() => {}}
+                />
+              </>
             )}
           </div>
         ) : (
@@ -2334,6 +2608,7 @@ function AttendanceAppContent() {
                 <AttendanceTable
                   entries={entries}
                   loading={loadingSession}
+                  highlightName={highlightedParticipantName}
                   language={language}
                   customRoleMap={enRolesMap}
                   onEdit={(entry) => setEditingEntry(entry)}
@@ -2369,9 +2644,9 @@ function AttendanceAppContent() {
       {/* Modals */}
       <ReportPreviewModal
         open={reportPreviewOpen}
-        meta={meta}
-        entries={entries}
-        photos={photos}
+        meta={activeMeta}
+        entries={activeEntries}
+        photos={activePhotos}
         language={language}
         initialScope={previewScope}
         intendedFormat={previewIntendedFormat}
@@ -2409,10 +2684,18 @@ function AttendanceAppContent() {
 
       <SessionsDrawerModal
         open={sessionsOpen}
-        currentSessionId={sessionId}
-        sessions={savedSessions}
+        currentSessionId={isInspectingSubAdmin ? inspectedSessionId || '' : sessionId}
+        sessions={isInspectingSubAdmin ? inspectedSessions : savedSessions}
         language={language}
-        onSelectSession={handleSwitchSession}
+        readOnly={isInspectingSubAdmin}
+        subtitleOverride={isInspectingSubAdmin ? t.adminInspectingRoomsSubtitle : undefined}
+        onSelectSession={(nextId) => {
+          if (isInspectingSubAdmin) {
+            setInspectedSessionId(nextId);
+            return;
+          }
+          handleSwitchSession(nextId);
+        }}
         onCreateNewSession={handleCreateNewRoom}
         onSoftDeleteSession={(item) => void handleSoftDeleteSession(item)}
         onRestoreSession={(item) => void handleRestoreSession(item)}
@@ -2462,6 +2745,7 @@ function AttendanceAppContent() {
           onApprove={handleApproveAdminReq}
           onReject={handleRejectAdminReq}
           onRevoke={handleRevokeAdminAcc}
+          onInspectAdmin={handleInspectSubAdmin}
           onClose={() => setAdminApprovalsOpen(false)}
         />
       )}

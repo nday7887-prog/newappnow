@@ -245,6 +245,7 @@ export const UI_COPY = {
     participantSuccessDesc:
       'ចម្លើយ និងហត្ថលេខារបស់អ្នកត្រូវបានកត់ត្រាចូលក្នុងតារាងវត្តមានរួមរួចរាល់ហើយ។',
     submitAnotherBtn: 'ផ្ញើចម្លើយថ្មីសម្រាប់អ្នកផ្សេងទៀត',
+    checkNameBtn: 'ពិនិត្យឈ្មោះ',
     // SignaturePad
     blueInk: 'ទឹកប៊ិចខៀវ',
     clearSigBtn: 'សម្អាត',
@@ -539,6 +540,13 @@ export const UI_COPY = {
     adminRejectedToast: 'បានបដិសេធសំណើគណនី Admin!',
     adminRevokedToast: 'បានដកសិទ្ធិគណនី Admin រួចរាល់!',
     adminSuperBadge: 'Super Admin',
+    adminInspectBtn: 'មើលទិន្នន័យ',
+    adminInspectingLabel: 'កំពុងមើលទិន្នន័យរបស់ Admin៖',
+    adminInspectingReadOnly: 'ទិដ្ឋភាពមើលប៉ុណ្ណោះ (មិនអាចកែប្រែទិន្នន័យរបស់គាត់បានទេ)',
+    adminExitInspectBtn: 'ត្រឡប់ទៅគណនីខ្ញុំ',
+    adminInspectRoomsBtn: 'ប្តូរបន្ទប់កិច្ចប្រជុំ',
+    adminInspectNoSessions: 'គណនី Admin នេះមិនទាន់មានបន្ទប់កិច្ចប្រជុំនៅឡើយទេ។',
+    adminInspectingRoomsSubtitle: 'បញ្ជីបន្ទប់កិច្ចប្រជុំរបស់ Admin ដែលកំពុងមើល (មើលប៉ុណ្ណោះ)',
     // Report English Prompt Import / Export
     translationBtnLabel: 'Prompt បកប្រែ (EN)',
     translationReadyBadge: 'មាន EN',
@@ -674,6 +682,7 @@ export const UI_COPY = {
     participantSuccessDesc:
       'Your response and digital signature have been recorded in the attendance roster.',
     submitAnotherBtn: 'Submit Another Response',
+    checkNameBtn: 'Check Name',
     // SignaturePad
     blueInk: 'Blue Ink',
     clearSigBtn: 'Clear',
@@ -969,6 +978,13 @@ export const UI_COPY = {
     adminRejectedToast: 'Admin request declined!',
     adminRevokedToast: 'Admin access revoked!',
     adminSuperBadge: 'Super Admin',
+    adminInspectBtn: 'View Data',
+    adminInspectingLabel: 'Viewing Admin data:',
+    adminInspectingReadOnly: 'Read-only oversight (cannot modify this Admin\'s records)',
+    adminExitInspectBtn: 'Back to My Account',
+    adminInspectRoomsBtn: 'Switch Room',
+    adminInspectNoSessions: 'This Admin account does not have any saved sessions yet.',
+    adminInspectingRoomsSubtitle: 'Read-only list of sessions owned by this Admin',
     // Report English Prompt Import / Export
     translationBtnLabel: 'EN Prompt',
     translationReadyBadge: 'EN Ready',

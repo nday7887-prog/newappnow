@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Briefcase,
   CheckCircle2,
+  ClipboardCheck,
   Phone,
   User,
   UserPlus,
@@ -48,6 +49,7 @@ interface AttendanceFormProps {
     phone: string;
     signature: string;
   }) => Promise<boolean>;
+  onCheckName?: (submittedFullName: string) => void;
   onNotify: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
@@ -65,6 +67,7 @@ export function AttendanceForm({
   customRoleMap,
   onCreateRole,
   onSubmitEntry,
+  onCheckName,
   onNotify,
 }: AttendanceFormProps) {
   const [fullName, setFullName] = useState('');
@@ -283,6 +286,17 @@ export function AttendanceForm({
             >
               <Volume2 className="w-4 h-4" />
               <span>{t.replayVoiceBtn}</span>
+            </button>
+          )}
+          {onCheckName && (
+            <button
+              type="button"
+              data-testid="check-name-btn"
+              onClick={() => onCheckName(submittedRecord.fullName)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              <span>{t.checkNameBtn}</span>
             </button>
           )}
           <button

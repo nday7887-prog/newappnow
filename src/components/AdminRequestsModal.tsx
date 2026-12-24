@@ -3,6 +3,7 @@ import {
   Building2,
   Check,
   Clock,
+  Eye,
   ShieldCheck,
   UserCheck,
   UserX,
@@ -25,6 +26,7 @@ interface AdminRequestsModalProps {
   onApprove: (req: AdminAccessRequest) => Promise<void>;
   onReject: (req: AdminAccessRequest) => Promise<void>;
   onRevoke: (admin: AdminAccount) => Promise<void>;
+  onInspectAdmin?: (admin: AdminAccount) => void;
   onClose: () => void;
 }
 
@@ -54,6 +56,7 @@ export function AdminRequestsModal({
   onApprove,
   onReject,
   onRevoke,
+  onInspectAdmin,
   onClose,
 }: AdminRequestsModalProps) {
   const [activeTab, setActiveTab] = useState<ModalTab>('pending');
@@ -296,15 +299,32 @@ export function AdminRequestsModal({
                           <p className="text-xs text-slate-500 truncate">{admin.organization}</p>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleAction(admin.uid, () => onRevoke(admin))}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        <span>{t.adminRevokeBtn}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {onInspectAdmin && (
+                          <button
+                            type="button"
+                            data-testid={`inspect-admin-${admin.uid}`}
+                            disabled={isBusy}
+                            onClick={() => {
+                              onInspectAdmin(admin);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{t.adminInspectBtn}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAction(admin.uid, () => onRevoke(admin))}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          <span>{t.adminRevokeBtn}</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })

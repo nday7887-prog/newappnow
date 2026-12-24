@@ -265,10 +265,14 @@ service cloud.firestore {
         resource == null ||
         existing().isPublicCheckIn == true ||
         existing().allowParticipantViewList == true ||
-        (isApprovedAdmin() && existing().ownerId == request.auth.uid)
+        (isApprovedAdmin() && existing().ownerId == request.auth.uid) ||
+        isSuperAdmin()
       );
 
-      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerId == request.auth.uid ||
+        (isSuperAdmin() && resource.data.ownerId is string)
+      );
 
       allow create: if isApprovedAdmin()
         && isValidId(sessionId)
@@ -301,12 +305,14 @@ service cloud.firestore {
       match /entries/{entryId} {
         allow get: if isValidId(sessionId) && isValidId(entryId) && isVerifiedUser() && (
           existing().sessionOwnerId == request.auth.uid ||
-          existing().submittedBy == request.auth.uid
+          existing().submittedBy == request.auth.uid ||
+          isSuperAdmin()
         );
 
         allow list: if isVerifiedUser() && (
           resource.data.sessionOwnerId == request.auth.uid ||
-          resource.data.submittedBy == request.auth.uid
+          resource.data.submittedBy == request.auth.uid ||
+          (isSuperAdmin() && resource.data.sessionOwnerId is string)
         );
 
         // Allow both verified users and unauthenticated QR participants to submit entries to an active public check-in session
@@ -362,12 +368,16 @@ service cloud.firestore {
         allow get: if isValidId(sessionId) && isValidId(entryId) && (
           existing().allowParticipantViewList == true ||
           (!('allowParticipantViewList' in existing()) && existing().isPublicCheckIn == true) ||
-          (isVerifiedUser() && existing().sessionOwnerId == request.auth.uid)
+          (isVerifiedUser() && existing().sessionOwnerId == request.auth.uid) ||
+          isSuperAdmin()
         );
 
         allow list: if resource.data.allowParticipantViewList == true ||
           (!('allowParticipantViewList' in resource.data) && resource.data.isPublicCheckIn == true) || (
-          isVerifiedUser() && resource.data.sessionOwnerId == request.auth.uid
+          isVerifiedUser() && (
+            resource.data.sessionOwnerId == request.auth.uid ||
+            (isSuperAdmin() && resource.data.sessionOwnerId is string)
+          )
         );
 
         allow create: if isValidId(sessionId)
@@ -423,9 +433,15 @@ service cloud.firestore {
 
       // Meeting Appendix Photos
       match /photos/{photoId} {
-        allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+        allow get: if isValidId(sessionId) && isValidId(photoId) && isVerifiedUser() && (
+          existing().ownerId == request.auth.uid ||
+          isSuperAdmin()
+        );
 
-        allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow list: if isVerifiedUser() && (
+          resource.data.ownerId == request.auth.uid ||
+          (isSuperAdmin() && resource.data.ownerId is string)
+        );
 
         allow create: if isValidId(sessionId)
           && isValidId(photoId)
