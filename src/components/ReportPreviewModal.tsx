@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { FileSpreadsheet, FileText, Printer, RotateCcw, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FileDown, FileSpreadsheet, FileText, Loader2, Printer, RotateCcw, X } from 'lucide-react';
 import type {
   AppLanguage,
   AppendixPhoto,
@@ -26,11 +26,17 @@ interface ReportPreviewModalProps {
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
   initialScope?: ExportScope;
-  intendedFormat?: 'word' | 'excel' | null;
+  intendedFormat?: 'word' | 'excel' | 'pdf' | null;
   onLanguageChange: (language: AppLanguage) => void;
   onClose: () => void;
   onExportWord: (language: AppLanguage, scope: ExportScope, customFileName?: string) => void;
   onExportExcel: (language: AppLanguage, scope: ExportScope, customFileName?: string) => void;
+  onExportPdf?: (
+    element: HTMLElement | null,
+    language: AppLanguage,
+    scope: ExportScope,
+    customFileName?: string
+  ) => Promise<void> | void;
 }
 
 function renderFormattedLines(text: string) {
@@ -85,8 +91,11 @@ export function ReportPreviewModal({
   onClose,
   onExportWord,
   onExportExcel,
+  onExportPdf,
 }: ReportPreviewModalProps) {
   const [activeScope, setActiveScope] = useState<ExportScope>(initialScope);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const printableAreaRef = useRef<HTMLDivElement>(null);
 
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
   const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
@@ -130,7 +139,13 @@ export function ReportPreviewModal({
     defaultFileName
   );
   const fileExtHint =
-    intendedFormat === 'excel' ? '.xlsx' : intendedFormat === 'word' ? '.doc' : '.doc / .xlsx';
+    intendedFormat === 'excel'
+      ? '.xlsx'
+      : intendedFormat === 'word'
+        ? '.doc'
+        : intendedFormat === 'pdf'
+          ? '.pdf'
+          : '.pdf / .doc / .xlsx';
 
   const includeReport = activeScope === 'report' || activeScope === 'both';
   const includeAttendance = activeScope === 'attendance' || activeScope === 'both';
@@ -145,6 +160,16 @@ export function ReportPreviewModal({
     window.addEventListener('afterprint', restoreTitle);
     window.print();
     window.setTimeout(restoreTitle, 1500);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!onExportPdf || isGeneratingPdf) return;
+    setIsGeneratingPdf(true);
+    try {
+      await onExportPdf(printableAreaRef.current, language, activeScope, effectiveFileName);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   const scopeOptions: { id: ExportScope; label: string; desc: string }[] = [
@@ -228,11 +253,29 @@ export function ReportPreviewModal({
               <FileText className="w-3.5 h-3.5" />
               <span>{isEnglishView ? 'Word (EN)' : 'Word (.doc)'}</span>
             </button>
+            {onExportPdf && (
+              <button
+                type="button"
+                data-testid="preview-download-pdf-btn"
+                disabled={isGeneratingPdf}
+                onClick={() => void handleDownloadPdf()}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  intendedFormat === 'pdf' ? 'ring-2 ring-rose-300 ring-offset-1' : ''
+                }`}
+              >
+                {isGeneratingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="w-3.5 h-3.5" />
+                )}
+                <span>{isGeneratingPdf ? t.generatingPdfBtn : t.downloadPdfBtn}</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="preview-print-pdf-btn"
               onClick={handlePrintPdf}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{t.printPdfBtn}</span>
@@ -278,7 +321,9 @@ export function ReportPreviewModal({
               <p className="text-xs font-medium text-indigo-700">
                 {intendedFormat === 'excel'
                   ? t.previewBeforeDownloadBannerExcel
-                  : t.previewBeforeDownloadBannerWord}
+                  : intendedFormat === 'pdf'
+                    ? t.previewBeforeDownloadBannerPdf
+                    : t.previewBeforeDownloadBannerWord}
               </p>
             )}
           </div>
@@ -330,6 +375,7 @@ export function ReportPreviewModal({
         {/* Scrollable A4 Document Canvas */}
         <div className="print-modal-scroll flex-1 overflow-y-auto p-4 sm:p-6">
           <div
+            ref={printableAreaRef}
             id="official-report-printable-area"
             data-testid="official-report-preview-sheet"
             data-report-language={isEnglishView ? 'en' : 'km'}

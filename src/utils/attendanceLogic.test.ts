@@ -827,4 +827,9 @@ test('Khmer report displays Khmer numerals in solar date and Word export skips e
   assert.ok(html.includes('ភ្នំពេញ, ត្រូវនឹងថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦'));
 });
 
-
+test('sanitizeExportFileName strips trailing .pdf, .doc, and .xlsx extensions without duplication', () => {
+  assert.equal(sanitizeExportFileName('របាយការណ៍ប្រចាំខែ.pdf', 'fallback'), 'របាយការណ៍ប្រចាំខែ');
+  assert.equal(sanitizeExportFileName('Meeting Report.PDF', 'fallback'), 'Meeting Report');
+  assert.equal(sanitizeExportFileName('Attendance.docx', 'fallback'), 'Attendance');
+  assert.equal(sanitizeExportFileName('Roster.xlsx', 'fallback'), 'Roster');
+});

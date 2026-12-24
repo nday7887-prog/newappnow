@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useId, useImperativeHandle, useRef, useS
 import { createPortal } from 'react-dom';
 import {
   Check,
+  CheckCircle2,
   ClipboardPaste,
   Copy,
   Eraser,
   ImagePlus,
+  Loader2,
   Maximize2,
   PenTool,
   Trash2,
@@ -26,6 +28,22 @@ export interface SignaturePadHandle {
 
 type DrawTool = 'pen' | 'eraser';
 
+interface DrawPoint {
+  x: number;
+  y: number;
+}
+
+interface DrawStroke {
+  tool: DrawTool;
+  size: number;
+  points: DrawPoint[];
+}
+
+interface HistoryEntry {
+  baseUrl: string;
+  strokes: DrawStroke[];
+}
+
 interface SignaturePadProps {
   label: string;
   required?: boolean;
@@ -34,6 +52,9 @@ interface SignaturePadProps {
   initialValue?: string;
   language?: AppLanguage;
   testId?: string;
+  primaryActionLabel?: string;
+  primaryActionBusy?: boolean;
+  onPrimaryAction?: (dataUrl: string) => Promise<boolean | void> | boolean | void;
   onChange?: (dataUrl: string) => void;
   onCommit?: (dataUrl: string) => void;
   onNotify?: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -174,6 +195,9 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       initialValue = '',
       language = 'km',
       testId = 'signature-canvas',
+      primaryActionLabel,
+      primaryActionBusy = false,
+      onPrimaryAction,
       onChange,
       onCommit,
       onNotify,
@@ -196,6 +220,7 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
     const [eraserSize, setEraserSize] = useState<number>(ERASER_SIZES[1].size);
     const [modalEmpty, setModalEmpty] = useState(true);
     const [canUndo, setCanUndo] = useState(false);
+    const [primarySubmitting, setPrimarySubmitting] = useState(false);
     const [cursorPos, setCursorPos] = useState<{ x: number; y: number; visible: boolean }>({
       x: 0,
       y: 0,
@@ -206,10 +231,14 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
     const modalCanvasRef = useRef<HTMLCanvasElement>(null);
     const isDrawingRef = useRef(false);
     const activePointerIdRef = useRef<number | null>(null);
-    const undoStackRef = useRef<string[]>([]);
-    const modalSnapshotRef = useRef<string>('');
+    const baseImageUrlRef = useRef<string>('');
+    const baseImageElRef = useRef<HTMLImageElement | null>(null);
+    const strokesRef = useRef<DrawStroke[]>([]);
+    const currentStrokeRef = useRef<DrawStroke | null>(null);
+    const historyRef = useRef<HistoryEntry[]>([]);
     const dprRef = useRef<number>(2);
-    const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+    const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+    const lastPointRef = useRef<DrawPoint | null>(null);
 
     const isEmpty = !previewUrl;
 
@@ -248,12 +277,63 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       applySignatureDataUrl('');
     }, [applySignatureDataUrl]);
 
-    const drawUrlOnModalCanvas = useCallback((dataUrl: string) => {
+    const configureStrokeStyle = useCallback(
+      (ctx: CanvasRenderingContext2D, tool: DrawTool, size: number) => {
+        const dpr = dprRef.current;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (tool === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.fillStyle = 'rgba(0,0,0,1)';
+          ctx.lineWidth = size;
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = PEN_COLOR;
+          ctx.fillStyle = PEN_COLOR;
+          ctx.lineWidth = size;
+        }
+      },
+      []
+    );
+
+    const drawStrokeOnCtx = useCallback(
+      (ctx: CanvasRenderingContext2D, stroke: DrawStroke, width: number, height: number) => {
+        if (stroke.points.length === 0 || width <= 0 || height <= 0) return;
+        configureStrokeStyle(ctx, stroke.tool, stroke.size);
+
+        const toPx = (pt: DrawPoint) => ({ x: pt.x * width, y: pt.y * height });
+        const first = toPx(stroke.points[0]);
+
+        if (stroke.points.length === 1) {
+          ctx.beginPath();
+          ctx.arc(first.x, first.y, stroke.size / 2, 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(first.x, first.y);
+        for (let i = 1; i < stroke.points.length - 1; i++) {
+          const curr = toPx(stroke.points[i]);
+          const next = toPx(stroke.points[i + 1]);
+          const midX = (curr.x + next.x) / 2;
+          const midY = (curr.y + next.y) / 2;
+          ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+        }
+        const last = toPx(stroke.points[stroke.points.length - 1]);
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+      },
+      [configureStrokeStyle]
+    );
+
+    const redrawModalCanvas = useCallback(() => {
       const canvas = modalCanvasRef.current;
-      const wrapper = modalWrapperRef.current;
-      if (!canvas || !wrapper) return;
-      const rect = wrapper.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      if (!canvas) return;
+      const { width, height } = canvasSizeRef.current;
+      if (width <= 0 || height <= 0) return;
 
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -263,80 +343,77 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.restore();
 
-      if (!dataUrl) return;
-
-      const img = new Image();
-      img.onload = () => {
-        const curCanvas = modalCanvasRef.current;
-        const curWrapper = modalWrapperRef.current;
-        if (!curCanvas || !curWrapper) return;
-        const curRect = curWrapper.getBoundingClientRect();
-        const curCtx = curCanvas.getContext('2d');
-        if (!curCtx) return;
-
-        curCtx.save();
-        curCtx.setTransform(1, 0, 0, 1, 0, 0);
-        curCtx.clearRect(0, 0, curCanvas.width, curCanvas.height);
-        curCtx.restore();
-
-        curCtx.save();
-        curCtx.globalCompositeOperation = 'source-over';
+      const img = baseImageElRef.current;
+      if (baseImageUrlRef.current && img && img.complete && img.naturalWidth > 0) {
+        const dpr = dprRef.current;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
         const pad = 16;
         const box = fitContain(
-          img.width,
-          img.height,
-          Math.max(40, curRect.width - pad * 2),
-          Math.max(40, curRect.height - pad * 2)
+          img.naturalWidth,
+          img.naturalHeight,
+          Math.max(40, width - pad * 2),
+          Math.max(40, height - pad * 2)
         );
-        curCtx.drawImage(img, box.x + pad, box.y + pad, box.width, box.height);
-        curCtx.restore();
-      };
-      img.src = dataUrl;
-    }, []);
+        ctx.drawImage(img, box.x + pad, box.y + pad, box.width, box.height);
+        ctx.restore();
+      }
 
-    const syncModalCanvasSize = useCallback(
-      (preserveExisting: boolean) => {
-        const canvas = modalCanvasRef.current;
-        const wrapper = modalWrapperRef.current;
-        if (!canvas || !wrapper) return;
+      for (const stroke of strokesRef.current) {
+        drawStrokeOnCtx(ctx, stroke, width, height);
+      }
+    }, [drawStrokeOnCtx]);
 
-        const rect = wrapper.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-
-        let savedUrl = modalSnapshotRef.current;
-        if (preserveExisting && canvas.width > 0 && canvas.height > 0) {
-          savedUrl = hasVisiblePixels(canvas) ? canvas.toDataURL('image/png') : '';
-          modalSnapshotRef.current = savedUrl;
+    const loadBaseImageAndRedraw = useCallback(
+      (url: string) => {
+        baseImageUrlRef.current = url;
+        if (!url) {
+          baseImageElRef.current = null;
+          redrawModalCanvas();
+          return;
         }
-
-        const dpr = Math.max(window.devicePixelRatio || 1, 2);
-        dprRef.current = dpr;
-        canvas.width = Math.round(rect.width * dpr);
-        canvas.height = Math.round(rect.height * dpr);
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-
-        if (savedUrl) {
-          drawUrlOnModalCanvas(savedUrl);
-        }
+        const img = new Image();
+        img.onload = () => {
+          if (baseImageUrlRef.current !== url) return;
+          baseImageElRef.current = img;
+          redrawModalCanvas();
+        };
+        img.src = url;
       },
-      [drawUrlOnModalCanvas]
+      [redrawModalCanvas]
     );
+
+    const syncModalCanvasSize = useCallback(() => {
+      const canvas = modalCanvasRef.current;
+      const wrapper = modalWrapperRef.current;
+      if (!canvas || !wrapper) return;
+
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2);
+      dprRef.current = dpr;
+      canvasSizeRef.current = { width: rect.width, height: rect.height };
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+
+      redrawModalCanvas();
+    }, [redrawModalCanvas]);
 
     const openFullscreen = useCallback(
       (tool: DrawTool = 'pen') => {
+        const startUrl = snapshotUrlRef.current || '';
         setActiveTool(tool);
-        modalSnapshotRef.current = snapshotUrlRef.current || '';
-        undoStackRef.current = [];
+        baseImageUrlRef.current = startUrl;
+        baseImageElRef.current = null;
+        strokesRef.current = [];
+        currentStrokeRef.current = null;
+        historyRef.current = [];
         setCanUndo(false);
-        setModalEmpty(!snapshotUrlRef.current);
+        setModalEmpty(!startUrl);
         setCursorPos({ x: 0, y: 0, visible: false });
+        setPrimarySubmitting(false);
         setIsOpen(true);
       },
       []
@@ -346,18 +423,23 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
     useEffect(() => {
       if (!isOpen) return;
       const prevOverflow = document.body.style.overflow;
+      const prevOverscroll = document.body.style.overscrollBehavior;
       document.body.style.overflow = 'hidden';
+      document.body.style.overscrollBehavior = 'none';
 
       const rafId = window.requestAnimationFrame(() => {
-        syncModalCanvasSize(false);
+        syncModalCanvasSize();
+        if (baseImageUrlRef.current) {
+          loadBaseImageAndRedraw(baseImageUrlRef.current);
+        }
       });
 
       const handleResize = () => {
-        syncModalCanvasSize(true);
+        syncModalCanvasSize();
       };
 
       const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !primarySubmitting && !primaryActionBusy) {
           setIsOpen(false);
         }
       };
@@ -367,10 +449,11 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       return () => {
         window.cancelAnimationFrame(rafId);
         document.body.style.overflow = prevOverflow;
+        document.body.style.overscrollBehavior = prevOverscroll;
         window.removeEventListener('resize', handleResize);
         window.removeEventListener('keydown', handleKeyDown);
       };
-    }, [isOpen, syncModalCanvasSize]);
+    }, [isOpen, syncModalCanvasSize, loadBaseImageAndRedraw, primarySubmitting, primaryActionBusy]);
 
     useImperativeHandle(
       ref,
@@ -383,79 +466,76 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       [clear, openFullscreen]
     );
 
-    const pushUndoSnapshot = () => {
-      const canvas = modalCanvasRef.current;
-      if (!canvas) return;
-      const snap = hasVisiblePixels(canvas) ? canvas.toDataURL('image/png') : '';
-      undoStackRef.current.push(snap);
-      if (undoStackRef.current.length > MAX_UNDO_STEPS) {
-        undoStackRef.current.shift();
+    const pushHistorySnapshot = () => {
+      historyRef.current.push({
+        baseUrl: baseImageUrlRef.current,
+        strokes: strokesRef.current.slice(),
+      });
+      if (historyRef.current.length > MAX_UNDO_STEPS) {
+        historyRef.current.shift();
       }
-      setCanUndo(undoStackRef.current.length > 0);
+      setCanUndo(historyRef.current.length > 0);
+    };
+
+    const recomputeModalEmpty = () => {
+      const hasPen = strokesRef.current.some((s) => s.tool === 'pen');
+      setModalEmpty(!baseImageUrlRef.current && !hasPen);
     };
 
     const handleUndo = () => {
-      const stack = undoStackRef.current;
-      if (stack.length === 0) return;
-      const prevUrl = stack.pop() ?? '';
-      setCanUndo(stack.length > 0);
-      modalSnapshotRef.current = prevUrl;
-      drawUrlOnModalCanvas(prevUrl);
-      setModalEmpty(!prevUrl);
+      const prev = historyRef.current.pop();
+      if (!prev) return;
+      setCanUndo(historyRef.current.length > 0);
+      strokesRef.current = prev.strokes;
+      if (prev.baseUrl !== baseImageUrlRef.current) {
+        loadBaseImageAndRedraw(prev.baseUrl);
+      } else {
+        redrawModalCanvas();
+      }
+      recomputeModalEmpty();
     };
 
     const handleClearModal = () => {
-      const canvas = modalCanvasRef.current;
-      if (!canvas) return;
-      if (hasVisiblePixels(canvas)) {
-        pushUndoSnapshot();
+      if (baseImageUrlRef.current || strokesRef.current.length > 0) {
+        pushHistorySnapshot();
       }
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.restore();
-      }
-      modalSnapshotRef.current = '';
+      baseImageUrlRef.current = '';
+      baseImageElRef.current = null;
+      strokesRef.current = [];
+      currentStrokeRef.current = null;
+      redrawModalCanvas();
       setModalEmpty(true);
     };
 
-    const getCanvasPoint = (clientX: number, clientY: number) => {
+    const getCanvasPoint = (clientX: number, clientY: number): DrawPoint => {
       const canvas = modalCanvasRef.current;
       if (!canvas) return { x: 0, y: 0 };
       const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvasSizeRef.current = { width: rect.width, height: rect.height };
+      }
       return {
         x: clientX - rect.left,
         y: clientY - rect.top,
       };
     };
 
-    const applyStrokeContext = (ctx: CanvasRenderingContext2D, tool: DrawTool) => {
-      const dpr = dprRef.current;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      if (tool === 'eraser') {
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.fillStyle = 'rgba(0,0,0,1)';
-        ctx.lineWidth = eraserSize;
-      } else {
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.strokeStyle = PEN_COLOR;
-        ctx.fillStyle = PEN_COLOR;
-        ctx.lineWidth = 3.2;
-      }
-    };
-
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (isDrawingRef.current && activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+        return;
+      }
       e.preventDefault();
+      e.stopPropagation();
+
       const canvas = modalCanvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+
+      const pt = getCanvasPoint(e.clientX, e.clientY);
+      const { width, height } = canvasSizeRef.current;
+      if (width <= 0 || height <= 0) return;
 
       try {
         canvas.setPointerCapture(e.pointerId);
@@ -463,54 +543,75 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         // Ignore pointer capture issues on older WebViews
       }
 
-      pushUndoSnapshot();
+      pushHistorySnapshot();
       isDrawingRef.current = true;
       activePointerIdRef.current = e.pointerId;
-
-      const pt = getCanvasPoint(e.clientX, e.clientY);
       lastPointRef.current = pt;
+
+      const strokeSize = activeTool === 'eraser' ? eraserSize : 3.2;
+      const stroke: DrawStroke = {
+        tool: activeTool,
+        size: strokeSize,
+        points: [{ x: pt.x / width, y: pt.y / height }],
+      };
+      currentStrokeRef.current = stroke;
+      strokesRef.current.push(stroke);
 
       if (e.pointerType === 'mouse') {
         setCursorPos({ x: pt.x, y: pt.y, visible: true });
       }
 
-      applyStrokeContext(ctx, activeTool);
+      configureStrokeStyle(ctx, stroke.tool, stroke.size);
       ctx.beginPath();
-      // Draw a dot immediately on single tap for both pen and eraser
-      const radius = (activeTool === 'eraser' ? eraserSize : 3.2) / 2;
-      ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, stroke.size / 2, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.beginPath();
-      ctx.moveTo(pt.x, pt.y);
-
-      if (activeTool === 'pen') {
+      if (stroke.tool === 'pen') {
         setModalEmpty(false);
       }
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-      const pt = getCanvasPoint(e.clientX, e.clientY);
+      const mainPt = getCanvasPoint(e.clientX, e.clientY);
       if (e.pointerType === 'mouse') {
-        setCursorPos({ x: pt.x, y: pt.y, visible: true });
+        setCursorPos({ x: mainPt.x, y: mainPt.y, visible: true });
       }
       if (!isDrawingRef.current || activePointerIdRef.current !== e.pointerId) return;
       e.preventDefault();
+      e.stopPropagation();
+
       const canvas = modalCanvasRef.current;
-      if (!canvas) return;
+      const stroke = currentStrokeRef.current;
+      if (!canvas || !stroke) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      applyStrokeContext(ctx, activeTool);
-      const prev = lastPointRef.current || pt;
-      const midX = (prev.x + pt.x) / 2;
-      const midY = (prev.y + pt.y) / 2;
-      ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.quadraticCurveTo(prev.x, prev.y, midX, midY);
-      ctx.lineTo(pt.x, pt.y);
-      ctx.stroke();
-      lastPointRef.current = pt;
+      const { width, height } = canvasSizeRef.current;
+      if (width <= 0 || height <= 0) return;
+
+      const native = e.nativeEvent as PointerEvent;
+      const coalesced =
+        typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+      const samples = coalesced.length > 0 ? coalesced : [native];
+
+      configureStrokeStyle(ctx, stroke.tool, stroke.size);
+
+      for (const sample of samples) {
+        const pt = getCanvasPoint(sample.clientX, sample.clientY);
+        const prev = lastPointRef.current || pt;
+        const dx = pt.x - prev.x;
+        const dy = pt.y - prev.y;
+        if (dx * dx + dy * dy < 0.25) continue;
+
+        stroke.points.push({ x: pt.x / width, y: pt.y / height });
+
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.stroke();
+
+        lastPointRef.current = pt;
+      }
     };
 
     const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -518,6 +619,7 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       isDrawingRef.current = false;
       activePointerIdRef.current = null;
       lastPointRef.current = null;
+      currentStrokeRef.current = null;
 
       const canvas = modalCanvasRef.current;
       if (canvas) {
@@ -526,19 +628,34 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         } catch {
           // Ignore
         }
-        const ctx = canvas.getContext('2d');
-        ctx?.closePath();
-        const nonEmpty = hasVisiblePixels(canvas);
-        setModalEmpty(!nonEmpty);
-        modalSnapshotRef.current = nonEmpty ? canvas.toDataURL('image/png') : '';
       }
+      recomputeModalEmpty();
+    };
+
+    const exportCurrentModalUrl = () => {
+      const canvas = modalCanvasRef.current;
+      if (!canvas) return '';
+      redrawModalCanvas();
+      return compressCanvasToDataUrl(canvas);
     };
 
     const handleSaveModal = () => {
-      const canvas = modalCanvasRef.current;
-      const url = canvas ? compressCanvasToDataUrl(canvas) : '';
+      const url = exportCurrentModalUrl();
       applySignatureDataUrl(url);
       setIsOpen(false);
+    };
+
+    const handlePrimaryModalAction = async () => {
+      if (!onPrimaryAction || primarySubmitting || primaryActionBusy) return;
+      const url = exportCurrentModalUrl();
+      applySignatureDataUrl(url);
+      setPrimarySubmitting(true);
+      try {
+        await onPrimaryAction(url);
+      } finally {
+        setPrimarySubmitting(false);
+        setIsOpen(false);
+      }
     };
 
     const handleCopy = useCallback(async () => {
@@ -608,7 +725,7 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
               aria-modal="true"
               aria-label={`${t.sigFullscreenTitle} - ${label}`}
               data-testid={`${testId}-fullscreen-modal`}
-              className="fixed inset-0 z-[100] bg-slate-100 flex flex-col select-none"
+              className="fixed inset-0 z-[100] bg-slate-100 flex flex-col select-none overscroll-none"
             >
               {/* Top Toolbar */}
               <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -713,9 +830,10 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
 
                   <button
                     type="button"
+                    disabled={primarySubmitting || primaryActionBusy}
                     onClick={() => setIsOpen(false)}
                     aria-label={t.cancelBtn}
-                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
+                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 rounded-lg transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -723,18 +841,18 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
               </div>
 
               {/* Fullscreen Drawing Area */}
-              <div className="flex-1 min-h-0 p-3 sm:p-5 flex items-center justify-center">
+              <div className="flex-1 min-h-0 p-3 sm:p-5 flex items-center justify-center touch-none overscroll-none">
                 <div
                   ref={modalWrapperRef}
-                  className="signature-pad-grid relative w-full h-full max-w-5xl rounded-2xl border-2 border-dashed border-slate-300 bg-white shadow-sm overflow-hidden"
+                  className="signature-pad-grid relative w-full h-full max-w-5xl rounded-2xl border-2 border-dashed border-slate-300 bg-white shadow-sm overflow-hidden touch-none overscroll-none"
                 >
                   {/* Signature Baseline Guide */}
-                  <div className="pointer-events-none absolute left-8 right-8 bottom-[26%] border-b border-dashed border-slate-300" />
+                  <div className="pointer-events-none absolute z-0 left-8 right-8 bottom-[26%] border-b border-dashed border-slate-300" />
 
                   <canvas
                     ref={modalCanvasRef}
                     data-testid={`${testId}-fullscreen-canvas`}
-                    className={`relative z-10 w-full h-full block touch-none ${
+                    className={`relative z-10 w-full h-full block touch-none select-none ${
                       activeTool === 'eraser' ? 'cursor-none' : 'cursor-crosshair'
                     }`}
                     onPointerDown={handlePointerDown}
@@ -763,7 +881,7 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
                   )}
 
                   {modalEmpty && activeTool === 'pen' && (
-                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-slate-400 px-4 text-center">
+                    <div className="pointer-events-none absolute z-0 inset-0 flex flex-col items-center justify-center text-slate-400 px-4 text-center">
                       <PenTool className="w-8 h-8 mb-2 opacity-50" />
                       <span className="text-sm font-medium">{t.sigEmptyCanvasHint}</span>
                     </div>
@@ -778,20 +896,38 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
                   <button
                     type="button"
                     data-testid={`${testId}-cancel-btn`}
+                    disabled={primarySubmitting || primaryActionBusy}
                     onClick={() => setIsOpen(false)}
-                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-medium rounded-xl transition-colors whitespace-nowrap"
+                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-sm font-medium rounded-xl transition-colors whitespace-nowrap"
                   >
                     {t.cancelBtn}
                   </button>
-                  <button
-                    type="button"
-                    data-testid={`${testId}-done-btn`}
-                    onClick={handleSaveModal}
-                    className="flex-1 sm:flex-initial min-h-[44px] px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors whitespace-nowrap shadow-xs"
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>{t.sigDoneBtn}</span>
-                  </button>
+                  {onPrimaryAction && primaryActionLabel && !modalEmpty ? (
+                    <button
+                      type="button"
+                      data-testid={`${testId}-primary-submit-btn`}
+                      disabled={primarySubmitting || primaryActionBusy}
+                      onClick={() => void handlePrimaryModalAction()}
+                      className="flex-1 sm:flex-initial min-h-[44px] px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors whitespace-nowrap shadow-xs"
+                    >
+                      {primarySubmitting || primaryActionBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" />
+                      )}
+                      <span>{primaryActionLabel}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`${testId}-done-btn`}
+                      onClick={handleSaveModal}
+                      className="flex-1 sm:flex-initial min-h-[44px] px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors whitespace-nowrap shadow-xs"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>{t.sigDoneBtn}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>,

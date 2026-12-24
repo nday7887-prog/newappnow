@@ -109,12 +109,15 @@ export function AttendanceForm({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitAttendanceWithSignature = async (signatureOverride?: string): Promise<boolean> => {
+    if (submitting) return false;
     if (allowVoiceFeedback && voiceEnabled) {
       prepareAudioFeedback(language);
     }
-    const signature = sigPadRef.current?.getDataUrl() || '';
+    const signature =
+      typeof signatureOverride === 'string'
+        ? signatureOverride
+        : sigPadRef.current?.getDataUrl() || '';
 
     const check = validateAttendanceInput(
       {
@@ -129,7 +132,7 @@ export function AttendanceForm({
 
     if (!check.valid) {
       onNotify(check.error || t.checkFormError, 'error');
-      return;
+      return false;
     }
 
     setSubmitting(true);
@@ -167,10 +170,17 @@ export function AttendanceForm({
         if (isParticipantMode) {
           setSubmittedRecord(recordSnapshot);
         }
+        return true;
       }
+      return false;
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitAttendanceWithSignature();
   };
 
   if (isParticipantMode && submittedRecord) {
@@ -393,6 +403,13 @@ export function AttendanceForm({
           required
           heightClass="h-32"
           testId="participant-signature-canvas"
+          primaryActionLabel={
+            isParticipantMode ? (submitting ? t.savingBtn : t.saveAttendanceBtn) : undefined
+          }
+          primaryActionBusy={isParticipantMode ? submitting : false}
+          onPrimaryAction={
+            isParticipantMode ? (dataUrl) => submitAttendanceWithSignature(dataUrl) : undefined
+          }
           onNotify={onNotify}
         />
 

@@ -518,3 +518,238 @@ export function exportAttendanceToWord(params: {
   );
   triggerDownload(blob, `${baseFileName}.doc`);
 }
+
+function waitForImagesInContainer(container: HTMLElement): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  if (imgs.length === 0) return Promise.resolve();
+  return Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const done = () => {
+          img.removeEventListener('load', done);
+          img.removeEventListener('error', done);
+          resolve();
+        };
+        img.addEventListener('load', done);
+        img.addEventListener('error', done);
+        window.setTimeout(done, 4000);
+      });
+    })
+  ).then(() => undefined);
+}
+
+function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
+  const groups: HTMLElement[] = [];
+
+  const flushNodesIntoGroup = (nodes: Element[]) => {
+    const meaningful = nodes.filter(
+      (n) =>
+        n instanceof HTMLElement &&
+        (n.textContent?.trim() !== '' || Boolean(n.querySelector('img')))
+    );
+    if (meaningful.length === 0) return;
+    const sheet = document.createElement('div');
+    sheet.className = rootClone.className;
+    sheet.classList.remove('border', 'border-slate-300', 'shadow-xs', 'mx-auto', 'p-6', 'sm:p-10');
+    sheet.style.width = '794px';
+    sheet.style.backgroundColor = '#ffffff';
+    sheet.style.color = '#0f172a';
+    sheet.style.padding = '8px 34px 12px 34px';
+    sheet.style.boxSizing = 'border-box';
+    for (const node of meaningful) {
+      if (node instanceof HTMLElement) {
+        node.classList.remove('border-t-2', 'border-dashed', 'border-slate-200', 'pt-6');
+      }
+      sheet.appendChild(node.cloneNode(true));
+    }
+    groups.push(sheet);
+  };
+
+  // Split recursively only at direct report-section / attendance-section .print-page-break markers
+  const topBlocks = Array.from(rootClone.children);
+  for (const block of topBlocks) {
+    if (!(block instanceof HTMLElement)) continue;
+    const pageBreakChildren = Array.from(block.querySelectorAll('.print-page-break')).filter(
+      (el) => el !== block
+    );
+    if (pageBreakChildren.length === 0) {
+      flushNodesIntoGroup([block]);
+      continue;
+    }
+
+    // Separate nested page-break blocks (e.g., Photo Appendix, Standalone Matrix) from the main report block
+    const extracted: HTMLElement[] = [];
+    for (const pb of pageBreakChildren) {
+      if (!(pb instanceof HTMLElement)) continue;
+      pb.classList.remove('border-t-2', 'border-dashed', 'border-slate-200', 'pt-6');
+      const clonePb = pb.cloneNode(true) as HTMLElement;
+      extracted.push(clonePb);
+      pb.remove();
+    }
+    flushNodesIntoGroup([block]);
+    for (const ex of extracted) {
+      flushNodesIntoGroup([ex]);
+    }
+  }
+
+  return groups;
+}
+
+export async function exportReportToPdf(params: {
+  element: HTMLElement;
+  meta: SessionMeta;
+  language?: AppLanguage;
+  scope?: ExportScope;
+  customFileName?: string;
+}): Promise<void> {
+  const { element, meta, language = 'km', scope = 'both', customFileName } = params;
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas-pro'),
+    import('jspdf'),
+  ]);
+
+  if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+    await document.fonts.ready;
+  }
+
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.position = 'fixed';
+  host.style.left = '-12000px';
+  host.style.top = '0';
+  host.style.width = '794px';
+  host.style.backgroundColor = '#ffffff';
+  host.style.zIndex = '-1';
+  host.style.pointerEvents = 'none';
+
+  const clonedRoot = element.cloneNode(true) as HTMLElement;
+  const sectionSheets = collectPdfSectionGroups(clonedRoot);
+  if (sectionSheets.length === 0) {
+    throw new Error('No printable content found for PDF export');
+  }
+
+  sectionSheets.forEach((sheet) => host.appendChild(sheet));
+  document.body.appendChild(host);
+
+  try {
+    await waitForImagesInContainer(host);
+    // Allow browser layout to settle with webfonts before capture
+    await new Promise<void>((resolve) =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+    );
+
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+
+    const pageWidthMm = 210;
+    const pageHeightMm = 297;
+    const marginSideMm = 6;
+    const marginTopMm = 10;
+    const marginBottomMm = 10;
+    const contentWidthMm = pageWidthMm - marginSideMm * 2;
+    const contentHeightMm = pageHeightMm - marginTopMm - marginBottomMm;
+    const captureScale = 2;
+
+    let addedFirstPage = false;
+
+    for (const sheet of sectionSheets) {
+      const sheetRect = sheet.getBoundingClientRect();
+      // Collect safe bottom break points (in CSS px from top of sheet) for rows/paragraphs/images
+      const breakCandidatesCssPx: number[] = [];
+      const atomicElements = sheet.querySelectorAll('tr, img, p, h1, h2, h3, .grid > div');
+      atomicElements.forEach((node) => {
+        if (!(node instanceof HTMLElement)) return;
+        const r = node.getBoundingClientRect();
+        if (r.height > 0 && r.height < 260) {
+          breakCandidatesCssPx.push(r.bottom - sheetRect.top);
+        }
+      });
+
+      const canvas = await html2canvas(sheet, {
+        scale: captureScale,
+        useCORS: true,
+        allowTaint: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        width: 794,
+        windowWidth: 794,
+      });
+
+      if (canvas.width <= 0 || canvas.height <= 0) continue;
+
+      const pxPerMm = canvas.width / contentWidthMm;
+      const maxSliceHeightPx = Math.floor(contentHeightMm * pxPerMm);
+      const cssToCanvasRatio = canvas.height / Math.max(1, sheetRect.height);
+      const safeBreaksCanvasPx = breakCandidatesCssPx
+        .map((y) => Math.round(y * cssToCanvasRatio))
+        .filter((y) => y > 0 && y <= canvas.height)
+        .sort((a, b) => a - b);
+
+      let offsetY = 0;
+      while (offsetY < canvas.height - 2) {
+        const remaining = canvas.height - offsetY;
+        let sliceHeight = Math.min(remaining, maxSliceHeightPx);
+
+        if (remaining > maxSliceHeightPx) {
+          const minTarget = offsetY + Math.floor(maxSliceHeightPx * 0.62);
+          const maxTarget = offsetY + maxSliceHeightPx;
+          let bestBreak = -1;
+          for (let i = safeBreaksCanvasPx.length - 1; i >= 0; i--) {
+            const candidate = safeBreaksCanvasPx[i];
+            if (candidate <= maxTarget && candidate >= minTarget) {
+              bestBreak = candidate;
+              break;
+            }
+          }
+          if (bestBreak > offsetY) {
+            sliceHeight = bestBreak - offsetY;
+          }
+        }
+
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = sliceHeight;
+        const sliceCtx = sliceCanvas.getContext('2d');
+        if (!sliceCtx) break;
+        sliceCtx.fillStyle = '#ffffff';
+        sliceCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        sliceCtx.drawImage(
+          canvas,
+          0,
+          offsetY,
+          canvas.width,
+          sliceHeight,
+          0,
+          0,
+          sliceCanvas.width,
+          sliceHeight
+        );
+
+        const imgData = sliceCanvas.toDataURL('image/jpeg', 0.93);
+        const renderHeightMm = sliceHeight / pxPerMm;
+
+        if (addedFirstPage) {
+          pdf.addPage('a4', 'portrait');
+        } else {
+          addedFirstPage = true;
+        }
+        pdf.addImage(imgData, 'JPEG', marginSideMm, marginTopMm, contentWidthMm, renderHeightMm);
+
+        offsetY += sliceHeight;
+      }
+    }
+
+    const baseFileName = sanitizeExportFileName(
+      customFileName || buildDefaultExportFileName(meta, language, scope),
+      language === 'en' ? 'Attendance_Report' : 'បញ្ជីវត្តមាន'
+    );
+    pdf.save(`${baseFileName}.pdf`);
+  } finally {
+    document.body.removeChild(host);
+  }
+}

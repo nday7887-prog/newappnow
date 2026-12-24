@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileBadge,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Files,
@@ -98,7 +99,11 @@ import {
   mergeRolesInEntries,
   reassignEntriesRole,
 } from './utils/attendanceLogic';
-import { exportAttendanceToExcel, exportAttendanceToWord } from './utils/exporters';
+import {
+  exportAttendanceToExcel,
+  exportAttendanceToWord,
+  exportReportToPdf,
+} from './utils/exporters';
 import { getStoredLanguage, saveStoredLanguage, UI_COPY } from './utils/i18n';
 import {
   announceRegisteredCount,
@@ -219,7 +224,9 @@ function AttendanceAppContent() {
   const [roleManagerInitialRole, setRoleManagerInitialRole] = useState<string | null>(null);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
   const [previewScope, setPreviewScope] = useState<ExportScope>('both');
-  const [previewIntendedFormat, setPreviewIntendedFormat] = useState<'word' | 'excel' | null>(null);
+  const [previewIntendedFormat, setPreviewIntendedFormat] = useState<
+    'word' | 'excel' | 'pdf' | null
+  >(null);
   const [editingEntry, setEditingEntry] = useState<AttendanceEntry | null>(null);
   const [confirmState, setConfirmState] = useState<
     | { mode: 'single'; entry: AttendanceEntry }
@@ -1315,31 +1322,27 @@ function AttendanceAppContent() {
   };
 
   const handleOpenPreviewBeforeDownload = (
-    format: 'word' | 'excel' | null,
+    format: 'word' | 'excel' | 'pdf' | null,
     scope: ExportScope = 'both'
   ) => {
+    const emptyMsg =
+      format === 'excel'
+        ? t.toastNoDataExcel
+        : format === 'pdf'
+          ? t.toastNoDataPdf
+          : t.toastNoDataWord;
     if (scope === 'attendance' && format && entries.length === 0) {
-      showToast(format === 'excel' ? t.toastNoDataExcel : t.toastNoDataWord, 'error');
+      showToast(emptyMsg, 'error');
       return;
     }
     if (
       scope !== 'attendance' &&
-      format === 'word' &&
+      format !== null &&
       entries.length === 0 &&
       !hasStructuredReportContent(meta) &&
       photos.length === 0
     ) {
-      showToast(t.toastNoDataWord, 'error');
-      return;
-    }
-    if (
-      scope !== 'attendance' &&
-      format === 'excel' &&
-      entries.length === 0 &&
-      !hasStructuredReportContent(meta) &&
-      photos.length === 0
-    ) {
-      showToast(t.toastNoDataExcel, 'error');
+      showToast(emptyMsg, 'error');
       return;
     }
     setPreviewScope(scope);
@@ -1411,6 +1414,44 @@ function AttendanceAppContent() {
       exportLang === 'en' ? t.toastWordDownloadingEn : t.toastWordDownloadingKm,
       'success'
     );
+  };
+
+  const handleExportPdf = async (
+    element: HTMLElement | null,
+    exportLang: AppLanguage = language,
+    exportScope: ExportScope = previewScope,
+    customFileName?: string
+  ) => {
+    if (exportScope === 'attendance' && entries.length === 0) {
+      showToast(t.toastNoDataPdf, 'error');
+      return;
+    }
+    if (
+      exportScope !== 'attendance' &&
+      entries.length === 0 &&
+      !hasStructuredReportContent(meta) &&
+      photos.length === 0
+    ) {
+      showToast(t.toastNoDataPdf, 'error');
+      return;
+    }
+    if (!element) {
+      showToast(t.toastPdfError, 'error');
+      return;
+    }
+    try {
+      await exportReportToPdf({
+        element,
+        meta,
+        language: exportLang,
+        scope: exportScope,
+        customFileName,
+      });
+      showToast(t.toastPdfSuccess, 'success');
+    } catch (err) {
+      console.error('PDF export error:', err);
+      showToast(t.toastPdfError, 'error');
+    }
   };
 
   const handleSeedDemo = async () => {
@@ -2047,6 +2088,15 @@ function AttendanceAppContent() {
                   <FileText className="w-4 h-4" />
                   <span>{t.downloadWordBtn}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPreviewBeforeDownload('pdf', 'both')}
+                  data-testid="topbar-download-pdf-btn"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>{t.downloadPdfBtn}</span>
+                </button>
               </div>
             </div>
 
@@ -2331,6 +2381,9 @@ function AttendanceAppContent() {
         onExportWord={handleExportWord}
         onExportExcel={(lang, scope, customFileName) =>
           void handleExportExcel(lang, scope, customFileName)
+        }
+        onExportPdf={(el, lang, scope, customFileName) =>
+          handleExportPdf(el, lang, scope, customFileName)
         }
       />
 

@@ -831,7 +831,7 @@ export function getFileDateSuffix(date: Date = new Date()): string {
 export function sanitizeExportFileName(rawName: string, fallback = 'បញ្ជីវត្តមាន'): string {
   const withoutExt = String(rawName || '')
     .trim()
-    .replace(/\.(docx?|xlsx?)$/i, '');
+    .replace(/\.(docx?|xlsx?|pdf)$/i, '');
   const cleaned = withoutExt
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
