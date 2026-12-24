@@ -943,23 +943,11 @@ export function buildParticipantShareUrl(
   }
 ): string {
   const url = new URL(baseHref);
-  url.searchParams.set('session', params.sessionId);
-  url.searchParams.set('mode', 'participant');
-  if (params.title && params.title.trim()) {
-    url.searchParams.set('title', params.title.trim().slice(0, 120));
-  } else {
-    url.searchParams.delete('title');
-  }
-  if (params.location && params.location.trim()) {
-    url.searchParams.set('location', params.location.trim().slice(0, 120));
-  } else {
-    url.searchParams.delete('location');
-  }
-  if (params.date && params.date.trim()) {
-    url.searchParams.set('date', params.date.trim().slice(0, 80));
-  } else {
-    url.searchParams.delete('date');
-  }
+  // Keep only origin + pathname and ultra-short parameters so social links stay compact and clean
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('s', params.sessionId);
+  url.searchParams.set('p', '1');
   return url.toString();
 }
 

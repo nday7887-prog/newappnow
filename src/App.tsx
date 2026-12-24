@@ -136,19 +136,22 @@ function getInitialUrlState(): {
   dateParam: string | null;
 } {
   const url = new URL(window.location.href);
-  let sessionId = url.searchParams.get('session') || '';
+  let sessionId = url.searchParams.get('s') || url.searchParams.get('session') || '';
   if (!sessionId || !isValidBlueprintId(sessionId)) {
     sessionId = generateSessionId();
     try {
+      url.searchParams.delete('s');
       url.searchParams.set('session', sessionId);
       window.history.replaceState({}, '', url.toString());
     } catch {
       // Ignore history errors in restricted sandboxes
     }
   }
+  const isParticipant =
+    url.searchParams.get('p') === '1' || url.searchParams.get('mode') === 'participant';
   return {
     sessionId,
-    isParticipant: url.searchParams.get('mode') === 'participant',
+    isParticipant,
     titleParam: url.searchParams.get('title'),
     locationParam: url.searchParams.get('location'),
     dateParam: url.searchParams.get('date'),
@@ -808,14 +811,10 @@ function AttendanceAppContent() {
   );
 
   const shareUrl = useMemo(() => {
-    const shareTitle = meta.reportTitle.trim() || meta.title;
     return buildParticipantShareUrl(window.location.href, {
       sessionId,
-      title: shareTitle,
-      location: meta.reportLocation,
-      date: meta.date,
     });
-  }, [sessionId, meta.title, meta.reportTitle, meta.reportLocation, meta.date]);
+  }, [sessionId]);
 
   // Keep document title & OpenGraph tags synced client-side as meeting metadata loads or updates
   useEffect(() => {

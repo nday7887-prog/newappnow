@@ -539,6 +539,185 @@ function waitForImagesInContainer(container: HTMLElement): Promise<void> {
   ).then(() => undefined);
 }
 
+export interface PdfBlockInterval {
+  top: number;
+  bottom: number;
+  keepWithNext?: boolean;
+}
+
+export interface PdfPageSlice {
+  startY: number;
+  endY: number;
+}
+
+/**
+ * Pure interval-aware PDF pagination planner:
+ * - Never slices strictly inside any unbreakable block (unless that block itself exceeds one page).
+ * - Pulls page breaks ABOVE trailing keepWithNext headings so section titles stay with their content.
+ * - Cuts in the whitespace gap between blocks so borders and Khmer subscripts stay crisp.
+ */
+export function computePdfPageSlices(params: {
+  totalHeightPx: number;
+  maxPageHeightPx: number;
+  blocks: readonly PdfBlockInterval[];
+}): PdfPageSlice[] {
+  const { totalHeightPx, maxPageHeightPx } = params;
+  if (totalHeightPx <= 0 || maxPageHeightPx <= 0) return [];
+
+  const blocks = params.blocks
+    .map((b) => ({
+      top: Math.max(0, Math.min(totalHeightPx, b.top)),
+      bottom: Math.max(0, Math.min(totalHeightPx, b.bottom)),
+      keepWithNext: Boolean(b.keepWithNext),
+    }))
+    .filter((b) => b.bottom > b.top)
+    .sort((a, b) => (a.top !== b.top ? a.top - b.top : a.bottom - b.bottom));
+
+  const slices: PdfPageSlice[] = [];
+  let offsetY = 0;
+
+  while (offsetY < totalHeightPx - 2) {
+    const remaining = totalHeightPx - offsetY;
+    if (remaining <= maxPageHeightPx) {
+      slices.push({ startY: offsetY, endY: totalHeightPx });
+      break;
+    }
+
+    const hardLimit = offsetY + maxPageHeightPx;
+    let cutY = hardLimit;
+
+    // Step 1: If hardLimit lands inside any unbreakable block, pull cutY up above its top
+    // Repeat until cutY is strictly outside every block (or hits offsetY)
+    let adjusted = true;
+    let guard = 0;
+    while (adjusted && guard < 200) {
+      adjusted = false;
+      guard++;
+      for (const b of blocks) {
+        if (b.bottom <= offsetY) continue;
+        if (b.top > cutY) break;
+        if (b.top < cutY && b.bottom > cutY) {
+          if (b.top > offsetY + 8) {
+            cutY = b.top;
+            adjusted = true;
+          }
+          break;
+        }
+      }
+    }
+
+    // Step 2: Avoid leaving keepWithNext headings orphaned at the very bottom of the page
+    let orphanGuard = 0;
+    while (orphanGuard < 20) {
+      orphanGuard++;
+      let trailingHeading: { top: number; bottom: number } | null = null;
+      for (const b of blocks) {
+        if (!b.keepWithNext) continue;
+        if (b.top <= offsetY + 8 || b.bottom > cutY) continue;
+        // Check whether any non-heading content starts AFTER this heading and finishes inside this page
+        const hasFollowingContentOnPage = blocks.some(
+          (other) =>
+            !other.keepWithNext &&
+            other.top >= b.bottom - 2 &&
+            other.bottom <= cutY + 1
+        );
+        if (!hasFollowingContentOnPage) {
+          if (!trailingHeading || b.top < trailingHeading.top) {
+            trailingHeading = b;
+          }
+        }
+      }
+      if (trailingHeading && trailingHeading.top > offsetY + 8) {
+        cutY = trailingHeading.top;
+      } else {
+        break;
+      }
+    }
+
+    // Step 3: Place the cut cleanly in the midpoint of the whitespace gap before the next block
+    let prevBottom = offsetY;
+    let nextTop = totalHeightPx;
+    for (const b of blocks) {
+      if (b.bottom <= cutY + 0.5 && b.bottom > prevBottom) {
+        prevBottom = b.bottom;
+      }
+      if (b.top >= cutY - 0.5 && b.top < nextTop) {
+        nextTop = b.top;
+      }
+    }
+    if (nextTop >= prevBottom && nextTop - prevBottom <= 40 && nextTop <= hardLimit) {
+      cutY = Math.round((prevBottom + nextTop) / 2);
+    } else if (prevBottom > offsetY + 8 && prevBottom <= hardLimit) {
+      cutY = Math.min(hardLimit, Math.round(prevBottom + Math.min(4, Math.max(0, (nextTop - prevBottom) / 2))));
+    }
+
+    // Safety fallback: never stall on an element taller than an entire page
+    if (cutY <= offsetY + 8) {
+      cutY = hardLimit;
+    }
+
+    slices.push({ startY: offsetY, endY: cutY });
+    offsetY = cutY;
+  }
+
+  return slices;
+}
+
+/**
+ * Inspect actual rendered canvas rows near targetY to snap onto a pure-white horizontal row
+ * so no Khmer subscript, descender, border line, or photo edge gets clipped by 1–4px.
+ */
+function refineCutToWhiteRow(
+  canvas: HTMLCanvasElement,
+  targetY: number,
+  minY: number,
+  maxY: number
+): number {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return targetY;
+
+  const clampedMin = Math.max(1, Math.floor(minY));
+  const clampedMax = Math.min(canvas.height - 1, Math.floor(maxY));
+  const clampedTarget = Math.max(clampedMin, Math.min(clampedMax, Math.round(targetY)));
+  if (clampedMax <= clampedMin) return clampedTarget;
+
+  const height = clampedMax - clampedMin + 1;
+  const data = ctx.getImageData(0, clampedMin, canvas.width, height).data;
+  const rowStride = canvas.width * 4;
+  // Sample every 2nd horizontal pixel for speed while reliably catching any text/border/photo row
+  const stepX = canvas.width > 1200 ? 4 : 2;
+
+  const isWhiteRow = (rowOffset: number): boolean => {
+    const start = rowOffset * rowStride;
+    for (let x = 0; x < canvas.width; x += stepX) {
+      const i = start + x * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      // Threshold catches dark text, colored images, and crisp table borders (#94a3b8 / #cbd5e1)
+      if (r < 245 || g < 245 || b < 245) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Prefer the white row closest to clampedTarget, searching slightly upward first to stay inside page limit
+  for (let delta = 0; delta <= height; delta++) {
+    const up = clampedTarget - delta;
+    if (up >= clampedMin && isWhiteRow(up - clampedMin)) {
+      return up;
+    }
+    if (delta <= 6) {
+      const down = clampedTarget + delta;
+      if (down <= clampedMax && isWhiteRow(down - clampedMin)) {
+        return down;
+      }
+    }
+  }
+  return clampedTarget;
+}
+
 function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
   const groups: HTMLElement[] = [];
 
@@ -555,7 +734,8 @@ function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
     sheet.style.width = '794px';
     sheet.style.backgroundColor = '#ffffff';
     sheet.style.color = '#0f172a';
-    sheet.style.padding = '8px 34px 12px 34px';
+    // Balanced tight horizontal padding so content fills the A4 page cleanly alongside PDF margins
+    sheet.style.padding = '4px 16px 8px 16px';
     sheet.style.boxSizing = 'border-box';
     for (const node of meaningful) {
       if (node instanceof HTMLElement) {
@@ -566,7 +746,6 @@ function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
     groups.push(sheet);
   };
 
-  // Split recursively only at direct report-section / attendance-section .print-page-break markers
   const topBlocks = Array.from(rootClone.children);
   for (const block of topBlocks) {
     if (!(block instanceof HTMLElement)) continue;
@@ -578,7 +757,6 @@ function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
       continue;
     }
 
-    // Separate nested page-break blocks (e.g., Photo Appendix, Standalone Matrix) from the main report block
     const extracted: HTMLElement[] = [];
     for (const pb of pageBreakChildren) {
       if (!(pb instanceof HTMLElement)) continue;
@@ -648,7 +826,7 @@ export async function exportReportToPdf(params: {
 
     const pageWidthMm = 210;
     const pageHeightMm = 297;
-    const marginSideMm = 6;
+    const marginSideMm = 8;
     const marginTopMm = 10;
     const marginBottomMm = 10;
     const contentWidthMm = pageWidthMm - marginSideMm * 2;
@@ -659,15 +837,46 @@ export async function exportReportToPdf(params: {
 
     for (const sheet of sectionSheets) {
       const sheetRect = sheet.getBoundingClientRect();
-      // Collect safe bottom break points (in CSS px from top of sheet) for rows/paragraphs/images
-      const breakCandidatesCssPx: number[] = [];
-      const atomicElements = sheet.querySelectorAll('tr, img, p, h1, h2, h3, .grid > div');
-      atomicElements.forEach((node) => {
-        if (!(node instanceof HTMLElement)) return;
+      // Collect unbreakable vertical intervals (text lines, headings, rows, signatures, photo pairs)
+      const atomicBlocksCssPx: PdfBlockInterval[] = [];
+      const seenElements = new Set<HTMLElement>();
+
+      const pushInterval = (node: Element, keepWithNext = false, extraPadPx = 0) => {
+        if (!(node instanceof HTMLElement) || seenElements.has(node)) return;
         const r = node.getBoundingClientRect();
-        if (r.height > 0 && r.height < 260) {
-          breakCandidatesCssPx.push(r.bottom - sheetRect.top);
-        }
+        if (r.height <= 0) return;
+        seenElements.add(node);
+        atomicBlocksCssPx.push({
+          top: Math.max(0, r.top - sheetRect.top - extraPadPx),
+          bottom: Math.max(0, r.bottom - sheetRect.top + extraPadPx),
+          keepWithNext,
+        });
+      };
+
+      // Priority 1: Explicit keep-together containers (photo rows, dual signatures, headers, composition rows)
+      sheet.querySelectorAll('[data-pdf-block="keep-together"]').forEach((node) => {
+        const keepNext = node.getAttribute('data-pdf-keep-next') === 'true';
+        pushInterval(node, keepNext, 3);
+      });
+
+      // Priority 2: Explicit headings that must stay attached to their following paragraph/table
+      sheet.querySelectorAll('[data-pdf-keep-next="true"]').forEach((node) => {
+        pushInterval(node, true, 3);
+      });
+
+      // Priority 3: Table rows, standalone paragraphs, headings, and images not already inside a keep-together block
+      sheet.querySelectorAll('tr, p, h1, h2, h3, img').forEach((node) => {
+        if (!(node instanceof HTMLElement)) return;
+        if (node.closest('[data-pdf-block="keep-together"]')) return;
+        // Skip paragraphs inside a table row since the entire <tr> is already atomic
+        if (node.tagName !== 'TR' && node.closest('tr')) return;
+        const keepNext =
+          node.getAttribute('data-pdf-keep-next') === 'true' ||
+          node.tagName === 'H1' ||
+          node.tagName === 'H2' ||
+          node.tagName === 'H3';
+        const pad = node.tagName === 'IMG' ? 2 : 3;
+        pushInterval(node, keepNext, pad);
       });
 
       const canvas = await html2canvas(sheet, {
@@ -685,30 +894,39 @@ export async function exportReportToPdf(params: {
       const pxPerMm = canvas.width / contentWidthMm;
       const maxSliceHeightPx = Math.floor(contentHeightMm * pxPerMm);
       const cssToCanvasRatio = canvas.height / Math.max(1, sheetRect.height);
-      const safeBreaksCanvasPx = breakCandidatesCssPx
-        .map((y) => Math.round(y * cssToCanvasRatio))
-        .filter((y) => y > 0 && y <= canvas.height)
-        .sort((a, b) => a - b);
 
-      let offsetY = 0;
-      while (offsetY < canvas.height - 2) {
-        const remaining = canvas.height - offsetY;
-        let sliceHeight = Math.min(remaining, maxSliceHeightPx);
+      const canvasBlocks: PdfBlockInterval[] = atomicBlocksCssPx.map((b) => ({
+        top: Math.round(b.top * cssToCanvasRatio),
+        bottom: Math.round(b.bottom * cssToCanvasRatio),
+        keepWithNext: b.keepWithNext,
+      }));
 
-        if (remaining > maxSliceHeightPx) {
-          const minTarget = offsetY + Math.floor(maxSliceHeightPx * 0.62);
-          const maxTarget = offsetY + maxSliceHeightPx;
-          let bestBreak = -1;
-          for (let i = safeBreaksCanvasPx.length - 1; i >= 0; i--) {
-            const candidate = safeBreaksCanvasPx[i];
-            if (candidate <= maxTarget && candidate >= minTarget) {
-              bestBreak = candidate;
-              break;
-            }
-          }
-          if (bestBreak > offsetY) {
-            sliceHeight = bestBreak - offsetY;
-          }
+      const plannedSlices = computePdfPageSlices({
+        totalHeightPx: canvas.height,
+        maxPageHeightPx: maxSliceHeightPx,
+        blocks: canvasBlocks,
+      });
+
+      let cursorY = 0;
+      for (let idx = 0; idx < plannedSlices.length; idx++) {
+        const isLast = idx === plannedSlices.length - 1;
+        let endY = isLast ? canvas.height : plannedSlices[idx].endY;
+        if (!isLast) {
+          endY = refineCutToWhiteRow(
+            canvas,
+            endY,
+            Math.max(cursorY + 20, endY - 48),
+            Math.min(canvas.height, cursorY + maxSliceHeightPx)
+          );
+        }
+
+        const sliceHeight = Math.max(1, endY - cursorY);
+        if (sliceHeight <= 2) break;
+
+        // Skip trailing all-white blank slices
+        if (sliceHeight < 60 && isLast) {
+          const checkRow = refineCutToWhiteRow(canvas, cursorY, cursorY, endY);
+          if (checkRow === cursorY && sliceHeight < 18) break;
         }
 
         const sliceCanvas = document.createElement('canvas');
@@ -721,7 +939,7 @@ export async function exportReportToPdf(params: {
         sliceCtx.drawImage(
           canvas,
           0,
-          offsetY,
+          cursorY,
           canvas.width,
           sliceHeight,
           0,
@@ -730,7 +948,7 @@ export async function exportReportToPdf(params: {
           sliceHeight
         );
 
-        const imgData = sliceCanvas.toDataURL('image/jpeg', 0.93);
+        const imgData = sliceCanvas.toDataURL('image/jpeg', 0.94);
         const renderHeightMm = sliceHeight / pxPerMm;
 
         if (addedFirstPage) {
@@ -740,7 +958,8 @@ export async function exportReportToPdf(params: {
         }
         pdf.addImage(imgData, 'JPEG', marginSideMm, marginTopMm, contentWidthMm, renderHeightMm);
 
-        offsetY += sliceHeight;
+        cursorY = endY;
+        if (cursorY >= canvas.height - 2) break;
       }
     }
 

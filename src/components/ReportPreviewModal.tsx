@@ -390,6 +390,8 @@ export function ReportPreviewModal({
                 {/* Nation & Kingdom Header (Khmer OS Muol Light: 12pt / 11pt motto) */}
                 <div
                   data-testid="report-nation-header"
+                  data-pdf-block="keep-together"
+                  data-pdf-keep-next="true"
                   className={`text-center space-y-0.5 leading-[1.6] ${
                     isEnglishView ? 'font-serif font-bold' : 'font-muol-light'
                   }`}
@@ -408,6 +410,7 @@ export function ReportPreviewModal({
                 {/* Institutional Header (Top-Left, Khmer OS Muol Light 11pt) */}
                 <div
                   data-testid="report-institution-header"
+                  data-pdf-block="keep-together"
                   className={`leading-[1.6] space-y-0.5 ${
                     isEnglishView
                       ? 'font-serif font-semibold text-[11pt]'
@@ -422,6 +425,8 @@ export function ReportPreviewModal({
                 {/* Report Title, Date, Location (Khmer OS Muol Light 12pt) */}
                 <div
                   data-testid="report-title-block"
+                  data-pdf-block="keep-together"
+                  data-pdf-keep-next="true"
                   className={`text-center space-y-1 pt-1 leading-[1.6] ${
                     isEnglishView
                       ? 'font-serif font-bold text-[12pt]'
@@ -458,7 +463,7 @@ export function ReportPreviewModal({
 
                   {resolved.reportObjectives && secNums.objectives && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.objectives}. {isEnglishView ? 'Objectives:' : 'គោលបំណង៖'}
                       </p>
                       {renderFormattedLines(resolved.reportObjectives)}
@@ -466,7 +471,7 @@ export function ReportPreviewModal({
                   )}
 
                   <div className="space-y-1">
-                    <p className="font-bold">
+                    <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                       {secNums.composition}.{' '}
                       {isEnglishView ? 'Participant Composition' : 'សមាសភាពចូលរួម'}
                     </p>
@@ -477,6 +482,7 @@ export function ReportPreviewModal({
                           return (
                             <div
                               key={r.role}
+                              data-pdf-block="keep-together"
                               className="grid grid-cols-12 gap-2 items-baseline"
                             >
                               <span className="col-span-6 sm:col-span-7">− {roleLabel}</span>
@@ -493,7 +499,10 @@ export function ReportPreviewModal({
                             </div>
                           );
                         })}
-                        <div className="grid grid-cols-12 gap-2 items-baseline font-bold pt-1 border-t border-slate-200 mt-1">
+                        <div
+                          data-pdf-block="keep-together"
+                          className="grid grid-cols-12 gap-2 items-baseline font-bold pt-1 border-t border-slate-200 mt-1"
+                        >
                           <span className="col-span-6 sm:col-span-7 text-right pr-3">
                             {isEnglishView ? 'Grand Total' : 'សរុបរួម'}
                           </span>
@@ -520,7 +529,7 @@ export function ReportPreviewModal({
 
                   {resolved.reportProcess && secNums.process && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.process}.{' '}
                         {isEnglishView
                           ? 'Workshop / Meeting Process'
@@ -532,13 +541,13 @@ export function ReportPreviewModal({
 
                   {secNums.achievements && (
                     <div className="space-y-1.5">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.achievements}.{' '}
                         {isEnglishView ? 'Achievements' : 'លទ្ធផលសម្រេចបាន'}
                       </p>
                       {resolved.reportStrengths && secNums.strengthsSub && (
                         <div className="space-y-1">
-                          <p className="font-bold pl-4">
+                          <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
                             {secNums.strengthsSub}. {isEnglishView ? 'Strengths' : 'ចំណុចល្អ'}
                           </p>
                           {renderFormattedLines(resolved.reportStrengths)}
@@ -546,7 +555,7 @@ export function ReportPreviewModal({
                       )}
                       {resolved.reportImprovements && secNums.improvementsSub && (
                         <div className="space-y-1">
-                          <p className="font-bold pl-4">
+                          <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
                             {secNums.improvementsSub}.{' '}
                             {isEnglishView ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}
                           </p>
@@ -558,7 +567,7 @@ export function ReportPreviewModal({
 
                   {resolved.reportChallenges && secNums.challenges && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.challenges}.{' '}
                         {isEnglishView
                           ? 'Challenges / Remaining Issues'
@@ -569,7 +578,7 @@ export function ReportPreviewModal({
                   )}
                   {resolved.reportSolutions && secNums.solutions && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.solutions}. {isEnglishView ? 'Solutions' : 'ដំណោះស្រាយ'}
                       </p>
                       {renderFormattedLines(resolved.reportSolutions)}
@@ -577,7 +586,7 @@ export function ReportPreviewModal({
                   )}
                   {resolved.reportSuggestions && secNums.suggestions && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.suggestions}. {isEnglishView ? 'Suggestions' : 'សំណូមពរ'}
                       </p>
                       {renderFormattedLines(resolved.reportSuggestions)}
@@ -585,7 +594,7 @@ export function ReportPreviewModal({
                   )}
                   {resolved.reportNextSteps && secNums.nextSteps && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.nextSteps}. {isEnglishView ? 'Next Steps' : 'ជំហានបន្ទាប់'}
                       </p>
                       {renderFormattedLines(resolved.reportNextSteps)}
@@ -593,7 +602,7 @@ export function ReportPreviewModal({
                   )}
                   {resolved.reportConclusion && secNums.conclusion && (
                     <div className="space-y-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {secNums.conclusion}. {isEnglishView ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}
                       </p>
                       {renderFormattedLines(resolved.reportConclusion)}
@@ -601,7 +610,10 @@ export function ReportPreviewModal({
                   )}
 
                   {/* Dual Signature Footer */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 items-start">
+                  <div
+                    data-pdf-block="keep-together"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 items-start"
+                  >
                     <div className="text-center space-y-1">
                       <p className="font-bold">
                         {isEnglishView ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}
@@ -645,7 +657,11 @@ export function ReportPreviewModal({
                   {/* Photo Appendix */}
                   {photos.length > 0 && (
                     <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-4">
-                      <div className="text-center space-y-0.5">
+                      <div
+                        data-pdf-block="keep-together"
+                        data-pdf-keep-next="true"
+                        className="text-center space-y-0.5"
+                      >
                         <p
                           className={
                             isEnglishView
@@ -671,26 +687,42 @@ export function ReportPreviewModal({
                             : 'រូបភាពដំណើរការ និងសកម្មភាព'}
                         </p>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-0 border border-slate-400">
-                        {photos.map((photo, idx) => (
-                          <div
-                            key={photo.id}
-                            className="p-2.5 border border-slate-300 flex flex-col items-center text-center"
-                          >
-                            <img
-                              src={photo.dataUrl}
-                              alt={
-                                photo.caption ||
-                                (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
-                              }
-                              className="w-full h-44 object-cover"
-                              referrerPolicy="no-referrer"
-                            />
-                            {photo.caption && (
-                              <p className="text-slate-600 mt-1.5">{photo.caption}</p>
-                            )}
-                          </div>
-                        ))}
+                      <div className="space-y-2.5">
+                        {Array.from({ length: Math.ceil(photos.length / 2) }, (_, rowIdx) => {
+                          const rowPhotos = photos.slice(rowIdx * 2, rowIdx * 2 + 2);
+                          return (
+                            <div
+                              key={rowPhotos[0]?.id || rowIdx}
+                              data-pdf-block="keep-together"
+                              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                            >
+                              {rowPhotos.map((photo, colIdx) => {
+                                const idx = rowIdx * 2 + colIdx;
+                                return (
+                                  <div
+                                    key={photo.id}
+                                    className="p-2 border border-slate-300 bg-white flex flex-col items-center text-center"
+                                  >
+                                    <img
+                                      src={photo.dataUrl}
+                                      alt={
+                                        photo.caption ||
+                                        (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
+                                      }
+                                      className="w-full h-44 object-cover"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                    {photo.caption && (
+                                      <p className="text-slate-700 mt-1.5 leading-snug">
+                                        {photo.caption}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -698,13 +730,13 @@ export function ReportPreviewModal({
                   {/* Standalone Composition Matrix when viewing Report-only scope */}
                   {activeScope === 'report' && roleSummaries.length > 0 && (
                     <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-3">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {isEnglishView
                           ? 'Participant Composition Summary'
                           : 'តារាងសមាសភាពចូលរួម'}
                       </p>
                       <table className="w-full border-collapse">
-                        <thead>
+                        <thead data-pdf-block="keep-together" data-pdf-keep-next="true">
                           <tr className="bg-slate-100">
                             <th className="border border-slate-400 py-2 px-2 text-center w-12">
                               {isEnglishView ? 'No.' : 'ល.រ'}
@@ -819,7 +851,7 @@ export function ReportPreviewModal({
                     </p>
                   ) : (
                     <table className="w-full border-collapse">
-                      <thead>
+                      <thead data-pdf-block="keep-together" data-pdf-keep-next="true">
                         <tr className="bg-slate-100">
                           <th className="border border-slate-400 py-2 px-2 text-center w-10">
                             {isEnglishView ? 'No.' : 'ល.រ'}
@@ -884,13 +916,13 @@ export function ReportPreviewModal({
 
                   {roleSummaries.length > 0 && (
                     <div className="space-y-2 pt-1">
-                      <p className="font-bold">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {isEnglishView
                           ? 'Participant Composition Summary (By Role / Occupation)'
                           : 'តារាងសមាសភាពចូលរួម (សរុបតាមតួនាទី និងមុខរបរ)'}
                       </p>
                       <table className="w-full border-collapse">
-                        <thead>
+                        <thead data-pdf-block="keep-together" data-pdf-keep-next="true">
                           <tr className="bg-slate-100">
                             <th className="border border-slate-400 py-1.5 px-2 text-center w-12">
                               {isEnglishView ? 'No.' : 'ល.រ'}
@@ -964,7 +996,10 @@ export function ReportPreviewModal({
                   )}
 
                   {/* Organizer Signature Footer */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 pt-6">
+                  <div
+                    data-pdf-block="keep-together"
+                    className="grid grid-cols-1 sm:grid-cols-2 pt-6"
+                  >
                     <div />
                     <div className="text-center space-y-1">
                       <p className="font-bold">

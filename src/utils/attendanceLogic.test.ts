@@ -306,16 +306,20 @@ test('toKhmerDigits converts ASCII digits to Khmer numerals', () => {
   assert.equal(toKhmerDigits('2026'), '២០២៦');
 });
 
-test('buildParticipantShareUrl encodes session and mode=participant cleanly', () => {
-  const urlStr = buildParticipantShareUrl('https://example.com/?foo=1', {
+test('buildParticipantShareUrl produces compact short link with s and p=1', () => {
+  const urlStr = buildParticipantShareUrl('https://example.com/?foo=1#hash', {
     sessionId: 'room_test_1',
     title: 'កិច្ចប្រជុំប្រចាំខែ',
+    location: 'សាលប្រជុំធំ',
     date: 'ថ្ងៃទី៣ ខែធ្នូ ឆ្នាំ២០២៦',
   });
   const parsed = new URL(urlStr);
-  assert.equal(parsed.searchParams.get('session'), 'room_test_1');
-  assert.equal(parsed.searchParams.get('mode'), 'participant');
-  assert.equal(parsed.searchParams.get('title'), 'កិច្ចប្រជុំប្រចាំខែ');
+  assert.equal(urlStr, 'https://example.com/?s=room_test_1&p=1');
+  assert.equal(parsed.searchParams.get('s'), 'room_test_1');
+  assert.equal(parsed.searchParams.get('p'), '1');
+  assert.equal(parsed.searchParams.get('title'), null);
+  assert.equal(parsed.searchParams.get('location'), null);
+  assert.equal(parsed.searchParams.get('date'), null);
 });
 
 test('sanitizeSessionMetaForSave clamps oversized strings to blueprint limits', () => {
@@ -894,19 +898,14 @@ test('dedupeEntriesById removes duplicate entry IDs and keeps the latest updated
   assert.equal(deduped[1].id, 'entry_other');
 });
 
-test('buildParticipantShareUrl includes location and buildSocialShareMessage formats meeting details', () => {
+test('buildSocialShareMessage formats meeting title, location, date, and compact short share URL', () => {
   const url = buildParticipantShareUrl('https://example.com/?foo=bar', {
     sessionId: 'room_123',
     title: 'កិច្ចប្រជុំប្រចាំខែ',
     location: 'សាលប្រជុំធំ',
     date: 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦',
   });
-  const parsed = new URL(url);
-  assert.equal(parsed.searchParams.get('session'), 'room_123');
-  assert.equal(parsed.searchParams.get('mode'), 'participant');
-  assert.equal(parsed.searchParams.get('title'), 'កិច្ចប្រជុំប្រចាំខែ');
-  assert.equal(parsed.searchParams.get('location'), 'សាលប្រជុំធំ');
-  assert.equal(parsed.searchParams.get('date'), 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦');
+  assert.equal(url, 'https://example.com/?s=room_123&p=1');
 
   const kmMsg = buildSocialShareMessage({
     title: 'កិច្ចប្រជុំប្រចាំខែ',
@@ -923,12 +922,64 @@ test('buildParticipantShareUrl includes location and buildSocialShareMessage for
 
   const enMsg = buildSocialShareMessage({
     title: 'Monthly Meeting',
-    shareUrl: 'https://example.com/?session=room_123',
+    shareUrl: 'https://example.com/?s=room_123&p=1',
     language: 'en',
   });
   assert.ok(enMsg.includes('Digital Attendance System'));
   assert.ok(enMsg.includes('Meeting: Monthly Meeting'));
   assert.ok(!enMsg.includes('Location:'));
+});
+
+test('computePdfPageSlices never slices inside photos or text and keeps headings attached to next content', async () => {
+  const { computePdfPageSlices } = await import('./exporters');
+
+  // Simulate 5 photo rows (each 240px tall with 10px gap) inside a 1000px page height
+  const photoBlocks = Array.from({ length: 5 }, (_, i) => ({
+    top: i * 250,
+    bottom: i * 250 + 240,
+  }));
+  const photoSlices = computePdfPageSlices({
+    totalHeightPx: 1240,
+    maxPageHeightPx: 1000,
+    blocks: photoBlocks,
+  });
+  assert.equal(photoSlices.length, 2);
+  // First page must end cleanly in the gap AFTER row 4 (990..1000), never slicing row 5 (1000..1240)
+  assert.ok(photoSlices[0].endY >= 990 && photoSlices[0].endY <= 1000);
+  assert.equal(photoSlices[1].startY, photoSlices[0].endY);
+  assert.equal(photoSlices[1].endY, 1240);
+
+  // Simulate a photo row straddling the 1000px boundary (800..1080) -> whole row moves to page 2!
+  const straddleBlocks = [
+    { top: 0, bottom: 260 },
+    { top: 270, bottom: 530 },
+    { top: 540, bottom: 790 },
+    { top: 800, bottom: 1080 },
+    { top: 1090, bottom: 1350 },
+  ];
+  const straddleSlices = computePdfPageSlices({
+    totalHeightPx: 1350,
+    maxPageHeightPx: 1000,
+    blocks: straddleBlocks,
+  });
+  assert.equal(straddleSlices.length, 2);
+  assert.ok(straddleSlices[0].endY >= 790 && straddleSlices[0].endY <= 800);
+
+  // Simulate orphaned heading "VI. សំណូមពរ" (940..970) whose paragraph starts at 980..1040 -> heading moves to page 2!
+  const headingBlocks = [
+    { top: 0, bottom: 900 },
+    { top: 940, bottom: 970, keepWithNext: true },
+    { top: 980, bottom: 1040 },
+    { top: 1050, bottom: 1120 },
+  ];
+  const headingSlices = computePdfPageSlices({
+    totalHeightPx: 1120,
+    maxPageHeightPx: 1000,
+    blocks: headingBlocks,
+  });
+  assert.equal(headingSlices.length, 2);
+  assert.ok(headingSlices[0].endY >= 900 && headingSlices[0].endY <= 940);
+  assert.ok(headingSlices[1].startY <= 940);
 });
 
 test('injectSocialMetaTags sets absolute og:image URL and safely escapes meeting metadata', async () => {
@@ -949,7 +1000,7 @@ test('injectSocialMetaTags sets absolute og:image URL and safely escapes meeting
 
   const out = injectSocialMetaTags(html, {
     origin: 'https://app.example.com/',
-    pageUrl: 'https://app.example.com/?session=room_1&title=Meeting',
+    pageUrl: 'https://app.example.com/?s=room_1&p=1',
     title: 'ប្រជុំ <script>"xss"</script>',
     location: 'ភ្នំពេញ',
     date: '២៤ ធ្នូ ២០២៦',
