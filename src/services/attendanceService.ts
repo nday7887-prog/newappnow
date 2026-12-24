@@ -29,6 +29,7 @@ import type {
 import {
   ADMIN_EMAIL,
   BLUEPRINT_LIMITS,
+  dedupeEntriesById,
   getDefaultKhmerDate,
   sanitizeSessionMetaForSave,
 } from '../utils/attendanceLogic';
@@ -284,7 +285,7 @@ export function loadLocalEntries(sessionId: string, scopeUid?: string | null): A
     const scope = normalizeScope(scopeUid);
     const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_entries_${sessionId}`);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as AttendanceEntry[]) : [];
+    return Array.isArray(parsed) ? dedupeEntriesById(parsed as AttendanceEntry[]) : [];
   } catch {
     return [];
   }
@@ -299,7 +300,7 @@ export function saveLocalEntries(
     const scope = normalizeScope(scopeUid);
     localStorage.setItem(
       `${LOCAL_STORAGE_PREFIX}${scope}_entries_${sessionId}`,
-      JSON.stringify(entries)
+      JSON.stringify(dedupeEntriesById(entries))
     );
   } catch {
     // Ignore storage quota errors

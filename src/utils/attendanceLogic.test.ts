@@ -11,6 +11,7 @@ import {
   canViewFullOrganizerWorkspace,
   computeReportSectionNumbers,
   createOfficialReportTemplateDefaults,
+  dedupeEntriesById,
   filterAttendanceEntries,
   filterSavedSessions,
   formatReportDateForLanguage,
@@ -879,4 +880,17 @@ test('getAttendanceFieldErrors lists every missing field cleanly in Khmer and En
   assert.equal(ok.valid, true);
   assert.deepEqual(ok.missingLabels, []);
 });
+
+test('dedupeEntriesById removes duplicate entry IDs and keeps the latest updatedAtMs version', () => {
+  const older = { ...sampleEntries[0], id: 'entry_dup', fullName: 'Old Name', updatedAtMs: 100 };
+  const newer = { ...sampleEntries[0], id: 'entry_dup', fullName: 'New Name', updatedAtMs: 200 };
+  const other = { ...sampleEntries[1], id: 'entry_other' };
+
+  const deduped = dedupeEntriesById([older, other, newer]);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].id, 'entry_dup');
+  assert.equal(deduped[0].fullName, 'New Name');
+  assert.equal(deduped[1].id, 'entry_other');
+});
+
 

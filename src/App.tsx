@@ -91,6 +91,7 @@ import {
   buildParticipantShareUrl,
   canViewFullOrganizerWorkspace,
   createSeedDemoEntries,
+  dedupeEntriesById,
   generateRecordId,
   generateSessionId,
   getReportEnglishRolesMap,
@@ -424,7 +425,7 @@ function AttendanceAppContent() {
       };
       if (!msg || msg.sessionId !== sessionId) return;
       if (msg.type === 'entries' && Array.isArray(msg.entries)) {
-        setEntries(msg.entries);
+        setEntries(dedupeEntriesById(msg.entries));
       } else if (msg.type === 'meta' && msg.meta) {
         if (
           !hasPendingCloudMetaRef.current &&
@@ -500,7 +501,7 @@ function AttendanceAppContent() {
                 sessionId,
                 (publicList) => {
                   if (activeGuest) {
-                    setEntries(publicList);
+                    setEntries(dedupeEntriesById(publicList));
                     setLoadingSession(false);
                   }
                 },
@@ -644,8 +645,9 @@ function AttendanceAppContent() {
                 announceRegisteredCount(list.length, languageRef.current);
               }
             }
-            setEntries(list);
-            saveLocalEntries(sessionId, list, user.uid);
+            const dedupedList = dedupeEntriesById(list);
+            setEntries(dedupedList);
+            saveLocalEntries(sessionId, dedupedList, user.uid);
           },
           onPhotos: (photoList) => {
             setPhotos(photoList);
@@ -876,7 +878,7 @@ function AttendanceAppContent() {
       }
 
       setEntries((prev) => {
-        const next = [...prev, newEntry];
+        const next = dedupeEntriesById([...prev, newEntry]);
         saveLocalEntries(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'entries',

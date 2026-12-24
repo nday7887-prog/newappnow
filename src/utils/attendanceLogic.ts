@@ -442,6 +442,22 @@ export function getAttendanceFieldErrors(
   };
 }
 
+export function dedupeEntriesById(entries: readonly AttendanceEntry[]): AttendanceEntry[] {
+  const indexById = new Map<string, number>();
+  const result: AttendanceEntry[] = [];
+  for (const entry of entries) {
+    if (!entry || !entry.id) continue;
+    const existingIdx = indexById.get(entry.id);
+    if (existingIdx === undefined) {
+      indexById.set(entry.id, result.length);
+      result.push(entry);
+    } else if (entry.updatedAtMs >= result[existingIdx].updatedAtMs) {
+      result[existingIdx] = entry;
+    }
+  }
+  return result;
+}
+
 export const ADMIN_EMAIL = 'nday7887@gmail.com';
 
 export function canViewFullOrganizerWorkspace(params: {
