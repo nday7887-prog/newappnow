@@ -703,6 +703,36 @@ export type PublicSessionFetchResult =
   | { status: 'closed' }
   | { status: 'not_found' };
 
+function mapPublicSessionSnapshot(
+  sessionId: string,
+  data: Record<string, unknown>
+): PublicSessionFetchResult {
+  const isPublicCheckIn = Boolean(data.isPublicCheckIn);
+  const allowParticipantViewList =
+    data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList);
+  if (!isPublicCheckIn && !allowParticipantViewList) {
+    return { status: 'closed' };
+  }
+  return {
+    status: 'ok',
+    meta: hydrateSessionMeta(
+      sessionId,
+      {
+        ownerId: String(data.ownerId || ''),
+        title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
+        reportTitle: String(data.reportTitle || ''),
+        reportLocation: String(data.reportLocation || ''),
+        date: String(data.date || ''),
+        isPublicCheckIn,
+        allowParticipantViewList,
+        createdAtMs: timestampToMs(data.createdAt),
+        updatedAtMs: timestampToMs(data.updatedAt),
+      },
+      String(data.ownerId || '')
+    ),
+  };
+}
+
 // Firestore Cloud Helpers (strictly respecting firebase-blueprint.json & firestore.rules)
 export async function fetchPublicCloudSession(
   sessionId: string
@@ -710,29 +740,7 @@ export async function fetchPublicCloudSession(
   try {
     const snap = await getDoc(doc(db, 'sessions', sessionId));
     if (!snap.exists()) return { status: 'not_found' };
-    const data = snap.data();
-    const isPublicCheckIn = Boolean(data.isPublicCheckIn);
-    const allowParticipantViewList =
-      data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList);
-    if (!isPublicCheckIn && !allowParticipantViewList) {
-      return { status: 'closed' };
-    }
-    return {
-      status: 'ok',
-      meta: hydrateSessionMeta(
-        snap.id,
-        {
-          ownerId: String(data.ownerId || ''),
-          title: String(data.title || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ'),
-          date: String(data.date || ''),
-          isPublicCheckIn,
-          allowParticipantViewList,
-          createdAtMs: timestampToMs(data.createdAt),
-          updatedAtMs: timestampToMs(data.updatedAt),
-        },
-        String(data.ownerId || '')
-      ),
-    };
+    return mapPublicSessionSnapshot(snap.id, snap.data() as Record<string, unknown>);
   } catch (err) {
     const code = (err as { code?: string } | null)?.code || '';
     const msg = err instanceof Error ? err.message : String(err);
@@ -741,6 +749,31 @@ export async function fetchPublicCloudSession(
     }
     return { status: 'not_found' };
   }
+}
+
+export function subscribePublicCloudSession(
+  sessionId: string,
+  onResult: (result: PublicSessionFetchResult) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'sessions', sessionId),
+    (snap) => {
+      if (!snap.exists()) {
+        onResult({ status: 'not_found' });
+        return;
+      }
+      onResult(mapPublicSessionSnapshot(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      const code = (err as { code?: string } | null)?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        onResult({ status: 'closed' });
+        return;
+      }
+      onResult({ status: 'not_found' });
+    }
+  );
 }
 
 export type EnsureCloudSessionResult =
@@ -1049,13 +1082,21 @@ export async function deleteCloudEntry(sessionId: string, entryId: string): Prom
   const path = `sessions/${sessionId}/entries/${entryId}`;
   try {
     const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entryId);
-    const pubSnap = await getDoc(pubRef).catch(() => null);
+    let pubReadFailed = false;
+    const pubSnap = await getDoc(pubRef).catch(() => {
+      pubReadFailed = true;
+      return null;
+    });
     const batch = writeBatch(db);
     batch.delete(doc(db, 'sessions', sessionId, 'entries', entryId));
     if (pubSnap && pubSnap.exists()) {
       batch.delete(pubRef);
     }
     await batch.commit();
+    if (pubReadFailed) {
+      // Best-effort cleanup so a transient read failure never leaves a deleted guest row behind
+      await deleteDoc(pubRef).catch(() => undefined);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1106,49 +1147,64 @@ export async function syncPublicEntriesBackfill(
 ): Promise<void> {
   if (entries.length === 0) return;
   try {
-    const batch = writeBatch(db);
-    let pending = 0;
-    for (const entry of entries) {
-      const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
-      const pubSnap = await getDoc(pubRef).catch(() => null);
-      const entrySig = entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX);
-      if (!pubSnap || !pubSnap.exists()) {
-        batch.set(pubRef, {
-          sessionId,
-          sessionOwnerId: entry.sessionOwnerId,
-          isPublicCheckIn: Boolean(isPublicCheckIn),
-          allowParticipantViewList: Boolean(allowParticipantViewList),
-          fullName: entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
-          gender: entry.gender,
-          role: entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
-          signature: entrySig,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        pending += 1;
-      } else {
-        const d = pubSnap.data();
-        const needsFlags =
-          d.allowParticipantViewList === undefined ||
-          Boolean(d.isPublicCheckIn) !== Boolean(isPublicCheckIn) ||
-          Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList);
-        const needsSig = !d.signature && Boolean(entrySig);
-        if (needsFlags || needsSig) {
-          const patch: Record<string, unknown> = {
+    const CHUNK_SIZE = 200;
+    for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      const chunk = entries.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      let pending = 0;
+      const pubSnaps = await Promise.all(
+        chunk.map((entry) =>
+          getDoc(doc(db, 'sessions', sessionId, 'publicEntries', entry.id)).catch(() => null)
+        )
+      );
+      chunk.forEach((entry, idx) => {
+        const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entry.id);
+        const pubSnap = pubSnaps[idx];
+        const fullName = entry.fullName.trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX);
+        const role = entry.role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+        const entrySig = entry.signature.slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX);
+        if (!pubSnap || !pubSnap.exists()) {
+          batch.set(pubRef, {
+            sessionId,
+            sessionOwnerId: entry.sessionOwnerId,
             isPublicCheckIn: Boolean(isPublicCheckIn),
             allowParticipantViewList: Boolean(allowParticipantViewList),
+            fullName,
+            gender: entry.gender,
+            role,
+            signature: entrySig,
+            createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          };
-          if (needsSig) {
-            patch.signature = entrySig;
-          }
-          batch.update(pubRef, patch);
+          });
           pending += 1;
+        } else {
+          const d = pubSnap.data();
+          const needsFlags =
+            d.allowParticipantViewList === undefined ||
+            Boolean(d.isPublicCheckIn) !== Boolean(isPublicCheckIn) ||
+            Boolean(d.allowParticipantViewList) !== Boolean(allowParticipantViewList);
+          const needsName = String(d.fullName || '') !== fullName;
+          const needsGender = (d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស') !== entry.gender;
+          const needsRole = String(d.role || '') !== role;
+          const needsSig = String(d.signature || '') !== entrySig;
+          if (needsFlags || needsName || needsGender || needsRole || needsSig) {
+            const patch: Record<string, unknown> = {
+              isPublicCheckIn: Boolean(isPublicCheckIn),
+              allowParticipantViewList: Boolean(allowParticipantViewList),
+              updatedAt: serverTimestamp(),
+            };
+            if (needsName) patch.fullName = fullName;
+            if (needsGender) patch.gender = entry.gender;
+            if (needsRole) patch.role = role;
+            if (needsSig) patch.signature = entrySig;
+            batch.update(pubRef, patch);
+            pending += 1;
+          }
         }
+      });
+      if (pending > 0) {
+        await batch.commit();
       }
-    }
-    if (pending > 0) {
-      await batch.commit();
     }
   } catch {
     // Non-fatal background backfill

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
   Copy,
   Download,
   ExternalLink,
@@ -8,11 +9,14 @@ import {
   FileSpreadsheet,
   Link2,
   Link2Off,
+  MapPin,
   Plus,
   QrCode,
+  Share2,
   X,
 } from 'lucide-react';
 import type { AppLanguage } from '../types/attendance';
+import { buildSocialShareMessage } from '../utils/attendanceLogic';
 import { UI_COPY } from '../utils/i18n';
 import { buildQrPosterFileName, renderQrPosterCanvas } from '../utils/qrPoster';
 
@@ -94,10 +98,40 @@ export function QrShareModal({
 
   const t = UI_COPY[language];
 
+  const shareMessage = buildSocialShareMessage({
+    title: posterTopic.trim() || eventTitle,
+    location: posterRoom.trim() || defaultRoomName,
+    date: eventDate,
+    shareUrl,
+    language,
+  });
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
       onNotify(t.toastLinkCopied, 'success');
+    } catch {
+      onNotify(t.toastLinkCopyFallback, 'info');
+    }
+  };
+
+  const handleShare = async () => {
+    const shareTitle = (posterTopic.trim() || eventTitle || t.brandTitle).trim();
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareMessage,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareMessage);
+      onNotify(t.toastShareCopied, 'success');
     } catch {
       onNotify(t.toastLinkCopyFallback, 'info');
     }
@@ -299,22 +333,31 @@ export function QrShareModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               id="shareLinkInput"
               type="text"
               readOnly
               value={shareUrl}
               onClick={(e) => e.currentTarget.select()}
-              className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono text-slate-700 focus:outline-none"
+              className="flex-1 min-w-[160px] px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-mono text-slate-700 focus:outline-none"
             />
             <button
               type="button"
               onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
               <Copy className="w-3.5 h-3.5" />
               <span>{t.copyLinkBtn}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="qr-share-btn"
+              onClick={() => void handleShare()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{t.shareLinkBtn}</span>
             </button>
             <a
               href={shareUrl}
@@ -325,6 +368,35 @@ export function QrShareModal({
             >
               <ExternalLink className="w-4 h-4" />
             </a>
+          </div>
+
+          <div
+            data-testid="social-share-preview"
+            className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-start gap-3"
+          >
+            <img
+              src="./pwa-192x192.png"
+              alt={t.brandTitle}
+              className="w-12 h-12 rounded-xl border border-slate-200 bg-white object-contain shrink-0"
+            />
+            <div className="min-w-0 flex-1 space-y-0.5 font-battambang">
+              <p className="text-[11px] font-medium text-indigo-700">{t.sharePreviewTitle}</p>
+              <p className="text-xs font-bold text-slate-900 line-clamp-2">
+                {posterTopic.trim() || eventTitle || t.brandTitle}
+              </p>
+              {(posterRoom.trim() || defaultRoomName.trim()) && (
+                <p className="text-[11px] text-slate-600 flex items-center gap-1 truncate">
+                  <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                  <span className="truncate">{posterRoom.trim() || defaultRoomName.trim()}</span>
+                </p>
+              )}
+              {eventDate.trim() && (
+                <p className="text-[11px] text-slate-600 flex items-center gap-1 truncate">
+                  <Calendar className="w-3 h-3 shrink-0 text-slate-400" />
+                  <span className="truncate">{eventDate.trim()}</span>
+                </p>
+              )}
+            </div>
           </div>
 
           <p className="text-xs text-slate-500 font-mono">

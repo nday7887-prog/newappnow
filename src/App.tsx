@@ -45,7 +45,6 @@ import {
   deleteCloudSessionPermanently,
   ensureCloudSession,
   fetchCloudSessionMeta,
-  fetchPublicCloudSession,
   getLastActiveSessionForUser,
   isSuperAdminEmail,
   loadLocalCustomRoles,
@@ -70,6 +69,7 @@ import {
   subscribeCloudSession,
   subscribeMyAdminStatus,
   subscribePublicCloudEntries,
+  subscribePublicCloudSession,
   subscribeUserSessionsList,
   syncPublicEntriesAccessFlags,
   updateCloudEntry,
@@ -132,6 +132,7 @@ function getInitialUrlState(): {
   sessionId: string;
   isParticipant: boolean;
   titleParam: string | null;
+  locationParam: string | null;
   dateParam: string | null;
 } {
   const url = new URL(window.location.href);
@@ -149,6 +150,7 @@ function getInitialUrlState(): {
     sessionId,
     isParticipant: url.searchParams.get('mode') === 'participant',
     titleParam: url.searchParams.get('title'),
+    locationParam: url.searchParams.get('location'),
     dateParam: url.searchParams.get('date'),
   };
 }
@@ -200,6 +202,7 @@ function AttendanceAppContent() {
     return {
       ...base,
       title: initial.titleParam || base.title,
+      reportLocation: initial.locationParam || base.reportLocation,
       date: initial.dateParam || base.date,
     };
   });
@@ -238,7 +241,10 @@ function AttendanceAppContent() {
   const [inspectedEntries, setInspectedEntries] = useState<AttendanceEntry[]>([]);
   const [inspectedPhotos, setInspectedPhotos] = useState<AppendixPhoto[]>([]);
   const [inspectedLoading, setInspectedLoading] = useState(false);
+  const [highlightedParticipantId, setHighlightedParticipantId] = useState('');
   const [highlightedParticipantName, setHighlightedParticipantName] = useState('');
+  const [highlightNonce, setHighlightNonce] = useState(0);
+  const lastSubmittedEntryRef = useRef<{ id: string; fullName: string } | null>(null);
   const [confirmState, setConfirmState] = useState<
     | { mode: 'single'; entry: AttendanceEntry }
     | { mode: 'all' }
@@ -486,63 +492,76 @@ function AttendanceAppContent() {
 
       let activeGuest = true;
       let unsubPublicEntries: (() => void) | null = null;
+      const detachPublicEntries = () => {
+        if (unsubPublicEntries) {
+          unsubPublicEntries();
+          unsubPublicEntries = null;
+        }
+      };
+
       setLoadingSession(true);
-      void fetchPublicCloudSession(sessionId)
-        .then((result) => {
-          if (!activeGuest) return;
-          if (result.status === 'ok') {
-            const publicMeta = result.meta;
-            setMeta((prev) => ({
-              ...prev,
-              ownerId: publicMeta.ownerId,
-              title: publicMeta.title || prev.title,
-              date: publicMeta.date || prev.date,
-              isPublicCheckIn: publicMeta.isPublicCheckIn,
-              allowParticipantViewList: publicMeta.allowParticipantViewList ?? true,
-            }));
-            setIsCloudConnected(true);
-            if (!isParticipantMode) {
-              if (publicMeta.allowParticipantViewList === false) {
-                setEntries([]);
-                setLoadingSession(false);
-                return;
-              }
+      const unsubPublicSession = subscribePublicCloudSession(sessionId, (result) => {
+        if (!activeGuest) return;
+        if (result.status === 'ok') {
+          const publicMeta = result.meta;
+          setMeta((prev) => ({
+            ...prev,
+            ownerId: publicMeta.ownerId,
+            title: publicMeta.title || prev.title,
+            reportTitle: publicMeta.reportTitle || prev.reportTitle,
+            reportLocation: publicMeta.reportLocation || prev.reportLocation,
+            date: publicMeta.date || prev.date,
+            isPublicCheckIn: publicMeta.isPublicCheckIn,
+            allowParticipantViewList: publicMeta.allowParticipantViewList ?? true,
+          }));
+          setIsCloudConnected(true);
+          if (!isParticipantMode) {
+            if (publicMeta.allowParticipantViewList === false) {
+              detachPublicEntries();
+              setEntries([]);
+              saveLocalEntries(sessionId, [], 'guest');
+              setLoadingSession(false);
+              return;
+            }
+            if (!unsubPublicEntries) {
               unsubPublicEntries = subscribePublicCloudEntries(
                 sessionId,
                 (publicList) => {
-                  if (activeGuest) {
-                    setEntries(dedupeEntriesById(publicList));
-                    setLoadingSession(false);
-                  }
+                  if (!activeGuest) return;
+                  const deduped = dedupeEntriesById(publicList);
+                  setEntries(deduped);
+                  saveLocalEntries(sessionId, deduped, 'guest');
+                  setLoadingSession(false);
                 },
                 () => {
                   if (activeGuest) setLoadingSession(false);
                 }
               );
-              return;
             }
-          } else if (result.status === 'closed') {
-            setMeta((prev) => ({
-              ...prev,
-              isPublicCheckIn: false,
-              allowParticipantViewList: false,
-            }));
-            setEntries([]);
-            setIsCloudConnected(false);
-          } else {
-            setIsCloudConnected(false);
+            return;
           }
-          setLoadingSession(false);
-        })
-        .catch(() => {
-          if (!activeGuest) return;
+          detachPublicEntries();
+        } else if (result.status === 'closed') {
+          detachPublicEntries();
+          setMeta((prev) => ({
+            ...prev,
+            isPublicCheckIn: false,
+            allowParticipantViewList: false,
+          }));
+          setEntries([]);
+          saveLocalEntries(sessionId, [], 'guest');
           setIsCloudConnected(false);
-          setLoadingSession(false);
-        });
+        } else {
+          detachPublicEntries();
+          setIsCloudConnected(false);
+        }
+        setLoadingSession(false);
+      });
 
       return () => {
         activeGuest = false;
-        unsubPublicEntries?.();
+        detachPublicEntries();
+        unsubPublicSession();
       };
     }
 
@@ -789,12 +808,40 @@ function AttendanceAppContent() {
   );
 
   const shareUrl = useMemo(() => {
+    const shareTitle = meta.reportTitle.trim() || meta.title;
     return buildParticipantShareUrl(window.location.href, {
       sessionId,
-      title: meta.title,
+      title: shareTitle,
+      location: meta.reportLocation,
       date: meta.date,
     });
-  }, [sessionId, meta.title, meta.date]);
+  }, [sessionId, meta.title, meta.reportTitle, meta.reportLocation, meta.date]);
+
+  // Keep document title & OpenGraph tags synced client-side as meeting metadata loads or updates
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const baseAppTitle = 'ប្រព័ន្ធចុះវត្តមានឌីជីថល - Digital Attendance';
+    const meetingTitle = (activeMeta.reportTitle || activeMeta.title || '').trim();
+    const locationText = (activeMeta.reportLocation || '').trim();
+    const dateText = (activeMeta.date || '').trim();
+    const fullTitle = meetingTitle ? `${meetingTitle} | ${baseAppTitle}` : baseAppTitle;
+    const descParts: string[] = [];
+    if (locationText) descParts.push(`📍 ${locationText}`);
+    if (dateText) descParts.push(`📅 ${dateText}`);
+    const fullDesc =
+      descParts.length > 0 ? `${descParts.join(' · ')} — ${baseAppTitle}` : baseAppTitle;
+
+    document.title = fullTitle;
+    const setMetaTag = (selector: string, content: string) => {
+      const el = document.querySelector(selector);
+      if (el) el.setAttribute('content', content);
+    };
+    setMetaTag('meta[property="og:title"]', fullTitle);
+    setMetaTag('meta[property="og:description"]', fullDesc);
+    setMetaTag('meta[property="og:url"]', shareUrl);
+    setMetaTag('meta[name="twitter:title"]', fullTitle);
+    setMetaTag('meta[name="twitter:description"]', fullDesc);
+  }, [activeMeta.reportTitle, activeMeta.title, activeMeta.reportLocation, activeMeta.date, shareUrl]);
 
   const handleMetaChange = useCallback(
     (patch: Partial<SessionMeta>, commitCloud = false) => {
@@ -990,6 +1037,8 @@ function AttendanceAppContent() {
         }
       }
 
+      lastSubmittedEntryRef.current = { id: newEntry.id, fullName: newEntry.fullName.trim() };
+
       setEntries((prev) => {
         const next = dedupeEntriesById([...prev, newEntry]);
         saveLocalEntries(sessionId, next, storageScopeUid);
@@ -1020,8 +1069,11 @@ function AttendanceAppContent() {
 
   const handleSaveEditedEntry = useCallback(
     async (updated: AttendanceEntry) => {
+      if (isInspectingSubAdmin) return;
       setEntries((prev) => {
-        const next = prev.map((item) => (item.id === updated.id ? updated : item));
+        const next = dedupeEntriesById(
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
         saveLocalEntries(sessionId, next, storageScopeUid);
         syncChannelRef.current?.postMessage({
           type: 'entries',
@@ -1032,16 +1084,23 @@ function AttendanceAppContent() {
       });
 
       if (isCloudConnected && user) {
-        await updateCloudEntry(
-          sessionId,
-          updated,
-          meta.isPublicCheckIn,
-          meta.allowParticipantViewList ?? true
-        );
+        try {
+          await updateCloudEntry(
+            sessionId,
+            updated,
+            meta.isPublicCheckIn,
+            meta.allowParticipantViewList ?? true
+          );
+        } catch (err) {
+          console.error('Failed to update entry in cloud:', err);
+          showToast(t.toastCloudSaveError, 'error');
+          return;
+        }
       }
       showToast(t.toastEntryUpdated, 'success');
     },
     [
+      isInspectingSubAdmin,
       sessionId,
       meta.isPublicCheckIn,
       meta.allowParticipantViewList,
@@ -1050,6 +1109,7 @@ function AttendanceAppContent() {
       storageScopeUid,
       showToast,
       t.toastEntryUpdated,
+      t.toastCloudSaveError,
     ]
   );
 
@@ -1090,6 +1150,7 @@ function AttendanceAppContent() {
       nextEntries: AttendanceEntry[],
       targetRole: string
     ) => {
+      if (isInspectingSubAdmin) return;
       const cleanTarget = targetRole.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
       if (!cleanTarget || updatedEntries.length === 0) {
         showToast(t.toastNoRoleChanges, 'info');
@@ -1127,6 +1188,7 @@ function AttendanceAppContent() {
       showToast(t.toastRoleMerged(updatedEntries.length, cleanTarget), 'success');
     },
     [
+      isInspectingSubAdmin,
       sessionId,
       storageScopeUid,
       customRoles,
@@ -1156,13 +1218,18 @@ function AttendanceAppContent() {
   );
 
   const handleConfirmDelete = useCallback(async () => {
-    if (!confirmState) return;
+    if (!confirmState || isInspectingSubAdmin) return;
     if (confirmState.mode === 'session_permanent') {
       const targetId = confirmState.session.id;
       const nextList = permanentlyDeleteLocalSession(targetId, storageScopeUid);
       setSavedSessions(nextList);
       if (isCloudConnected && user) {
-        await deleteCloudSessionPermanently(targetId);
+        try {
+          await deleteCloudSessionPermanently(targetId);
+        } catch (err) {
+          console.error('Failed to permanently delete session in cloud:', err);
+          showToast(t.toastCloudSaveError, 'error');
+        }
       }
       showToast(t.toastSessionDeletedForever, 'success');
       setConfirmState(null);
@@ -1178,7 +1245,12 @@ function AttendanceAppContent() {
         entries: [],
       });
       if (isCloudConnected && user) {
-        await Promise.all(toDelete.map((item) => deleteCloudEntry(sessionId, item.id)));
+        try {
+          await Promise.all(toDelete.map((item) => deleteCloudEntry(sessionId, item.id)));
+        } catch (err) {
+          console.error('Failed to delete all entries in cloud:', err);
+          showToast(t.toastCloudSaveError, 'error');
+        }
       }
       showToast(t.toastAllDeleted, 'success');
     } else {
@@ -1194,13 +1266,19 @@ function AttendanceAppContent() {
         return next;
       });
       if (isCloudConnected && user) {
-        await deleteCloudEntry(sessionId, targetId);
+        try {
+          await deleteCloudEntry(sessionId, targetId);
+        } catch (err) {
+          console.error('Failed to delete entry in cloud:', err);
+          showToast(t.toastCloudSaveError, 'error');
+        }
       }
       showToast(t.toastSingleDeleted, 'success');
     }
     setConfirmState(null);
   }, [
     confirmState,
+    isInspectingSubAdmin,
     entries,
     sessionId,
     isCloudConnected,
@@ -1210,10 +1288,12 @@ function AttendanceAppContent() {
     t.toastAllDeleted,
     t.toastSingleDeleted,
     t.toastSessionDeletedForever,
+    t.toastCloudSaveError,
   ]);
 
   const handleAddPhoto = useCallback(
     async (photo: AppendixPhoto) => {
+      if (isInspectingSubAdmin) return;
       const photoWithOwner = {
         ...photo,
         ownerId: meta.ownerId || user?.uid || 'local',
@@ -1232,11 +1312,12 @@ function AttendanceAppContent() {
         await createCloudPhoto(sessionId, photoWithOwner);
       }
     },
-    [meta.ownerId, user, sessionId, isCloudConnected, storageScopeUid]
+    [isInspectingSubAdmin, meta.ownerId, user, sessionId, isCloudConnected, storageScopeUid]
   );
 
   const handleUpdatePhotoCaption = useCallback(
     (photoId: string, caption: string) => {
+      if (isInspectingSubAdmin) return;
       setPhotos((prev) => {
         const next = prev.map((p) => (p.id === photoId ? { ...p, caption } : p));
         saveLocalPhotos(sessionId, next, storageScopeUid);
@@ -1246,11 +1327,12 @@ function AttendanceAppContent() {
         void updateCloudPhotoCaption(sessionId, photoId, caption);
       }
     },
-    [sessionId, isCloudConnected, user, storageScopeUid]
+    [isInspectingSubAdmin, sessionId, isCloudConnected, user, storageScopeUid]
   );
 
   const handleRemovePhoto = useCallback(
     async (photoId: string) => {
+      if (isInspectingSubAdmin) return;
       setPhotos((prev) => {
         const next = prev.filter((p) => p.id !== photoId);
         saveLocalPhotos(sessionId, next, storageScopeUid);
@@ -1261,7 +1343,7 @@ function AttendanceAppContent() {
       }
       showToast(t.toastPhotoRemoved, 'info');
     },
-    [sessionId, isCloudConnected, user, storageScopeUid, showToast, t.toastPhotoRemoved]
+    [isInspectingSubAdmin, sessionId, isCloudConnected, user, storageScopeUid, showToast, t.toastPhotoRemoved]
   );
 
   const handleSwitchSession = useCallback(
@@ -1381,7 +1463,15 @@ function AttendanceAppContent() {
         showToast(t.participantListClosedTitle, 'info');
         return;
       }
-      setHighlightedParticipantName(submittedFullName.trim());
+      const cleanName = submittedFullName.trim();
+      const lastEntry = lastSubmittedEntryRef.current;
+      const exactId =
+        lastEntry && lastEntry.fullName.toLowerCase() === cleanName.toLowerCase()
+          ? lastEntry.id
+          : '';
+      setHighlightedParticipantId(exactId);
+      setHighlightedParticipantName(cleanName);
+      setHighlightNonce((prev) => prev + 1);
       setEnteredViaParticipantLink(true);
       handleToggleParticipantMode(false);
     },
@@ -2156,7 +2246,9 @@ function AttendanceAppContent() {
                 entries={entries}
                 loading={loadingSession}
                 readOnly
+                highlightEntryId={highlightedParticipantId}
                 highlightName={highlightedParticipantName}
+                highlightNonce={highlightNonce}
                 language={language}
                 customRoleMap={enRolesMap}
                 onEdit={() => {}}
@@ -2608,7 +2700,9 @@ function AttendanceAppContent() {
                 <AttendanceTable
                   entries={entries}
                   loading={loadingSession}
+                  highlightEntryId={highlightedParticipantId}
                   highlightName={highlightedParticipantName}
+                  highlightNonce={highlightNonce}
                   language={language}
                   customRoleMap={enRolesMap}
                   onEdit={(entry) => setEditingEntry(entry)}

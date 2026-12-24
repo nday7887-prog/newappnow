@@ -23,7 +23,9 @@ interface AttendanceTableProps {
   loading: boolean;
   readOnly?: boolean;
   showPhone?: boolean;
+  highlightEntryId?: string;
   highlightName?: string;
+  highlightNonce?: number;
   language?: AppLanguage;
   customRoleMap?: Record<string, string>;
   onEdit: (entry: AttendanceEntry) => void;
@@ -38,7 +40,9 @@ export function AttendanceTable({
   loading,
   readOnly = false,
   showPhone,
+  highlightEntryId = '',
   highlightName = '',
+  highlightNonce = 0,
   language = 'km',
   customRoleMap,
   onEdit,
@@ -50,17 +54,22 @@ export function AttendanceTable({
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<GenderFilter>('ALL');
   const [roleFilter, setRoleFilter] = useState('');
-  const highlightedRowRef = useRef<HTMLDivElement | HTMLTableRowElement | null>(null);
+  const highlightedMobileRef = useRef<HTMLDivElement | null>(null);
+  const highlightedDesktopRef = useRef<HTMLTableRowElement | null>(null);
+  const lastScrolledKeyRef = useRef<string>('');
   const canShowPhone = showPhone ?? !readOnly;
   const normalizedHighlight = highlightName.trim().toLowerCase();
+  const cleanHighlightEntryId = highlightEntryId.trim();
 
+  // Clear active filters whenever the user triggers a new "Check Name" jump so the row is guaranteed visible
   useEffect(() => {
-    if (!normalizedHighlight || loading) return;
-    const timer = window.setTimeout(() => {
-      highlightedRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [normalizedHighlight, loading, entries.length]);
+    if (!highlightNonce && !cleanHighlightEntryId && !normalizedHighlight) return;
+    if (!cleanHighlightEntryId && !normalizedHighlight) return;
+    setSearchQuery('');
+    setGenderFilter('ALL');
+    setRoleFilter('');
+    lastScrolledKeyRef.current = '';
+  }, [highlightNonce, cleanHighlightEntryId, normalizedHighlight]);
 
   const t = UI_COPY[language];
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
@@ -69,6 +78,68 @@ export function AttendanceTable({
     () => filterAttendanceEntries(entries, searchQuery, genderFilter, roleFilter),
     [entries, searchQuery, genderFilter, roleFilter]
   );
+
+  // Match exact entry ID first; otherwise fall back to the LAST matching name (newest registration)
+  const targetHighlightId = useMemo(() => {
+    if (cleanHighlightEntryId && filtered.some((item) => item.id === cleanHighlightEntryId)) {
+      return cleanHighlightEntryId;
+    }
+    if (!normalizedHighlight) return '';
+    for (let i = filtered.length - 1; i >= 0; i -= 1) {
+      if (filtered[i].fullName.trim().toLowerCase() === normalizedHighlight) {
+        return filtered[i].id;
+      }
+    }
+    return '';
+  }, [filtered, cleanHighlightEntryId, normalizedHighlight]);
+
+  useEffect(() => {
+    if (!targetHighlightId || loading) return;
+    const scrollKey = `${highlightNonce}:${targetHighlightId}`;
+    if (lastScrolledKeyRef.current === scrollKey) return;
+
+    const getVisibleTarget = () => {
+      const mobileEl = highlightedMobileRef.current;
+      if (mobileEl && mobileEl.getClientRects().length > 0) return mobileEl;
+      const desktopEl = highlightedDesktopRef.current;
+      if (desktopEl && desktopEl.getClientRects().length > 0) return desktopEl;
+      return null;
+    };
+
+    const scrollToTarget = (centerAlways: boolean) => {
+      const el = getVisibleTarget();
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+      const stickyOffset = 76;
+      if (!centerAlways && rect.top >= stickyOffset && rect.bottom <= viewportHeight - 24) {
+        return true;
+      }
+      const desiredTop =
+        window.scrollY +
+        rect.top -
+        stickyOffset -
+        Math.max(0, (viewportHeight - stickyOffset - rect.height) / 2);
+      window.scrollTo({ top: Math.max(0, desiredTop), behavior: 'smooth' });
+      return true;
+    };
+
+    const timer1 = window.setTimeout(() => {
+      if (scrollToTarget(true)) {
+        lastScrolledKeyRef.current = scrollKey;
+      }
+    }, 80);
+
+    // Re-center once if signature images above expand card heights while loading
+    const timer2 = window.setTimeout(() => {
+      scrollToTarget(false);
+    }, 460);
+
+    return () => {
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
+    };
+  }, [targetHighlightId, loading, highlightNonce, filtered.length]);
 
   const countSuffix = t.personUnit ? ` ${t.personUnit}` : '';
 
@@ -240,13 +311,12 @@ export function AttendanceTable({
             {/* Mobile Clean Card List (< 768px) */}
             <div className="md:hidden divide-y divide-slate-200">
               {filtered.map((item, idx) => {
-                const isHighlighted =
-                  Boolean(normalizedHighlight) &&
-                  item.fullName.trim().toLowerCase() === normalizedHighlight;
+                const isHighlighted = Boolean(targetHighlightId) && item.id === targetHighlightId;
                 return (
                 <div
                   key={item.id}
-                  ref={isHighlighted ? (el) => { highlightedRowRef.current = el; } : undefined}
+                  data-highlighted-row={isHighlighted ? 'true' : undefined}
+                  ref={isHighlighted ? (el) => { highlightedMobileRef.current = el; } : undefined}
                   className={`p-4 space-y-2.5 transition-colors ${
                     isHighlighted ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400' : 'bg-white'
                   }`}
@@ -329,13 +399,12 @@ export function AttendanceTable({
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filtered.map((item, idx) => {
-                    const isHighlighted =
-                      Boolean(normalizedHighlight) &&
-                      item.fullName.trim().toLowerCase() === normalizedHighlight;
+                    const isHighlighted = Boolean(targetHighlightId) && item.id === targetHighlightId;
                     return (
                     <tr
                       key={item.id}
-                      ref={isHighlighted ? (el) => { highlightedRowRef.current = el; } : undefined}
+                      data-highlighted-row={isHighlighted ? 'true' : undefined}
+                      ref={isHighlighted ? (el) => { highlightedDesktopRef.current = el; } : undefined}
                       className={`transition-colors ${
                         isHighlighted
                           ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400'

@@ -5,6 +5,7 @@ import {
   buildAvailableRolesList,
   buildDefaultExportFileName,
   buildParticipantShareUrl,
+  buildSocialShareMessage,
   buildWordExportHtml,
   calculateAttendanceStats,
   calculateRoleSummaries,
@@ -893,4 +894,70 @@ test('dedupeEntriesById removes duplicate entry IDs and keeps the latest updated
   assert.equal(deduped[1].id, 'entry_other');
 });
 
+test('buildParticipantShareUrl includes location and buildSocialShareMessage formats meeting details', () => {
+  const url = buildParticipantShareUrl('https://example.com/?foo=bar', {
+    sessionId: 'room_123',
+    title: 'កិច្ចប្រជុំប្រចាំខែ',
+    location: 'សាលប្រជុំធំ',
+    date: 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦',
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get('session'), 'room_123');
+  assert.equal(parsed.searchParams.get('mode'), 'participant');
+  assert.equal(parsed.searchParams.get('title'), 'កិច្ចប្រជុំប្រចាំខែ');
+  assert.equal(parsed.searchParams.get('location'), 'សាលប្រជុំធំ');
+  assert.equal(parsed.searchParams.get('date'), 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦');
 
+  const kmMsg = buildSocialShareMessage({
+    title: 'កិច្ចប្រជុំប្រចាំខែ',
+    location: 'សាលប្រជុំធំ',
+    date: 'ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦',
+    shareUrl: url,
+    language: 'km',
+  });
+  assert.ok(kmMsg.includes('ប្រព័ន្ធចុះវត្តមានឌីជីថល'));
+  assert.ok(kmMsg.includes('កិច្ចប្រជុំ: កិច្ចប្រជុំប្រចាំខែ'));
+  assert.ok(kmMsg.includes('ទីតាំង: សាលប្រជុំធំ'));
+  assert.ok(kmMsg.includes('កាលបរិច្ឆេទ: ថ្ងៃទី២៤ ខែធ្នូ ឆ្នាំ២០២៦'));
+  assert.ok(kmMsg.includes(url));
+
+  const enMsg = buildSocialShareMessage({
+    title: 'Monthly Meeting',
+    shareUrl: 'https://example.com/?session=room_123',
+    language: 'en',
+  });
+  assert.ok(enMsg.includes('Digital Attendance System'));
+  assert.ok(enMsg.includes('Meeting: Monthly Meeting'));
+  assert.ok(!enMsg.includes('Location:'));
+});
+
+test('injectSocialMetaTags sets absolute og:image URL and safely escapes meeting metadata', async () => {
+  const { injectSocialMetaTags } = await import('../../server');
+  const html = [
+    '<title>Default</title>',
+    '<meta name="description" content="Default" />',
+    '<meta property="og:url" content="./" />',
+    '<meta property="og:title" content="Default" />',
+    '<meta property="og:description" content="Default" />',
+    '<meta property="og:image" content="./og-share.png" />',
+    '<meta property="og:image:secure_url" content="./og-share.png" />',
+    '<meta property="og:image:alt" content="Default" />',
+    '<meta name="twitter:title" content="Default" />',
+    '<meta name="twitter:description" content="Default" />',
+    '<meta name="twitter:image" content="./og-share.png" />',
+  ].join('\n');
+
+  const out = injectSocialMetaTags(html, {
+    origin: 'https://app.example.com/',
+    pageUrl: 'https://app.example.com/?session=room_1&title=Meeting',
+    title: 'ប្រជុំ <script>"xss"</script>',
+    location: 'ភ្នំពេញ',
+    date: '២៤ ធ្នូ ២០២៦',
+  });
+
+  assert.ok(out.includes('content="https://app.example.com/og-share.png"'));
+  assert.ok(out.includes('📍 ភ្នំពេញ'));
+  assert.ok(out.includes('📅 ២៤ ធ្នូ ២០២៦'));
+  assert.ok(!out.includes('<script>'));
+  assert.ok(out.includes('&lt;script&gt;&quot;xss&quot;&lt;/script&gt;'));
+});

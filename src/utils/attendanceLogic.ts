@@ -938,6 +938,7 @@ export function buildParticipantShareUrl(
   params: {
     sessionId: string;
     title?: string;
+    location?: string;
     date?: string;
   }
 ): string {
@@ -949,12 +950,42 @@ export function buildParticipantShareUrl(
   } else {
     url.searchParams.delete('title');
   }
+  if (params.location && params.location.trim()) {
+    url.searchParams.set('location', params.location.trim().slice(0, 120));
+  } else {
+    url.searchParams.delete('location');
+  }
   if (params.date && params.date.trim()) {
     url.searchParams.set('date', params.date.trim().slice(0, 80));
   } else {
     url.searchParams.delete('date');
   }
   return url.toString();
+}
+
+export function buildSocialShareMessage(params: {
+  title?: string;
+  location?: string;
+  date?: string;
+  shareUrl: string;
+  language?: AppLanguage;
+}): string {
+  const lang = params.language === 'en' ? 'en' : 'km';
+  const appHeading =
+    lang === 'en' ? 'Digital Attendance System' : 'ប្រព័ន្ធចុះវត្តមានឌីជីថល';
+  const titleLabel = lang === 'en' ? 'Meeting' : 'កិច្ចប្រជុំ';
+  const locationLabel = lang === 'en' ? 'Location' : 'ទីតាំង';
+  const dateLabel = lang === 'en' ? 'Date' : 'កាលបរិច្ឆេទ';
+
+  const lines: string[] = [`📋 ${appHeading}`];
+  const cleanTitle = (params.title || '').trim();
+  const cleanLocation = (params.location || '').trim();
+  const cleanDate = (params.date || '').trim();
+  if (cleanTitle) lines.push(`• ${titleLabel}: ${cleanTitle}`);
+  if (cleanLocation) lines.push(`• ${locationLabel}: ${cleanLocation}`);
+  if (cleanDate) lines.push(`• ${dateLabel}: ${cleanDate}`);
+  lines.push(params.shareUrl);
+  return lines.join('\n');
 }
 
 export function escapeHtmlText(text: string): string {
