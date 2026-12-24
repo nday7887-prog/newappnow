@@ -24,6 +24,7 @@ export interface SignaturePadHandle {
   hasSignature: () => boolean;
   getDataUrl: () => string;
   openFullscreen: (tool?: DrawTool) => void;
+  focusPad: () => void;
 }
 
 type DrawTool = 'pen' | 'eraser';
@@ -31,6 +32,7 @@ type DrawTool = 'pen' | 'eraser';
 interface DrawPoint {
   x: number;
   y: number;
+  w?: number;
 }
 
 interface DrawStroke {
@@ -52,6 +54,8 @@ interface SignaturePadProps {
   initialValue?: string;
   language?: AppLanguage;
   testId?: string;
+  hasError?: boolean;
+  errorText?: string;
   primaryActionLabel?: string;
   primaryActionBusy?: boolean;
   onPrimaryAction?: (dataUrl: string) => Promise<boolean | void> | boolean | void;
@@ -60,7 +64,10 @@ interface SignaturePadProps {
   onNotify?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
-const PEN_COLOR = '#1d4ed8';
+const PEN_COLOR = '#1e40af';
+const PEN_BASE_WIDTH = 3.3;
+const PEN_MIN_WIDTH = 2.0;
+const PEN_MAX_WIDTH = 4.6;
 const ERASER_SIZES = [
   { id: 'sm', size: 16, dot: 'w-2.5 h-2.5' },
   { id: 'md', size: 30, dot: 'w-3.5 h-3.5' },
@@ -106,26 +113,50 @@ function fitContain(srcW: number, srcH: number, dstW: number, dstH: number) {
   };
 }
 
-function hasVisiblePixels(canvas: HTMLCanvasElement): boolean {
+function findSignatureBounds(
+  canvas: HTMLCanvasElement
+): { x: number; y: number; width: number; height: number } | null {
   const ctx = canvas.getContext('2d');
-  if (!ctx || canvas.width === 0 || canvas.height === 0) return false;
-  const sample = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-  for (let i = 3; i < sample.length; i += 16) {
-    if (sample[i] > 10) return true;
+  if (!ctx || canvas.width === 0 || canvas.height === 0) return null;
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (data[rowOffset + x * 4 + 3] > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
   }
-  return false;
+
+  if (maxX < minX || maxY < minY) return null;
+
+  const pad = Math.max(18, Math.round(Math.min(width, height) * 0.04));
+  const sx = Math.max(0, minX - pad);
+  const sy = Math.max(0, minY - pad);
+  const sw = Math.min(width - sx, maxX - minX + 1 + pad * 2);
+  const sh = Math.min(height - sy, maxY - minY + 1 + pad * 2);
+  return { x: sx, y: sy, width: sw, height: sh };
 }
 
 function compressCanvasToDataUrl(canvas: HTMLCanvasElement): string {
-  if (!hasVisiblePixels(canvas)) return '';
+  const bounds = findSignatureBounds(canvas);
+  if (!bounds) return '';
 
   const maxW = 720;
-  const maxH = 360;
-  const srcW = canvas.width;
-  const srcH = canvas.height;
-  const baseScale = Math.min(1, maxW / srcW, maxH / srcH);
-  let targetW = Math.max(200, Math.round(srcW * baseScale));
-  let targetH = Math.max(100, Math.round(srcH * baseScale));
+  const maxH = 320;
+  const baseScale = Math.min(1, maxW / bounds.width, maxH / bounds.height);
+  let targetW = Math.max(160, Math.round(bounds.width * baseScale));
+  let targetH = Math.max(72, Math.round(bounds.height * baseScale));
 
   for (let attempt = 0; attempt < 4; attempt++) {
     const out = document.createElement('canvas');
@@ -135,14 +166,24 @@ function compressCanvasToDataUrl(canvas: HTMLCanvasElement): string {
     if (!outCtx) return '';
     outCtx.imageSmoothingEnabled = true;
     outCtx.imageSmoothingQuality = 'high';
-    outCtx.drawImage(canvas, 0, 0, targetW, targetH);
+    outCtx.drawImage(
+      canvas,
+      bounds.x,
+      bounds.y,
+      bounds.width,
+      bounds.height,
+      0,
+      0,
+      targetW,
+      targetH
+    );
 
     const pngUrl = out.toDataURL('image/png', 1.0);
     if (pngUrl.length <= BLUEPRINT_LIMITS.SIGNATURE_MAX) {
       return pngUrl;
     }
-    targetW = Math.max(180, Math.round(targetW * 0.78));
-    targetH = Math.max(90, Math.round(targetH * 0.78));
+    targetW = Math.max(140, Math.round(targetW * 0.78));
+    targetH = Math.max(64, Math.round(targetH * 0.78));
   }
 
   return canvas.toDataURL('image/png', 0.9);
@@ -195,6 +236,8 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       initialValue = '',
       language = 'km',
       testId = 'signature-canvas',
+      hasError = false,
+      errorText,
       primaryActionLabel,
       primaryActionBusy = false,
       onPrimaryAction,
@@ -210,6 +253,8 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
 
     const [previewUrl, setPreviewUrl] = useState<string>(initialValue);
     const snapshotUrlRef = useRef<string>(initialValue);
+    const prevInitialValueRef = useRef<string>(initialValue);
+    const triggerButtonRef = useRef<HTMLButtonElement>(null);
     const [hasClipboardSig, setHasClipboardSig] = useState<boolean>(() =>
       Boolean(typeof window !== 'undefined' ? readCopiedSignature() : '')
     );
@@ -238,7 +283,8 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
     const historyRef = useRef<HistoryEntry[]>([]);
     const dprRef = useRef<number>(2);
     const canvasSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
-    const lastPointRef = useRef<DrawPoint | null>(null);
+    const lastPointRef = useRef<{ x: number; y: number; t: number; w: number } | null>(null);
+    const lastMidPointRef = useRef<{ x: number; y: number } | null>(null);
 
     const isEmpty = !previewUrl;
 
@@ -254,13 +300,13 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       };
     }, []);
 
-    // Keep preview in sync if parent provides a new initialValue (e.g., session switch)
+    // Keep preview in sync ONLY when parent actually changes initialValue (e.g., switching session or edit target)
     useEffect(() => {
+      if (initialValue === prevInitialValueRef.current) return;
+      prevInitialValueRef.current = initialValue;
       if (isOpen) return;
-      if (initialValue !== snapshotUrlRef.current) {
-        snapshotUrlRef.current = initialValue;
-        setPreviewUrl(initialValue);
-      }
+      snapshotUrlRef.current = initialValue;
+      setPreviewUrl(initialValue);
     }, [initialValue, isOpen]);
 
     const applySignatureDataUrl = useCallback(
@@ -303,26 +349,51 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         if (stroke.points.length === 0 || width <= 0 || height <= 0) return;
         configureStrokeStyle(ctx, stroke.tool, stroke.size);
 
-        const toPx = (pt: DrawPoint) => ({ x: pt.x * width, y: pt.y * height });
+        const toPx = (pt: DrawPoint) => ({
+          x: pt.x * width,
+          y: pt.y * height,
+          w: typeof pt.w === 'number' ? pt.w : stroke.size,
+        });
         const first = toPx(stroke.points[0]);
 
         if (stroke.points.length === 1) {
           ctx.beginPath();
-          ctx.arc(first.x, first.y, stroke.size / 2, 0, Math.PI * 2);
+          ctx.arc(first.x, first.y, first.w / 2, 0, Math.PI * 2);
           ctx.fill();
           return;
         }
 
-        ctx.beginPath();
-        ctx.moveTo(first.x, first.y);
-        for (let i = 1; i < stroke.points.length - 1; i++) {
+        if (stroke.tool === 'eraser') {
+          ctx.beginPath();
+          ctx.moveTo(first.x, first.y);
+          for (let i = 1; i < stroke.points.length - 1; i++) {
+            const curr = toPx(stroke.points[i]);
+            const next = toPx(stroke.points[i + 1]);
+            ctx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) / 2, (curr.y + next.y) / 2);
+          }
+          const last = toPx(stroke.points[stroke.points.length - 1]);
+          ctx.lineTo(last.x, last.y);
+          ctx.stroke();
+          return;
+        }
+
+        // Smooth velocity-sensitive quadratic Bezier fountain-pen ink rendering
+        let prevMid = { x: first.x, y: first.y };
+        for (let i = 1; i < stroke.points.length; i++) {
+          const prev = toPx(stroke.points[i - 1]);
           const curr = toPx(stroke.points[i]);
-          const next = toPx(stroke.points[i + 1]);
-          const midX = (curr.x + next.x) / 2;
-          const midY = (curr.y + next.y) / 2;
-          ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+          const mid = { x: (prev.x + curr.x) / 2, y: (prev.y + curr.y) / 2 };
+          ctx.lineWidth = (prev.w + curr.w) / 2;
+          ctx.beginPath();
+          ctx.moveTo(prevMid.x, prevMid.y);
+          ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
+          ctx.stroke();
+          prevMid = mid;
         }
         const last = toPx(stroke.points[stroke.points.length - 1]);
+        ctx.lineWidth = last.w;
+        ctx.beginPath();
+        ctx.moveTo(prevMid.x, prevMid.y);
         ctx.lineTo(last.x, last.y);
         ctx.stroke();
       },
@@ -462,6 +533,10 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         hasSignature: () => Boolean(snapshotUrlRef.current),
         getDataUrl: () => snapshotUrlRef.current || '',
         openFullscreen,
+        focusPad: () => {
+          triggerButtonRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          window.setTimeout(() => triggerButtonRef.current?.focus({ preventScroll: true }), 180);
+        },
       }),
       [clear, openFullscreen]
     );
@@ -546,13 +621,16 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
       pushHistorySnapshot();
       isDrawingRef.current = true;
       activePointerIdRef.current = e.pointerId;
-      lastPointRef.current = pt;
 
-      const strokeSize = activeTool === 'eraser' ? eraserSize : 3.2;
+      const now = e.timeStamp || performance.now();
+      const baseSize = activeTool === 'eraser' ? eraserSize : PEN_BASE_WIDTH;
+      lastPointRef.current = { x: pt.x, y: pt.y, t: now, w: baseSize };
+      lastMidPointRef.current = { x: pt.x, y: pt.y };
+
       const stroke: DrawStroke = {
         tool: activeTool,
-        size: strokeSize,
-        points: [{ x: pt.x / width, y: pt.y / height }],
+        size: baseSize,
+        points: [{ x: pt.x / width, y: pt.y / height, w: baseSize }],
       };
       currentStrokeRef.current = stroke;
       strokesRef.current.push(stroke);
@@ -561,9 +639,9 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         setCursorPos({ x: pt.x, y: pt.y, visible: true });
       }
 
-      configureStrokeStyle(ctx, stroke.tool, stroke.size);
+      configureStrokeStyle(ctx, stroke.tool, baseSize);
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, stroke.size / 2, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, baseSize / 2, 0, Math.PI * 2);
       ctx.fill();
 
       if (stroke.tool === 'pen') {
@@ -598,30 +676,71 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
 
       for (const sample of samples) {
         const pt = getCanvasPoint(sample.clientX, sample.clientY);
-        const prev = lastPointRef.current || pt;
+        const prev = lastPointRef.current || {
+          x: pt.x,
+          y: pt.y,
+          t: sample.timeStamp || performance.now(),
+          w: stroke.size,
+        };
         const dx = pt.x - prev.x;
         const dy = pt.y - prev.y;
-        if (dx * dx + dy * dy < 0.25) continue;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < 0.35) continue;
 
-        stroke.points.push({ x: pt.x / width, y: pt.y / height });
+        const now = sample.timeStamp || performance.now();
+        const dt = Math.max(1, now - prev.t);
+        const dist = Math.sqrt(distSq);
+        const velocity = dist / dt; // px / ms
 
+        let nextWidth = stroke.size;
+        if (stroke.tool === 'pen') {
+          // Graceful fountain-pen taper: thicker on slow deliberate strokes, finer on fast swoops
+          const targetWidth = Math.max(
+            PEN_MIN_WIDTH,
+            Math.min(PEN_MAX_WIDTH, PEN_MAX_WIDTH - velocity * 1.45)
+          );
+          nextWidth = prev.w * 0.68 + targetWidth * 0.32;
+        }
+
+        stroke.points.push({ x: pt.x / width, y: pt.y / height, w: nextWidth });
+
+        const mid = { x: (prev.x + pt.x) / 2, y: (prev.y + pt.y) / 2 };
+        const prevMid = lastMidPointRef.current || { x: prev.x, y: prev.y };
+
+        ctx.lineWidth = stroke.tool === 'pen' ? (prev.w + nextWidth) / 2 : stroke.size;
         ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(pt.x, pt.y);
+        ctx.moveTo(prevMid.x, prevMid.y);
+        ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
         ctx.stroke();
 
-        lastPointRef.current = pt;
+        lastMidPointRef.current = mid;
+        lastPointRef.current = { x: pt.x, y: pt.y, t: now, w: nextWidth };
       }
     };
 
     const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (!isDrawingRef.current || activePointerIdRef.current !== e.pointerId) return;
+      const canvas = modalCanvasRef.current;
+      const stroke = currentStrokeRef.current;
+      const last = lastPointRef.current;
+      const lastMid = lastMidPointRef.current;
+      if (canvas && stroke && last && lastMid) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          configureStrokeStyle(ctx, stroke.tool, stroke.tool === 'pen' ? last.w : stroke.size);
+          ctx.beginPath();
+          ctx.moveTo(lastMid.x, lastMid.y);
+          ctx.lineTo(last.x, last.y);
+          ctx.stroke();
+        }
+      }
+
       isDrawingRef.current = false;
       activePointerIdRef.current = null;
       lastPointRef.current = null;
+      lastMidPointRef.current = null;
       currentStrokeRef.current = null;
 
-      const canvas = modalCanvasRef.current;
       if (canvas) {
         try {
           canvas.releasePointerCapture(e.pointerId);
@@ -1018,17 +1137,24 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
         </div>
 
         <button
+          ref={triggerButtonRef}
           type="button"
           data-testid={testId}
           data-has-signature={isEmpty ? 'false' : 'true'}
+          aria-invalid={hasError ? 'true' : undefined}
           onClick={() => openFullscreen('pen')}
-          className={`signature-pad-grid group relative w-full ${heightClass} rounded-lg border border-dashed border-slate-300 hover:border-indigo-500 bg-white overflow-hidden focus:outline-none focus:ring-2 focus:ring-indigo-600 transition-colors flex items-center justify-center p-2 cursor-pointer`}
+          className={`signature-pad-grid group relative w-full ${heightClass} rounded-lg border border-dashed bg-white overflow-hidden focus:outline-none focus:ring-2 transition-colors flex items-center justify-center p-2 cursor-pointer ${
+            hasError
+              ? 'border-rose-500 ring-2 ring-rose-200 focus:ring-rose-500'
+              : 'border-slate-300 hover:border-indigo-500 focus:ring-indigo-600'
+          }`}
         >
           {previewUrl ? (
             <>
               <img
                 src={previewUrl}
                 alt={label}
+                data-testid={`${testId}-preview-img`}
                 className="max-w-full max-h-full object-contain pointer-events-none"
               />
               <span className="pointer-events-none absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/95 border border-slate-200 text-[11px] font-medium text-slate-600 opacity-90 group-hover:text-indigo-700 group-hover:border-indigo-200 transition-colors">
@@ -1037,12 +1163,22 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, SignaturePadPro
               </span>
             </>
           ) : (
-            <div className="pointer-events-none flex flex-col items-center justify-center text-slate-500 group-hover:text-indigo-700 transition-colors text-center px-3">
-              <PenTool className="w-5 h-5 mb-1 opacity-75" />
+            <div
+              className={`pointer-events-none flex flex-col items-center justify-center transition-colors text-center px-3 ${
+                hasError ? 'text-rose-600' : 'text-slate-500 group-hover:text-indigo-700'
+              }`}
+            >
+              <PenTool className="w-5 h-5 mb-1 opacity-80" />
               <span className="text-xs font-medium">{resolvedPlaceholder}</span>
             </div>
           )}
         </button>
+
+        {hasError && errorText && (
+          <p className="mt-1 text-xs font-medium text-rose-600" role="alert">
+            {errorText}
+          </p>
+        )}
 
         {fullscreenPortal}
       </div>

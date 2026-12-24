@@ -15,6 +15,7 @@ import {
   filterSavedSessions,
   formatReportDateForLanguage,
   generateSessionId,
+  getAttendanceFieldErrors,
   getDefaultKhmerDate,
   isValidBlueprintId,
   mergeRolesInEntries,
@@ -833,3 +834,49 @@ test('sanitizeExportFileName strips trailing .pdf, .doc, and .xlsx extensions wi
   assert.equal(sanitizeExportFileName('Attendance.docx', 'fallback'), 'Attendance');
   assert.equal(sanitizeExportFileName('Roster.xlsx', 'fallback'), 'Roster');
 });
+
+test('getAttendanceFieldErrors lists every missing field cleanly in Khmer and English while preserving signature validity', () => {
+  const kmResult = getAttendanceFieldErrors(
+    {
+      fullName: '  ',
+      gender: 'ប្រុស',
+      role: '',
+      phone: '',
+      signature: 'data:image/png;base64,VALID',
+    },
+    'km'
+  );
+  assert.equal(kmResult.valid, false);
+  assert.equal(kmResult.firstErrorKey, 'fullName');
+  assert.deepEqual(kmResult.missingLabels, ['ឈ្មោះពេញ', 'តួនាទី ឬមុខរបរ', 'លេខទូរស័ព្ទ']);
+  assert.equal(kmResult.fieldErrors.signature, undefined);
+  assert.ok(kmResult.summaryError?.includes('ឈ្មោះពេញ'));
+
+  const enResult = getAttendanceFieldErrors(
+    {
+      fullName: 'Sokha',
+      gender: 'ស្រី',
+      role: 'Teacher',
+      phone: '',
+      signature: '',
+    },
+    'en'
+  );
+  assert.equal(enResult.valid, false);
+  assert.equal(enResult.firstErrorKey, 'phone');
+  assert.deepEqual(enResult.missingLabels, ['Phone Number', 'Digital Signature']);
+
+  const ok = getAttendanceFieldErrors(
+    {
+      fullName: 'Sokha',
+      gender: 'ស្រី',
+      role: 'Teacher',
+      phone: '012345678',
+      signature: 'data:image/png;base64,OK',
+    },
+    'km'
+  );
+  assert.equal(ok.valid, true);
+  assert.deepEqual(ok.missingLabels, []);
+});
+

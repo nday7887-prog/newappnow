@@ -316,6 +316,132 @@ export function validateAttendanceInput(
   return { valid: true };
 }
 
+export type AttendanceFieldKey = 'fullName' | 'gender' | 'role' | 'phone' | 'signature';
+
+export interface AttendanceFieldErrorsResult {
+  valid: boolean;
+  firstErrorKey?: AttendanceFieldKey;
+  fieldErrors: Partial<Record<AttendanceFieldKey, string>>;
+  missingLabels: string[];
+  summaryError?: string;
+}
+
+export function getAttendanceFieldErrors(
+  input: {
+    fullName: string;
+    gender: Gender;
+    role: string;
+    phone: string;
+    signature: string;
+  },
+  language: AppLanguage = 'km'
+): AttendanceFieldErrorsResult {
+  const isEn = language === 'en';
+  const fieldErrors: Partial<Record<AttendanceFieldKey, string>> = {};
+  const missingLabels: string[] = [];
+  let firstErrorKey: AttendanceFieldKey | undefined;
+
+  const recordError = (key: AttendanceFieldKey, label: string, msg: string) => {
+    if (!firstErrorKey) firstErrorKey = key;
+    fieldErrors[key] = msg;
+    missingLabels.push(label);
+  };
+
+  const fullName = input.fullName.trim();
+  const role = input.role.trim();
+  const phone = input.phone.trim();
+
+  if (!fullName) {
+    recordError(
+      'fullName',
+      isEn ? 'Full Name' : 'ឈ្មោះពេញ',
+      isEn ? 'Please enter full name!' : 'សូមបញ្ចូលឈ្មោះពេញ!'
+    );
+  } else if (fullName.length > BLUEPRINT_LIMITS.NAME_MAX) {
+    recordError(
+      'fullName',
+      isEn ? 'Full Name' : 'ឈ្មោះពេញ',
+      isEn
+        ? `Full name cannot exceed ${BLUEPRINT_LIMITS.NAME_MAX} characters!`
+        : `ឈ្មោះពេញមិនត្រូវលើស ${BLUEPRINT_LIMITS.NAME_MAX} តួអក្សរទេ!`
+    );
+  }
+
+  if (input.gender !== 'ប្រុស' && input.gender !== 'ស្រី') {
+    recordError(
+      'gender',
+      isEn ? 'Gender' : 'ភេទ',
+      isEn ? 'Please select a valid gender!' : 'សូមជ្រើសរើសភេទឱ្យបានត្រឹមត្រូវ!'
+    );
+  }
+
+  if (!role) {
+    recordError(
+      'role',
+      isEn ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ',
+      isEn ? 'Please enter role or occupation!' : 'សូមបញ្ចូលតួនាទី ឬមុខរបរ!'
+    );
+  } else if (role.length > BLUEPRINT_LIMITS.ROLE_MAX) {
+    recordError(
+      'role',
+      isEn ? 'Role / Occupation' : 'តួនាទី ឬមុខរបរ',
+      isEn
+        ? `Role cannot exceed ${BLUEPRINT_LIMITS.ROLE_MAX} characters!`
+        : `តួនាទីមិនត្រូវលើស ${BLUEPRINT_LIMITS.ROLE_MAX} តួអក្សរទេ!`
+    );
+  }
+
+  if (!phone) {
+    recordError(
+      'phone',
+      isEn ? 'Phone Number' : 'លេខទូរស័ព្ទ',
+      isEn ? 'Please enter phone number!' : 'សូមបញ្ចូលលេខទូរស័ព្ទ!'
+    );
+  } else if (phone.length > BLUEPRINT_LIMITS.PHONE_MAX) {
+    recordError(
+      'phone',
+      isEn ? 'Phone Number' : 'លេខទូរស័ព្ទ',
+      isEn
+        ? `Phone number cannot exceed ${BLUEPRINT_LIMITS.PHONE_MAX} characters!`
+        : `លេខទូរស័ព្ទមិនត្រូវលើស ${BLUEPRINT_LIMITS.PHONE_MAX} តួអក្សរទេ!`
+    );
+  }
+
+  if (!input.signature || input.signature.trim().length === 0) {
+    recordError(
+      'signature',
+      isEn ? 'Digital Signature' : 'ហត្ថលេខាឌីជីថល',
+      isEn
+        ? 'Please draw your digital signature first!'
+        : 'សូមគូសហត្ថលេខាឌីជីថលជាមុនសិន!'
+    );
+  } else if (input.signature.length > BLUEPRINT_LIMITS.SIGNATURE_MAX) {
+    recordError(
+      'signature',
+      isEn ? 'Digital Signature' : 'ហត្ថលេខាឌីជីថល',
+      isEn
+        ? 'Signature image is too large, please sign again!'
+        : 'ទំហំហត្ថលេខាធំពេក សូមគូសម្តងទៀត!'
+    );
+  }
+
+  if (!firstErrorKey) {
+    return { valid: true, fieldErrors: {}, missingLabels: [] };
+  }
+
+  const summaryError = isEn
+    ? `Please complete: ${missingLabels.join(', ')}`
+    : `សូមបំពេញព័ត៌មាន៖ ${missingLabels.join(', ')}`;
+
+  return {
+    valid: false,
+    firstErrorKey,
+    fieldErrors,
+    missingLabels,
+    summaryError,
+  };
+}
+
 export const ADMIN_EMAIL = 'nday7887@gmail.com';
 
 export function canViewFullOrganizerWorkspace(params: {

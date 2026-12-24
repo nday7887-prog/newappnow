@@ -1,7 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Briefcase, CheckCircle2, Phone, User, UserPlus, Volume2, VolumeX } from 'lucide-react';
+import {
+  AlertCircle,
+  Briefcase,
+  CheckCircle2,
+  Phone,
+  User,
+  UserPlus,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { AppLanguage, Gender } from '../types/attendance';
-import { BLUEPRINT_LIMITS, validateAttendanceInput } from '../utils/attendanceLogic';
+import {
+  BLUEPRINT_LIMITS,
+  getAttendanceFieldErrors,
+  type AttendanceFieldKey,
+} from '../utils/attendanceLogic';
 import { getGenderDisplayLabel, UI_COPY } from '../utils/i18n';
 import {
   announceRegisteredCount,
@@ -73,7 +86,14 @@ export function AttendanceForm({
     gender: Gender;
     role: string;
   } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<AttendanceFieldKey, string>>>({});
+  const [missingSummary, setMissingSummary] = useState<string>('');
   const sigPadRef = useRef<SignaturePadHandle>(null);
+  const fullNameInputRef = useRef<HTMLInputElement>(null);
+  const roleWrapperRef = useRef<HTMLDivElement>(null);
+  const roleInputRef = useRef<HTMLInputElement>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+  const errorBannerRef = useRef<HTMLDivElement>(null);
 
   const t = UI_COPY[language];
 
@@ -109,6 +129,51 @@ export function AttendanceForm({
     }
   };
 
+  const clearFieldError = (key: AttendanceFieldKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      if (Object.keys(next).length === 0) {
+        setMissingSummary('');
+      }
+      return next;
+    });
+  };
+
+  const focusMissingField = (key?: AttendanceFieldKey) => {
+    window.setTimeout(() => {
+      if (key === 'fullName' && fullNameInputRef.current) {
+        fullNameInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        fullNameInputRef.current.focus({ preventScroll: true });
+        return;
+      }
+      if (key === 'role') {
+        if (roleInputRef.current) {
+          roleInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          roleInputRef.current.focus({ preventScroll: true });
+          return;
+        }
+        if (roleWrapperRef.current) {
+          roleWrapperRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const innerInput = roleWrapperRef.current.querySelector('input');
+          innerInput?.focus({ preventScroll: true });
+          return;
+        }
+      }
+      if (key === 'phone' && phoneInputRef.current) {
+        phoneInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        phoneInputRef.current.focus({ preventScroll: true });
+        return;
+      }
+      if (key === 'signature') {
+        sigPadRef.current?.focusPad();
+        return;
+      }
+      errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+  };
+
   const submitAttendanceWithSignature = async (signatureOverride?: string): Promise<boolean> => {
     if (submitting) return false;
     if (allowVoiceFeedback && voiceEnabled) {
@@ -119,7 +184,7 @@ export function AttendanceForm({
         ? signatureOverride
         : sigPadRef.current?.getDataUrl() || '';
 
-    const check = validateAttendanceInput(
+    const check = getAttendanceFieldErrors(
       {
         fullName,
         gender,
@@ -131,10 +196,15 @@ export function AttendanceForm({
     );
 
     if (!check.valid) {
-      onNotify(check.error || t.checkFormError, 'error');
+      setFieldErrors(check.fieldErrors);
+      setMissingSummary(check.summaryError || t.checkFormError);
+      onNotify(check.summaryError || t.checkFormError, 'error');
+      focusMissingField(check.firstErrorKey);
       return false;
     }
 
+    setFieldErrors({});
+    setMissingSummary('');
     setSubmitting(true);
     try {
       const cleanName = fullName.trim();
@@ -157,6 +227,8 @@ export function AttendanceForm({
         setGender('ប្រុស');
         setRole('');
         setPhone('');
+        setFieldErrors({});
+        setMissingSummary('');
         sigPadRef.current?.clear();
         onNotify(t.entrySavedSuccess, 'success');
         if (allowVoiceFeedback && voiceEnabled) {
@@ -284,25 +356,55 @@ export function AttendanceForm({
       </div>
 
       <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3" noValidate>
+        {missingSummary && (
+          <div
+            ref={errorBannerRef}
+            role="alert"
+            data-testid="form-missing-fields-banner"
+            className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-700"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+            <span>{missingSummary}</span>
+          </div>
+        )}
+
         <div>
           <label htmlFor="fullName" className="block text-sm font-medium text-slate-700 mb-1">
             {t.fullNameLabel} <span className="text-rose-600">*</span>
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span
+              className={`absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none ${
+                fieldErrors.fullName ? 'text-rose-500' : 'text-slate-400'
+              }`}
+            >
               <User className="w-4 h-4" />
             </span>
             <input
+              ref={fullNameInputRef}
               id="fullName"
               type="text"
               required
+              aria-invalid={Boolean(fieldErrors.fullName)}
               maxLength={BLUEPRINT_LIMITS.NAME_MAX}
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                if (e.target.value.trim()) clearFieldError('fullName');
+              }}
               placeholder={t.fullNamePlaceholder}
-              className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              className={`w-full pl-9 pr-3.5 py-2 bg-white border rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                fieldErrors.fullName
+                  ? 'border-rose-500 ring-1 ring-rose-200 focus:ring-rose-500 focus:border-rose-500'
+                  : 'border-slate-300 focus:ring-indigo-600 focus:border-indigo-600'
+              }`}
             />
           </div>
+          {fieldErrors.fullName && (
+            <p className="mt-1 text-xs font-medium text-rose-600" role="alert">
+              {fieldErrors.fullName}
+            </p>
+          )}
         </div>
 
         <div>
@@ -314,7 +416,10 @@ export function AttendanceForm({
               type="button"
               role="radio"
               aria-checked={gender === 'ប្រុស'}
-              onClick={() => setGender('ប្រុស')}
+              onClick={() => {
+                setGender('ប្រុស');
+                clearFieldError('gender');
+              }}
               className={`py-2 px-3 rounded-lg border text-sm font-medium transition-colors ${
                 gender === 'ប្រុស'
                   ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
@@ -327,7 +432,10 @@ export function AttendanceForm({
               type="button"
               role="radio"
               aria-checked={gender === 'ស្រី'}
-              onClick={() => setGender('ស្រី')}
+              onClick={() => {
+                setGender('ស្រី');
+                clearFieldError('gender');
+              }}
               className={`py-2 px-3 rounded-lg border text-sm font-medium transition-colors ${
                 gender === 'ស្រី'
                   ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
@@ -337,41 +445,73 @@ export function AttendanceForm({
               {t.femaleLabel}
             </button>
           </div>
+          {fieldErrors.gender && (
+            <p className="mt-1 text-xs font-medium text-rose-600" role="alert">
+              {fieldErrors.gender}
+            </p>
+          )}
         </div>
 
-        <div>
+        <div ref={roleWrapperRef}>
           <label htmlFor="participantRole" className="block text-sm font-medium text-slate-700 mb-1">
             {t.roleLabel} <span className="text-rose-600">*</span>
           </label>
           {!isParticipantMode && availableRoles ? (
-            <RoleSelectorInput
-              id="participantRole"
-              value={role}
-              onChange={setRole}
-              availableRoles={availableRoles}
-              customRoleMap={customRoleMap}
-              language={language}
-              required
-              placeholder={t.rolePlaceholder}
-              onCreateRole={onCreateRole}
-              testIdPrefix="admin-form-role"
-            />
+            <div
+              className={
+                fieldErrors.role ? 'rounded-lg ring-2 ring-rose-300 border border-rose-500' : ''
+              }
+            >
+              <RoleSelectorInput
+                id="participantRole"
+                value={role}
+                onChange={(val) => {
+                  setRole(val);
+                  if (val.trim()) clearFieldError('role');
+                }}
+                availableRoles={availableRoles}
+                customRoleMap={customRoleMap}
+                language={language}
+                required
+                placeholder={t.rolePlaceholder}
+                onCreateRole={onCreateRole}
+                testIdPrefix="admin-form-role"
+              />
+            </div>
           ) : (
             <div className="relative">
-              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+              <span
+                className={`absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none ${
+                  fieldErrors.role ? 'text-rose-500' : 'text-slate-400'
+                }`}
+              >
                 <Briefcase className="w-4 h-4" />
               </span>
               <input
+                ref={roleInputRef}
                 id="participantRole"
                 type="text"
                 required
+                aria-invalid={Boolean(fieldErrors.role)}
                 maxLength={BLUEPRINT_LIMITS.ROLE_MAX}
                 value={role}
-                onChange={(e) => setRole(e.target.value)}
+                onChange={(e) => {
+                  setRole(e.target.value);
+                  if (e.target.value.trim()) clearFieldError('role');
+                }}
                 placeholder={t.rolePlaceholder}
-                className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+                className={`w-full pl-9 pr-3.5 py-2 bg-white border rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                  fieldErrors.role
+                    ? 'border-rose-500 ring-1 ring-rose-200 focus:ring-rose-500 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-indigo-600 focus:border-indigo-600'
+                }`}
               />
             </div>
+          )}
+          {fieldErrors.role && (
+            <p className="mt-1 text-xs font-medium text-rose-600" role="alert">
+              {fieldErrors.role}
+            </p>
           )}
         </div>
 
@@ -380,20 +520,38 @@ export function AttendanceForm({
             {t.phoneLabel} <span className="text-rose-600">*</span>
           </label>
           <div className="relative">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
+            <span
+              className={`absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none ${
+                fieldErrors.phone ? 'text-rose-500' : 'text-slate-400'
+              }`}
+            >
               <Phone className="w-4 h-4" />
             </span>
             <input
+              ref={phoneInputRef}
               id="participantPhone"
               type="tel"
               required
+              aria-invalid={Boolean(fieldErrors.phone)}
               maxLength={BLUEPRINT_LIMITS.PHONE_MAX}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                if (e.target.value.trim()) clearFieldError('phone');
+              }}
               placeholder={t.phonePlaceholder}
-              className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              className={`w-full pl-9 pr-3.5 py-2 bg-white border rounded-lg text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 ${
+                fieldErrors.phone
+                  ? 'border-rose-500 ring-1 ring-rose-200 focus:ring-rose-500 focus:border-rose-500'
+                  : 'border-slate-300 focus:ring-indigo-600 focus:border-indigo-600'
+              }`}
             />
           </div>
+          {fieldErrors.phone && (
+            <p className="mt-1 text-xs font-medium text-rose-600" role="alert">
+              {fieldErrors.phone}
+            </p>
+          )}
         </div>
 
         <SignaturePad
@@ -403,6 +561,11 @@ export function AttendanceForm({
           required
           heightClass="h-32"
           testId="participant-signature-canvas"
+          hasError={Boolean(fieldErrors.signature)}
+          errorText={fieldErrors.signature}
+          onChange={(dataUrl) => {
+            if (dataUrl) clearFieldError('signature');
+          }}
           primaryActionLabel={
             isParticipantMode ? (submitting ? t.savingBtn : t.saveAttendanceBtn) : undefined
           }
