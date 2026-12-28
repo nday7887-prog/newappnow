@@ -19,7 +19,12 @@ import {
   sanitizeExportFileName,
   toKhmerDigits,
 } from './attendanceLogic';
+import type {
+  ReportTemplateSchema,
+  SessionReportTemplatesState,
+} from '../types/reportTemplates';
 import { getGenderDisplayLabel, getLocalizedRoleLabel } from './i18n';
+import { buildTemplateWordExportHtml } from './reportTemplates';
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -517,8 +522,23 @@ export function exportAttendanceToWord(params: {
   scope?: ExportScope;
   customFileName?: string;
   roleSortConfig?: RoleSortConfig;
+  templateState?: SessionReportTemplatesState;
+  customTemplates?: readonly ReportTemplateSchema[];
 }): void {
-  const wordHtml = buildWordExportHtml(params);
+  const wordHtml =
+    params.templateState &&
+    params.templateState.activeTemplateId !== 'standard_workshop' &&
+    params.scope !== 'attendance'
+      ? buildTemplateWordExportHtml({
+          meta: params.meta,
+          entries: params.entries,
+          photos: params.photos,
+          language: params.language,
+          roleSortConfig: params.roleSortConfig,
+          templateState: params.templateState,
+          customTemplates: params.customTemplates || [],
+        })
+      : buildWordExportHtml(params);
   const blob = new Blob(['\ufeff', wordHtml], {
     type: 'application/msword;charset=utf-8',
   });

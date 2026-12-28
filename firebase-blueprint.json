@@ -156,6 +156,22 @@
           "type": "boolean",
           "description": "Whether participants can view the attendance list and role summary on the dashboard."
         },
+        "checkInOpenAtMs": {
+          "type": "number",
+          "description": "Optional epoch milliseconds when participant check-in link opens automatically (0 or omitted means no start limit)."
+        },
+        "checkInCloseAtMs": {
+          "type": "number",
+          "description": "Optional epoch milliseconds when participant check-in link closes automatically (0 or omitted means no end limit)."
+        },
+        "viewListOpenAtMs": {
+          "type": "number",
+          "description": "Optional epoch milliseconds when participant attendance list viewing opens automatically (0 or omitted means no start limit)."
+        },
+        "viewListCloseAtMs": {
+          "type": "number",
+          "description": "Optional epoch milliseconds when participant attendance list viewing closes automatically (0 or omitted means no end limit)."
+        },
         "isDeleted": {
           "type": "boolean",
           "description": "Soft-delete flag indicating whether the session is in trash and recoverable."

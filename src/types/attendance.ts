@@ -57,6 +57,10 @@ export interface SessionMeta {
   reportEnglishJson?: string;
   isPublicCheckIn: boolean;
   allowParticipantViewList?: boolean;
+  checkInOpenAtMs?: number;
+  checkInCloseAtMs?: number;
+  viewListOpenAtMs?: number;
+  viewListCloseAtMs?: number;
   isDeleted?: boolean;
   createdAtMs: number;
   updatedAtMs: number;

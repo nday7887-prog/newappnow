@@ -96,3 +96,20 @@ test('Rules enforce approved-admin RBAC isolation with read-only Super Admin ove
     assert.doesNotMatch(block, /isSuperAdmin\s*\(/, 'Write operations must remain strictly owner-isolated');
   }
 });
+
+test('Rules validate optional schedule timestamps and enforce guest check-in time window', () => {
+  const sessionProps = blueprint.entities.AttendanceSession.properties;
+  for (const field of [
+    'checkInOpenAtMs',
+    'checkInCloseAtMs',
+    'viewListOpenAtMs',
+    'viewListCloseAtMs',
+  ]) {
+    assert.equal(sessionProps[field].type, 'number', `Expected ${field} in blueprint`);
+    assert.match(rulesContent, new RegExp(`isOptionalEpochMs\\(data,\\s*'${field}'\\)`));
+  }
+  assert.match(rulesContent, /function\s+isWithinCheckInSchedule\s*\(/);
+  assert.match(rulesContent, /request\.time\.toMillis\(\)\s*>=\s*sessionData\.checkInOpenAtMs/);
+  assert.match(rulesContent, /request\.time\.toMillis\(\)\s*<=\s*sessionData\.checkInCloseAtMs/);
+});
+

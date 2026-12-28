@@ -6,6 +6,9 @@ import {
   FileText,
   ImagePlus,
   Languages,
+  LayoutTemplate,
+  Pencil,
+  Plus,
   Sparkles,
   Stamp,
   Trash2,
@@ -17,6 +20,10 @@ import type {
   RoleSortConfig,
   SessionMeta,
 } from '../types/attendance';
+import type {
+  ReportTemplateSchema,
+  SessionReportTemplatesState,
+} from '../types/reportTemplates';
 import {
   BLUEPRINT_LIMITS,
   calculateAttendanceStats,
@@ -28,10 +35,12 @@ import {
   toKhmerDigits,
 } from '../utils/attendanceLogic';
 import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
+import { BUILT_IN_REPORT_TEMPLATE_OPTIONS } from '../utils/reportTemplates';
 import { countTranslatedFields } from '../utils/reportTranslation';
 import { ReportTranslationModal } from './ReportTranslationModal';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { SmoothInput, SmoothTextarea } from './SmoothField';
+import { TemplateReportFormEditor } from './TemplateReportFormEditor';
 
 interface OrganizerAndReportSectionProps {
   meta: SessionMeta;
@@ -39,6 +48,10 @@ interface OrganizerAndReportSectionProps {
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
   roleSortConfig?: RoleSortConfig;
+  templateState?: SessionReportTemplatesState;
+  customTemplates?: readonly ReportTemplateSchema[];
+  onTemplateStateChange?: (next: SessionReportTemplatesState) => void;
+  onOpenTemplateBuilder?: (editTemplateId?: string | null) => void;
   onLanguageChange: (language: AppLanguage) => void;
   onMetaChange: (patch: Partial<SessionMeta>, commitCloud?: boolean) => void;
   onAddPhoto: (photo: AppendixPhoto) => Promise<void>;
@@ -56,6 +69,10 @@ export function OrganizerAndReportSection({
   photos,
   language,
   roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
+  templateState,
+  customTemplates = [],
+  onTemplateStateChange,
+  onOpenTemplateBuilder,
   onLanguageChange,
   onMetaChange,
   onAddPhoto,
@@ -282,46 +299,171 @@ export function OrganizerAndReportSection({
           </div>
         </div>
 
+        {/* Report Format / Template Selector Bar */}
+        {templateState && onTemplateStateChange && (
+          <div className="px-5 py-3 border-b border-slate-200 bg-indigo-50/40 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                <LayoutTemplate className="w-3.5 h-3.5 text-indigo-600" />
+                <span>{t.reportTemplatePickerLabel}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {templateState.activeTemplateId !== 'standard_workshop' &&
+                  customTemplates.some((tpl) => tpl.id === templateState.activeTemplateId) &&
+                  onOpenTemplateBuilder && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTemplateBuilder(templateState.activeTemplateId)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold rounded-lg transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>{t.editTemplateBtn}</span>
+                    </button>
+                  )}
+                {onOpenTemplateBuilder && (
+                  <button
+                    type="button"
+                    data-testid="open-template-builder-btn"
+                    onClick={() => onOpenTemplateBuilder(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t.createTemplateBtn}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {BUILT_IN_REPORT_TEMPLATE_OPTIONS.map((opt) => {
+                const active = templateState.activeTemplateId === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`report-tpl-${opt.id}`}
+                    onClick={() =>
+                      onTemplateStateChange({ ...templateState, activeTemplateId: opt.id })
+                    }
+                    title={isEn ? opt.descEn : opt.descKm}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 hover:border-indigo-300'
+                    }`}
+                  >
+                    {isEn ? opt.nameEn : opt.nameKm}
+                  </button>
+                );
+              })}
+              {customTemplates.map((tpl) => {
+                const active = templateState.activeTemplateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() =>
+                      onTemplateStateChange({ ...templateState, activeTemplateId: tpl.id })
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    ★ {tpl.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Sub-navigation Tabs */}
         <div className="px-5 pt-3 border-b border-slate-200 flex flex-wrap gap-1.5 bg-slate-50/40">
-          <button
-            type="button"
-            onClick={() => setActiveTab('header_process')}
-            className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
-              activeTab === 'header_process'
-                ? 'border-indigo-600 text-indigo-700 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.tab1}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('results_next')}
-            className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
-              activeTab === 'results_next'
-                ? 'border-indigo-600 text-indigo-700 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.tab2}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('footer_appendix')}
-            className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 ${
-              activeTab === 'footer_appendix'
-                ? 'border-indigo-600 text-indigo-700 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <FileImage className="w-3.5 h-3.5" />
-            <span>{t.tab3(photos.length)}</span>
-          </button>
+          {templateState && templateState.activeTemplateId !== 'standard_workshop' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('header_process')}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                  activeTab !== 'footer_appendix'
+                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {language === 'en' ? '1. Form Details' : '១. បំពេញព័ត៌មានទម្រង់'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('footer_appendix')}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 ${
+                  activeTab === 'footer_appendix'
+                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileImage className="w-3.5 h-3.5" />
+                <span>{t.tab3(photos.length)}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('header_process')}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                  activeTab === 'header_process'
+                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.tab1}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('results_next')}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                  activeTab === 'results_next'
+                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.tab2}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('footer_appendix')}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 ${
+                  activeTab === 'footer_appendix'
+                    ? 'border-indigo-600 text-indigo-700 bg-white'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileImage className="w-3.5 h-3.5" />
+                <span>{t.tab3(photos.length)}</span>
+              </button>
+            </>
+          )}
         </div>
 
         <div className="p-5 space-y-4">
-          {activeTab === 'header_process' && (
+          {templateState &&
+            templateState.activeTemplateId !== 'standard_workshop' &&
+            activeTab !== 'footer_appendix' &&
+            onTemplateStateChange && (
+              <TemplateReportFormEditor
+                language={language}
+                entries={entries}
+                templateState={templateState}
+                customTemplates={customTemplates}
+                onChangeState={onTemplateStateChange}
+                onNotify={onNotify}
+              />
+            )}
+
+          {(!templateState || templateState.activeTemplateId === 'standard_workshop') &&
+            activeTab === 'header_process' && (
             <>
               <div>
                 <label htmlFor="reportTitle" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -475,7 +617,8 @@ export function OrganizerAndReportSection({
             </>
           )}
 
-          {activeTab === 'results_next' && (
+          {(!templateState || templateState.activeTemplateId === 'standard_workshop') &&
+            activeTab === 'results_next' && (
             <div className="space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>

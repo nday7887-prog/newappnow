@@ -8,7 +8,6 @@ import {
   Clock,
   Copy,
   Eye,
-  EyeOff,
   FileBadge,
   FileDown,
   FileSpreadsheet,
@@ -18,7 +17,6 @@ import {
   LayoutDashboard,
   Link2,
   Link2Off,
-  Lock,
   LogOut,
   Printer,
   QrCode,
@@ -120,6 +118,23 @@ import {
   primeSpeechVoices,
   saveStoredVoiceEnabled,
 } from './utils/speechFeedback';
+import type {
+  ReportTemplateSchema,
+  SessionReportTemplatesState,
+} from './types/reportTemplates';
+import {
+  createDefaultSessionReportTemplatesState,
+  hasNonStandardTemplateContent,
+  loadLocalCustomReportTemplates,
+  loadLocalSessionTemplateState,
+  saveLocalCustomReportTemplates,
+  saveLocalSessionTemplateState,
+} from './utils/reportTemplates';
+import {
+  evaluateAccessSchedule,
+  useNowTick,
+} from './utils/accessSchedule';
+import { AccessControlCard, type ScheduleTarget } from './components/AccessControlCard';
 import { AdminRequestsModal } from './components/AdminRequestsModal';
 import { AttendanceForm } from './components/AttendanceForm';
 import { AttendanceTable } from './components/AttendanceTable';
@@ -130,7 +145,12 @@ import { OrganizerAndReportSection } from './components/OrganizerAndReportSectio
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { QrShareModal } from './components/QrShareModal';
 import { ReportPreviewModal } from './components/ReportPreviewModal';
+import { ReportTemplateBuilderModal } from './components/ReportTemplateBuilderModal';
 import { RoleManagerModal } from './components/RoleManagerModal';
+import {
+  ScheduledAccessNotice,
+  ScheduledCountdownBanner,
+} from './components/ScheduledAccessNotice';
 import { SessionsDrawerModal, type SessionListItem } from './components/SessionsDrawerModal';
 
 function getInitialUrlState(): {
@@ -232,6 +252,14 @@ function AttendanceAppContent() {
   const [roleSortConfig, setRoleSortConfig] = useState<RoleSortConfig>(() =>
     loadLocalRoleSortConfig('guest')
   );
+  const [customReportTemplates, setCustomReportTemplates] = useState<ReportTemplateSchema[]>(() =>
+    loadLocalCustomReportTemplates('guest')
+  );
+  const [templateState, setTemplateState] = useState<SessionReportTemplatesState>(() =>
+    createDefaultSessionReportTemplatesState()
+  );
+  const [templateBuilderOpen, setTemplateBuilderOpen] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
 
   // Modals & notifications
   const [qrOpen, setQrOpen] = useState(false);
@@ -392,7 +420,60 @@ function AttendanceAppContent() {
   useEffect(() => {
     setCustomRoles(loadLocalCustomRoles(storageScopeUid));
     setRoleSortConfig(loadLocalRoleSortConfig(storageScopeUid));
+    setCustomReportTemplates(loadLocalCustomReportTemplates(storageScopeUid));
   }, [storageScopeUid]);
+
+  useEffect(() => {
+    setTemplateState(
+      loadLocalSessionTemplateState(sessionId, storageScopeUid, metaRef.current)
+    );
+  }, [sessionId, storageScopeUid]);
+
+  const handleTemplateStateChange = useCallback(
+    (next: SessionReportTemplatesState) => {
+      setTemplateState(next);
+      saveLocalSessionTemplateState(sessionId, next, storageScopeUid);
+    },
+    [sessionId, storageScopeUid]
+  );
+
+  const handleSaveCustomTemplate = useCallback(
+    (template: ReportTemplateSchema, activate = false) => {
+      setCustomReportTemplates((prev) => {
+        const exists = prev.some((item) => item.id === template.id);
+        const next = exists
+          ? prev.map((item) => (item.id === template.id ? template : item))
+          : [...prev, template];
+        saveLocalCustomReportTemplates(next, storageScopeUid);
+        return next;
+      });
+      if (activate) {
+        setTemplateState((prev) => {
+          const next = { ...prev, activeTemplateId: template.id };
+          saveLocalSessionTemplateState(sessionId, next, storageScopeUid);
+          return next;
+        });
+      }
+    },
+    [sessionId, storageScopeUid]
+  );
+
+  const handleDeleteCustomTemplate = useCallback(
+    (templateId: string) => {
+      setCustomReportTemplates((prev) => {
+        const next = prev.filter((item) => item.id !== templateId);
+        saveLocalCustomReportTemplates(next, storageScopeUid);
+        return next;
+      });
+      setTemplateState((prev) => {
+        if (prev.activeTemplateId !== templateId) return prev;
+        const next = { ...prev, activeTemplateId: 'standard_workshop' };
+        saveLocalSessionTemplateState(sessionId, next, storageScopeUid);
+        return next;
+      });
+    },
+    [sessionId, storageScopeUid]
+  );
 
   const availableRoles = useMemo(
     () => buildAvailableRolesList(entries, customRoles, roleSortConfig),
@@ -1001,6 +1082,65 @@ function AttendanceAppContent() {
     ]
   );
 
+  const hasAnySchedule = Boolean(
+    (meta.checkInOpenAtMs && meta.checkInOpenAtMs > 0) ||
+      (meta.checkInCloseAtMs && meta.checkInCloseAtMs > 0) ||
+      (meta.viewListOpenAtMs && meta.viewListOpenAtMs > 0) ||
+      (meta.viewListCloseAtMs && meta.viewListCloseAtMs > 0)
+  );
+  const nowMs = useNowTick(hasAnySchedule);
+
+  const checkInStatus = useMemo(
+    () =>
+      evaluateAccessSchedule({
+        enabled: meta.isPublicCheckIn !== false,
+        openAtMs: meta.checkInOpenAtMs,
+        closeAtMs: meta.checkInCloseAtMs,
+        nowMs,
+      }),
+    [meta.isPublicCheckIn, meta.checkInOpenAtMs, meta.checkInCloseAtMs, nowMs]
+  );
+
+  const viewListStatus = useMemo(
+    () =>
+      evaluateAccessSchedule({
+        enabled: meta.allowParticipantViewList !== false,
+        openAtMs: meta.viewListOpenAtMs,
+        closeAtMs: meta.viewListCloseAtMs,
+        nowMs,
+      }),
+    [meta.allowParticipantViewList, meta.viewListOpenAtMs, meta.viewListCloseAtMs, nowMs]
+  );
+
+  const handleSaveSchedule = useCallback(
+    (target: ScheduleTarget, openAtMs: number, closeAtMs: number) => {
+      if (isInspectingSubAdmin) return;
+      const isClear = openAtMs === 0 && closeAtMs === 0;
+      if (target === 'checkIn') {
+        handleMetaChange(
+          { checkInOpenAtMs: openAtMs, checkInCloseAtMs: closeAtMs },
+          true
+        );
+      } else {
+        handleMetaChange(
+          { viewListOpenAtMs: openAtMs, viewListCloseAtMs: closeAtMs },
+          true
+        );
+      }
+      showToast(
+        isClear ? t.scheduleClearedToast : t.scheduleSavedToast,
+        isClear ? 'info' : 'success'
+      );
+    },
+    [
+      isInspectingSubAdmin,
+      handleMetaChange,
+      showToast,
+      t.scheduleClearedToast,
+      t.scheduleSavedToast,
+    ]
+  );
+
   const handleSubmitEntry = useCallback(
     async (input: {
       fullName: string;
@@ -1010,8 +1150,14 @@ function AttendanceAppContent() {
       signature: string;
     }): Promise<boolean> => {
       if (isInspectingSubAdmin) return false;
-      if (isParticipantMode && meta.isPublicCheckIn === false) {
-        showToast(t.participantLinkClosedTitle, 'error');
+      if (isParticipantMode && !checkInStatus.isOpen) {
+        const msg =
+          checkInStatus.phase === 'before_open'
+            ? t.participantLinkWaitingTitle
+            : checkInStatus.phase === 'after_close'
+              ? t.participantLinkExpiredTitle
+              : t.participantLinkClosedTitle;
+        showToast(msg, 'error');
         return false;
       }
       const now = Date.now();
@@ -1070,7 +1216,11 @@ function AttendanceAppContent() {
       isCloudConnected,
       storageScopeUid,
       showToast,
+      checkInStatus.isOpen,
+      checkInStatus.phase,
       t.toastCloudSaveError,
+      t.participantLinkWaitingTitle,
+      t.participantLinkExpiredTitle,
       t.participantLinkClosedTitle,
     ]
   );
@@ -1609,6 +1759,7 @@ function AttendanceAppContent() {
       format !== null &&
       activeEntries.length === 0 &&
       !hasStructuredReportContent(activeMeta) &&
+      !hasNonStandardTemplateContent(templateState, customReportTemplates) &&
       activePhotos.length === 0
     ) {
       showToast(emptyMsg, 'error');
@@ -1667,6 +1818,7 @@ function AttendanceAppContent() {
       exportScope !== 'attendance' &&
       activeEntries.length === 0 &&
       !hasStructuredReportContent(activeMeta) &&
+      !hasNonStandardTemplateContent(templateState, customReportTemplates) &&
       activePhotos.length === 0
     ) {
       showToast(t.toastNoDataWord, 'error');
@@ -1680,6 +1832,8 @@ function AttendanceAppContent() {
       scope: exportScope,
       customFileName,
       roleSortConfig,
+      templateState,
+      customTemplates: customReportTemplates,
     });
     showToast(
       exportLang === 'en' ? t.toastWordDownloadingEn : t.toastWordDownloadingKm,
@@ -1702,6 +1856,7 @@ function AttendanceAppContent() {
       exportScope !== 'attendance' &&
       activeEntries.length === 0 &&
       !hasStructuredReportContent(activeMeta) &&
+      !hasNonStandardTemplateContent(templateState, customReportTemplates) &&
       activePhotos.length === 0
     ) {
       showToast(t.toastNoDataPdf, 'error');
@@ -1982,56 +2137,48 @@ function AttendanceAppContent() {
               </div>
             </div>
 
-            {meta.isPublicCheckIn === false ? (
-              <section
-                data-testid="participant-link-closed-card"
-                className="bg-white border border-rose-200 rounded-xl p-8 text-center space-y-4"
-              >
-                <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
-                  <Lock className="w-7 h-7" />
-                </div>
-                <div className="space-y-1.5">
-                  <h2 className="text-lg font-semibold text-slate-900">
-                    {t.participantLinkClosedTitle}
-                  </h2>
-                  <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                    {t.participantLinkClosedDesc}
-                  </p>
-                </div>
-                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                  {canViewFullDashboard && (
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePublicCheckIn(true)}
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
-                    >
-                      <Link2 className="w-4 h-4" />
-                      <span>{t.linkAccessLabel}</span>
-                    </button>
-                  )}
-                  {(canViewFullDashboard || meta.allowParticipantViewList !== false) && (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleParticipantMode(false)}
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg transition-colors"
-                    >
-                      <LayoutDashboard className="w-4 h-4" />
-                      <span>{t.backToDashboard}</span>
-                    </button>
-                  )}
-                </div>
-              </section>
-            ) : (
-              <AttendanceForm
-                isParticipantMode
-                isCloudConnected={isCloudConnected}
-                allowVoiceFeedback
-                lockVoiceOn
+            {!checkInStatus.isOpen ? (
+              <ScheduledAccessNotice
+                kind="checkIn"
+                status={checkInStatus}
                 language={language}
-                onSubmitEntry={handleSubmitEntry}
-                onCheckName={handleCheckParticipantName}
-                onNotify={showToast}
-              />
+                testId="participant-link-closed-card"
+              >
+                {canViewFullDashboard && !meta.isPublicCheckIn && (
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePublicCheckIn(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
+                  >
+                    <Link2 className="w-4 h-4" />
+                    <span>{t.linkAccessLabel}</span>
+                  </button>
+                )}
+                {(canViewFullDashboard || viewListStatus.isOpen) && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleParticipantMode(false)}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg transition-colors"
+                  >
+                    <LayoutDashboard className="w-4 h-4" />
+                    <span>{t.backToDashboard}</span>
+                  </button>
+                )}
+              </ScheduledAccessNotice>
+            ) : (
+              <div className="space-y-3">
+                <ScheduledCountdownBanner status={checkInStatus} language={language} />
+                <AttendanceForm
+                  isParticipantMode
+                  isCloudConnected={isCloudConnected}
+                  allowVoiceFeedback
+                  lockVoiceOn
+                  language={language}
+                  onSubmitEntry={handleSubmitEntry}
+                  onCheckName={handleCheckParticipantName}
+                  onNotify={showToast}
+                />
+              </div>
             )}
           </div>
         ) : !canViewFullDashboard && !enteredViaParticipantLink ? (
@@ -2239,52 +2386,55 @@ function AttendanceAppContent() {
 
               <button
                 type="button"
-                disabled={meta.isPublicCheckIn === false}
+                disabled={!checkInStatus.isOpen}
                 onClick={() => handleToggleParticipantMode(true)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                {meta.isPublicCheckIn === false ? (
+                {checkInStatus.phase === 'before_open' ? (
+                  <Clock className="w-4 h-4" />
+                ) : !checkInStatus.isOpen ? (
                   <Link2Off className="w-4 h-4" />
                 ) : (
                   <UserCheck className="w-4 h-4" />
                 )}
                 <span>
-                  {meta.isPublicCheckIn === false ? t.linkAccessClosed : t.backToParticipantForm}
+                  {checkInStatus.phase === 'before_open'
+                    ? t.scheduleWaitingOpen
+                    : checkInStatus.phase === 'after_close'
+                      ? t.scheduleClosedAfter
+                      : !checkInStatus.isOpen
+                        ? t.linkAccessClosed
+                        : t.backToParticipantForm}
                 </span>
               </button>
             </div>
 
-            {meta.allowParticipantViewList === false ? (
-              <section
-                data-testid="participant-list-closed-card"
-                className="bg-white border border-amber-200 rounded-xl p-10 text-center space-y-3"
-              >
-                <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
-                  <EyeOff className="w-6 h-6" />
-                </div>
-                <h2 className="text-base sm:text-lg font-semibold text-slate-900">
-                  {t.participantListClosedTitle}
-                </h2>
-                <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                  {t.participantListClosedDesc}
-                </p>
-              </section>
-            ) : (
-              <AttendanceTable
-                entries={entries}
-                loading={loadingSession}
-                readOnly
-                highlightEntryId={highlightedParticipantId}
-                highlightName={highlightedParticipantName}
-                highlightNonce={highlightNonce}
+            {!viewListStatus.isOpen ? (
+              <ScheduledAccessNotice
+                kind="viewList"
+                status={viewListStatus}
                 language={language}
-                customRoleMap={enRolesMap}
-                roleSortConfig={roleSortConfig}
-                onEdit={() => {}}
-                onDeleteSingle={() => {}}
-                onClearAll={() => {}}
-                onSeedDemo={() => {}}
+                testId="participant-list-closed-card"
               />
+            ) : (
+              <div className="space-y-3">
+                <ScheduledCountdownBanner status={viewListStatus} language={language} />
+                <AttendanceTable
+                  entries={entries}
+                  loading={loadingSession}
+                  readOnly
+                  highlightEntryId={highlightedParticipantId}
+                  highlightName={highlightedParticipantName}
+                  highlightNonce={highlightNonce}
+                  language={language}
+                  customRoleMap={enRolesMap}
+                  roleSortConfig={roleSortConfig}
+                  onEdit={() => {}}
+                  onDeleteSingle={() => {}}
+                  onClearAll={() => {}}
+                  onSeedDemo={() => {}}
+                />
+              </div>
             )}
           </div>
         ) : isInspectingSubAdmin && inspectedAdmin ? (
@@ -2559,98 +2709,17 @@ function AttendanceAppContent() {
                 </div>
               </section>
 
-              {/* Admin / Organizer Participant Link & List Access Switches */}
-              <section
-                aria-label={t.accessControlTitle}
-                className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2.5"
-              >
-                <h2 className="text-xs font-semibold text-slate-700">{t.accessControlTitle}</h2>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {meta.isPublicCheckIn ? (
-                        <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <Link2Off className="w-4 h-4 text-rose-600 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-800 truncate">
-                          {t.linkAccessLabel}
-                        </p>
-                        <p
-                          className={`text-[11px] ${
-                            meta.isPublicCheckIn ? 'text-emerald-700' : 'text-rose-600'
-                          }`}
-                        >
-                          {meta.isPublicCheckIn ? t.linkAccessOpen : t.linkAccessClosed}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={meta.isPublicCheckIn}
-                      data-testid="admin-toggle-link-access"
-                      onClick={() => handleTogglePublicCheckIn(!meta.isPublicCheckIn)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-1 ${
-                        meta.isPublicCheckIn ? 'bg-emerald-600' : 'bg-slate-300'
-                      }`}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
-                          meta.isPublicCheckIn ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {meta.allowParticipantViewList !== false ? (
-                        <Eye className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <EyeOff className="w-4 h-4 text-rose-600 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-slate-800 truncate">
-                          {t.viewListAccessLabel}
-                        </p>
-                        <p
-                          className={`text-[11px] ${
-                            meta.allowParticipantViewList !== false
-                              ? 'text-emerald-700'
-                              : 'text-rose-600'
-                          }`}
-                        >
-                          {meta.allowParticipantViewList !== false
-                            ? t.viewListAccessOpen
-                            : t.viewListAccessClosed}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={meta.allowParticipantViewList !== false}
-                      data-testid="admin-toggle-view-list"
-                      onClick={() =>
-                        handleToggleParticipantViewList(meta.allowParticipantViewList === false)
-                      }
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-1 ${
-                        meta.allowParticipantViewList !== false ? 'bg-emerald-600' : 'bg-slate-300'
-                      }`}
-                    >
-                      <span
-                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition ${
-                          meta.allowParticipantViewList !== false
-                            ? 'translate-x-5'
-                            : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-              </section>
+              {/* Admin / Organizer Participant Link & List Access Switches + Schedules */}
+              <AccessControlCard
+                language={language}
+                checkInEnabled={meta.isPublicCheckIn !== false}
+                viewListEnabled={meta.allowParticipantViewList !== false}
+                checkInStatus={checkInStatus}
+                viewListStatus={viewListStatus}
+                onToggleCheckIn={handleTogglePublicCheckIn}
+                onToggleViewList={handleToggleParticipantViewList}
+                onSaveSchedule={handleSaveSchedule}
+              />
             </div>
 
             {/* Session Event Title & Date Card */}
@@ -2755,6 +2824,13 @@ function AttendanceAppContent() {
               photos={photos}
               language={language}
               roleSortConfig={roleSortConfig}
+              templateState={templateState}
+              customTemplates={customReportTemplates}
+              onTemplateStateChange={handleTemplateStateChange}
+              onOpenTemplateBuilder={(editId) => {
+                setEditingTemplateId(editId || null);
+                setTemplateBuilderOpen(true);
+              }}
               onLanguageChange={handleLanguageChange}
               onMetaChange={handleMetaChange}
               onAddPhoto={handleAddPhoto}
@@ -2775,6 +2851,8 @@ function AttendanceAppContent() {
         photos={activePhotos}
         language={language}
         roleSortConfig={roleSortConfig}
+        templateState={templateState}
+        customTemplates={customReportTemplates}
         initialScope={previewScope}
         intendedFormat={previewIntendedFormat}
         onLanguageChange={handleLanguageChange}
@@ -2863,6 +2941,23 @@ function AttendanceAppContent() {
           }}
         />
       )}
+
+      <ReportTemplateBuilderModal
+        open={templateBuilderOpen}
+        language={language}
+        templates={customReportTemplates}
+        initialEditTemplateId={editingTemplateId}
+        onClose={() => {
+          setTemplateBuilderOpen(false);
+          setEditingTemplateId(null);
+        }}
+        onSaveTemplate={handleSaveCustomTemplate}
+        onDeleteTemplate={handleDeleteCustomTemplate}
+        onSelectTemplate={(tplId) =>
+          handleTemplateStateChange({ ...templateState, activeTemplateId: tplId })
+        }
+        onNotify={showToast}
+      />
 
       {isSuperAdmin && (
         <AdminRequestsModal

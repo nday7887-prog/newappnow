@@ -30,8 +30,13 @@ import {
   sanitizeExportFileName,
   toKhmerDigits,
 } from '../utils/attendanceLogic';
+import type {
+  ReportTemplateSchema,
+  SessionReportTemplatesState,
+} from '../types/reportTemplates';
 import { computePdfPageSlices, type PdfBlockInterval } from '../utils/exporters';
 import { getGenderDisplayLabel, getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
+import { TemplateReportPreview } from './TemplateReportPreview';
 
 interface ReportPreviewModalProps {
   open: boolean;
@@ -40,6 +45,8 @@ interface ReportPreviewModalProps {
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
   roleSortConfig?: RoleSortConfig;
+  templateState?: SessionReportTemplatesState;
+  customTemplates?: readonly ReportTemplateSchema[];
   initialScope?: ExportScope;
   intendedFormat?: 'word' | 'excel' | 'pdf' | null;
   onLanguageChange: (language: AppLanguage) => void;
@@ -159,6 +166,8 @@ export function ReportPreviewModal({
   photos,
   language,
   roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
+  templateState,
+  customTemplates = [],
   initialScope = 'both',
   intendedFormat = null,
   onLanguageChange,
@@ -764,7 +773,30 @@ export function ReportPreviewModal({
             }`}
           >
             {/* SECTION A: OFFICIAL REPORT & PHOTO APPENDIX */}
-            {includeReport && (
+            {includeReport &&
+              templateState &&
+              templateState.activeTemplateId !== 'standard_workshop' && (
+                <div
+                  data-testid="preview-report-section"
+                  data-pdf-preview-sheet="report-main"
+                  className="relative space-y-5"
+                >
+                  {renderAutoGuides('report-main')}
+                  <TemplateReportPreview
+                    meta={meta}
+                    entries={entries}
+                    photos={photos}
+                    language={language}
+                    roleSortConfig={roleSortConfig}
+                    photoHeightPx={photoHeightPx}
+                    templateState={templateState}
+                    customTemplates={customTemplates}
+                  />
+                </div>
+              )}
+
+            {includeReport &&
+              (!templateState || templateState.activeTemplateId === 'standard_workshop') && (
               <div
                 data-testid="preview-report-section"
                 data-pdf-preview-sheet="report-main"

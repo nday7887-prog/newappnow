@@ -66,6 +66,11 @@ function timestampToMs(val: unknown): number {
   return Date.now();
 }
 
+function parseOptionalEpochMs(val: unknown): number {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return 0;
+  return Math.min(Math.floor(val), 4102444800000);
+}
+
 export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): SessionMeta {
   const now = Date.now();
   return {
@@ -100,6 +105,10 @@ export function createDefaultSessionMeta(sessionId: string, ownerId = 'local'): 
     reportEnglishJson: '',
     isPublicCheckIn: true,
     allowParticipantViewList: true,
+    checkInOpenAtMs: 0,
+    checkInCloseAtMs: 0,
+    viewListOpenAtMs: 0,
+    viewListCloseAtMs: 0,
     isDeleted: false,
     createdAtMs: now,
     updatedAtMs: now,
@@ -143,6 +152,10 @@ function hydrateSessionMeta(sessionId: string, raw: Partial<SessionMeta>, ownerI
     isPublicCheckIn: raw.isPublicCheckIn === undefined ? true : Boolean(raw.isPublicCheckIn),
     allowParticipantViewList:
       raw.allowParticipantViewList === undefined ? true : Boolean(raw.allowParticipantViewList),
+    checkInOpenAtMs: parseOptionalEpochMs(raw.checkInOpenAtMs),
+    checkInCloseAtMs: parseOptionalEpochMs(raw.checkInCloseAtMs),
+    viewListOpenAtMs: parseOptionalEpochMs(raw.viewListOpenAtMs),
+    viewListCloseAtMs: parseOptionalEpochMs(raw.viewListCloseAtMs),
     isDeleted: Boolean(raw.isDeleted ?? false),
   };
 }
@@ -743,6 +756,10 @@ function mapCloudSessionData(sessionId: string, data: Record<string, unknown>, o
       isPublicCheckIn: data.isPublicCheckIn === undefined ? true : Boolean(data.isPublicCheckIn),
       allowParticipantViewList:
         data.allowParticipantViewList === undefined ? true : Boolean(data.allowParticipantViewList),
+      checkInOpenAtMs: parseOptionalEpochMs(data.checkInOpenAtMs),
+      checkInCloseAtMs: parseOptionalEpochMs(data.checkInCloseAtMs),
+      viewListOpenAtMs: parseOptionalEpochMs(data.viewListOpenAtMs),
+      viewListCloseAtMs: parseOptionalEpochMs(data.viewListCloseAtMs),
       isDeleted: Boolean(data.isDeleted ?? false),
       createdAtMs: timestampToMs(data.createdAt),
       updatedAtMs: timestampToMs(data.updatedAt),
@@ -778,6 +795,10 @@ function mapPublicSessionSnapshot(
         date: String(data.date || ''),
         isPublicCheckIn,
         allowParticipantViewList,
+        checkInOpenAtMs: parseOptionalEpochMs(data.checkInOpenAtMs),
+        checkInCloseAtMs: parseOptionalEpochMs(data.checkInCloseAtMs),
+        viewListOpenAtMs: parseOptionalEpochMs(data.viewListOpenAtMs),
+        viewListCloseAtMs: parseOptionalEpochMs(data.viewListCloseAtMs),
         createdAtMs: timestampToMs(data.createdAt),
         updatedAtMs: timestampToMs(data.updatedAt),
       },
@@ -897,6 +918,10 @@ export async function ensureCloudSession(
       reportEnglishJson: sanitized.reportEnglishJson,
       isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
       allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
+      checkInOpenAtMs: parseOptionalEpochMs(sanitized.checkInOpenAtMs),
+      checkInCloseAtMs: parseOptionalEpochMs(sanitized.checkInCloseAtMs),
+      viewListOpenAtMs: parseOptionalEpochMs(sanitized.viewListOpenAtMs),
+      viewListCloseAtMs: parseOptionalEpochMs(sanitized.viewListCloseAtMs),
       isDeleted: Boolean(sanitized.isDeleted),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -944,6 +969,10 @@ export async function updateCloudSessionMeta(
       reportEnglishJson: sanitized.reportEnglishJson,
       isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
       allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
+      checkInOpenAtMs: parseOptionalEpochMs(sanitized.checkInOpenAtMs),
+      checkInCloseAtMs: parseOptionalEpochMs(sanitized.checkInCloseAtMs),
+      viewListOpenAtMs: parseOptionalEpochMs(sanitized.viewListOpenAtMs),
+      viewListCloseAtMs: parseOptionalEpochMs(sanitized.viewListCloseAtMs),
       isDeleted: Boolean(sanitized.isDeleted),
       updatedAt: serverTimestamp(),
     });

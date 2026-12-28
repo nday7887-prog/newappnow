@@ -520,8 +520,17 @@ export function sanitizeSessionMetaForSave(meta: SessionMeta): SessionMeta {
     reportReporterLabel: (meta.reportReporterLabel || '').slice(0, BLUEPRINT_LIMITS.SHORT_LABEL_MAX),
     isPublicCheckIn: meta.isPublicCheckIn ?? true,
     allowParticipantViewList: meta.allowParticipantViewList ?? true,
+    checkInOpenAtMs: normalizeEpochMs(meta.checkInOpenAtMs),
+    checkInCloseAtMs: normalizeEpochMs(meta.checkInCloseAtMs),
+    viewListOpenAtMs: normalizeEpochMs(meta.viewListOpenAtMs),
+    viewListCloseAtMs: normalizeEpochMs(meta.viewListCloseAtMs),
     isDeleted: Boolean(meta.isDeleted),
   };
+}
+
+function normalizeEpochMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.floor(value), 4102444800000);
 }
 
 const DEFAULT_SESSION_TITLE_KM = 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
