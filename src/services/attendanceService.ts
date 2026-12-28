@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -1135,13 +1136,23 @@ export async function deleteCloudEntry(sessionId: string, entryId: string): Prom
   try {
     const pubRef = doc(db, 'sessions', sessionId, 'publicEntries', entryId);
     let pubReadFailed = false;
-    const pubSnap = await getDoc(pubRef).catch(() => {
-      pubReadFailed = true;
-      return null;
-    });
+    let pubExists = false;
+    try {
+      // Read from server first so stale offline cache never causes us to skip deleting publicEntries
+      const pubSnap = await getDocFromServer(pubRef);
+      pubExists = pubSnap.exists();
+    } catch {
+      try {
+        const cacheSnap = await getDoc(pubRef);
+        pubExists = cacheSnap.exists();
+        if (!pubExists) pubReadFailed = true;
+      } catch {
+        pubReadFailed = true;
+      }
+    }
     const batch = writeBatch(db);
     batch.delete(doc(db, 'sessions', sessionId, 'entries', entryId));
-    if (pubSnap && pubSnap.exists()) {
+    if (pubExists) {
       batch.delete(pubRef);
     }
     await batch.commit();
@@ -1151,6 +1162,57 @@ export async function deleteCloudEntry(sessionId: string, entryId: string): Prom
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function pruneOrphanPublicEntries(
+  sessionId: string,
+  sessionOwnerId: string,
+  activeEntryIds: readonly string[]
+): Promise<number> {
+  if (!sessionId || !sessionOwnerId) return 0;
+  try {
+    const validIds = new Set(activeEntryIds);
+    const pubQuery = query(
+      collection(db, 'sessions', sessionId, 'publicEntries'),
+      where('sessionOwnerId', '==', sessionOwnerId)
+    );
+    const pubSnap = await getDocs(pubQuery);
+    if (pubSnap.empty) return 0;
+
+    const candidateDocs = pubSnap.docs.filter((docSnap) => !validIds.has(docSnap.id));
+    if (candidateDocs.length === 0) return 0;
+
+    // Confirm on server that each candidate truly does not exist in `entries`
+    // so a concurrent guest submission can never be pruned accidentally.
+    const verifiedChecks = await Promise.all(
+      candidateDocs.map(async (docSnap) => {
+        try {
+          const entrySnap = await getDocFromServer(
+            doc(db, 'sessions', sessionId, 'entries', docSnap.id)
+          );
+          return entrySnap.exists() ? null : docSnap.ref;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const orphanRefs = verifiedChecks.filter((ref): ref is NonNullable<typeof ref> => ref !== null);
+
+    if (orphanRefs.length === 0) return 0;
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < orphanRefs.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const ref of orphanRefs.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    return orphanRefs.length;
+  } catch {
+    // Non-fatal orphan cleanup
+    return 0;
   }
 }
 
@@ -1195,10 +1257,22 @@ export async function syncPublicEntriesBackfill(
   sessionId: string,
   isPublicCheckIn: boolean,
   allowParticipantViewList: boolean,
-  entries: readonly AttendanceEntry[]
+  entries: readonly AttendanceEntry[],
+  options?: {
+    sessionOwnerId?: string;
+    pruneOrphans?: boolean;
+  }
 ): Promise<void> {
-  if (entries.length === 0) return;
   try {
+    if (options?.pruneOrphans && options?.sessionOwnerId) {
+      await pruneOrphanPublicEntries(
+        sessionId,
+        options.sessionOwnerId,
+        entries.map((entry) => entry.id)
+      );
+    }
+    if (entries.length === 0) return;
+
     const CHUNK_SIZE = 200;
     for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
       const chunk = entries.slice(i, i + CHUNK_SIZE);
@@ -1395,6 +1469,8 @@ export function subscribeCloudSession(
   // Query entries filtered to satisfy firestore.rules allow list check
   const entriesPath = `sessions/${sessionId}/entries`;
   let unsubEntries: Unsubscribe;
+  let didPruneOrphans = false;
+  let lastServerEntryCount = -1;
 
   if (canReadFullRecords) {
     const entriesQuery = query(
@@ -1424,11 +1500,24 @@ export function subscribeCloudSession(
         items.sort((a, b) => a.createdAtMs - b.createdAtMs);
         callbacks.onEntries(items);
         if (isOwner) {
+          // Only prune orphaned publicEntries using authoritative server snapshots (never stale cache)
+          const isAuthoritativeServerSnap = !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
+          const shouldPrune =
+            isAuthoritativeServerSnap &&
+            (!didPruneOrphans || (lastServerEntryCount >= 0 && items.length < lastServerEntryCount));
+          if (isAuthoritativeServerSnap) {
+            didPruneOrphans = true;
+            lastServerEntryCount = items.length;
+          }
           void syncPublicEntriesBackfill(
             sessionId,
             currentPublicCheckIn,
             currentAllowParticipantViewList,
-            items
+            items,
+            {
+              sessionOwnerId,
+              pruneOrphans: shouldPrune,
+            }
           );
         }
       },

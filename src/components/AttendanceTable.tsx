@@ -319,77 +319,86 @@ export function AttendanceTable({
           </div>
         ) : (
           <>
-            {/* Mobile Clean Card List (< 768px) */}
+            {/* Mobile Clean Single-Row List (< 768px) */}
             <div className="md:hidden divide-y divide-slate-200">
               {filtered.map((item, idx) => {
                 const isHighlighted = Boolean(targetHighlightId) && item.id === targetHighlightId;
                 return (
-                <div
-                  key={item.id}
-                  data-highlighted-row={isHighlighted ? 'true' : undefined}
-                  ref={isHighlighted ? (el) => { highlightedMobileRef.current = el; } : undefined}
-                  className={`p-4 space-y-2.5 transition-colors ${
-                    isHighlighted ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400' : 'bg-white'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 font-battambang">
-                      <div className="flex items-baseline gap-2 text-[15px] font-bold text-slate-950 leading-snug">
-                        <span className="text-sm font-semibold text-slate-600 tabular-nums shrink-0">
+                  <div
+                    key={item.id}
+                    data-highlighted-row={isHighlighted ? 'true' : undefined}
+                    ref={isHighlighted ? (el) => { highlightedMobileRef.current = el; } : undefined}
+                    className={`px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
+                      isHighlighted
+                        ? 'bg-emerald-50/90 ring-2 ring-inset ring-emerald-400'
+                        : 'bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 font-battambang">
+                      <div className="flex items-baseline gap-1.5 text-[14px] font-bold text-slate-950 leading-tight">
+                        <span className="text-xs font-semibold text-slate-500 tabular-nums shrink-0 min-w-[1.4rem]">
                           {idx + 1}.
                         </span>
                         <span className="truncate">{item.fullName}</span>
                         <span
-                          className={`text-xs font-bold shrink-0 ${
+                          className={`text-[11px] font-bold shrink-0 ${
                             item.gender === 'ស្រី' ? 'text-rose-700' : 'text-sky-700'
                           }`}
                         >
                           · {getGenderDisplayLabel(item.gender, language)}
                         </span>
                       </div>
-                      <p className="text-sm font-medium text-slate-800 mt-1 pl-6 leading-snug">
+                      <p className="text-xs font-medium text-slate-700 mt-0.5 pl-[1.8rem] leading-tight truncate">
                         {getLocalizedRoleLabel(item.role, language, customRoleMap)}
+                        {canShowPhone && item.phone ? (
+                          <span className="font-mono text-[11px] text-slate-500 ml-1.5 tabular-nums">
+                            · {item.phone}
+                          </span>
+                        ) : null}
                       </p>
-                      {canShowPhone && (
-                        <p className="text-xs font-mono font-medium text-slate-700 mt-0.5 pl-6 tabular-nums">
-                          {item.phone}
-                        </p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.signature ? (
+                        <img
+                          src={item.signature}
+                          alt={item.fullName}
+                          className={`h-10 object-contain bg-white rounded border border-slate-200 px-0.5 ${
+                            readOnly ? 'w-[108px]' : 'w-[84px]'
+                          }`}
+                        />
+                      ) : (
+                        <span
+                          className={`text-xs text-slate-300 text-center ${
+                            readOnly ? 'w-[108px]' : 'w-[40px]'
+                          }`}
+                        >
+                          —
+                        </span>
+                      )}
+
+                      {!readOnly && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onEdit(item)}
+                            aria-label={`${t.editAriaPrefix} ${item.fullName}`}
+                            className="p-1.5 text-amber-700 hover:bg-amber-50 rounded-md transition-colors"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSingle(item)}
+                            aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
+                            className="p-1.5 text-rose-700 hover:bg-rose-50 rounded-md transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
-                    {!readOnly && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onEdit(item)}
-                          aria-label={`${t.editAriaPrefix} ${item.fullName}`}
-                          className="p-2 text-amber-700 hover:bg-amber-50 rounded-lg transition-colors"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteSingle(item)}
-                          aria-label={`${t.deleteAriaPrefix} ${item.fullName}`}
-                          className="p-2 text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
                   </div>
-                  {item.signature && (
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-3 ml-6">
-                      <span className="text-xs font-semibold text-slate-700 font-battambang shrink-0">
-                        {t.signatureShort}
-                      </span>
-                      <img
-                        src={item.signature}
-                        alt={`${t.signatureShort} ${item.fullName}`}
-                        className="h-11 w-auto max-w-[160px] object-contain bg-white rounded border border-slate-200 px-1.5 py-0.5"
-                      />
-                    </div>
-                  )}
-                </div>
                 );
               })}
             </div>

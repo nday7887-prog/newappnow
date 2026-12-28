@@ -54,6 +54,7 @@ import {
   loadLocalRoleSortConfig,
   loadLocalSessionIndex,
   permanentlyDeleteLocalSession,
+  pruneOrphanPublicEntries,
   rejectAdminRequest,
   restoreLocalSession,
   revokeAdminAccount,
@@ -1266,6 +1267,7 @@ function AttendanceAppContent() {
       if (isCloudConnected && user) {
         try {
           await Promise.all(toDelete.map((item) => deleteCloudEntry(sessionId, item.id)));
+          await pruneOrphanPublicEntries(sessionId, user.uid, []);
         } catch (err) {
           console.error('Failed to delete all entries in cloud:', err);
           showToast(t.toastCloudSaveError, 'error');
@@ -1274,19 +1276,22 @@ function AttendanceAppContent() {
       showToast(t.toastAllDeleted, 'success');
     } else {
       const targetId = confirmState.entry.id;
-      setEntries((prev) => {
-        const next = prev.filter((item) => item.id !== targetId);
-        saveLocalEntries(sessionId, next, storageScopeUid);
-        syncChannelRef.current?.postMessage({
-          type: 'entries',
-          sessionId,
-          entries: next,
-        });
-        return next;
+      const nextEntries = entries.filter((item) => item.id !== targetId);
+      setEntries(nextEntries);
+      saveLocalEntries(sessionId, nextEntries, storageScopeUid);
+      syncChannelRef.current?.postMessage({
+        type: 'entries',
+        sessionId,
+        entries: nextEntries,
       });
       if (isCloudConnected && user) {
         try {
           await deleteCloudEntry(sessionId, targetId);
+          await pruneOrphanPublicEntries(
+            sessionId,
+            user.uid,
+            nextEntries.map((item) => item.id)
+          );
         } catch (err) {
           console.error('Failed to delete entry in cloud:', err);
           showToast(t.toastCloudSaveError, 'error');
@@ -1888,7 +1893,7 @@ function AttendanceAppContent() {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-5">
         {!isParticipantMode && unauthorizedDomain && (
           <div
             role="alert"
