@@ -1,10 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Briefcase, FolderGit2, Plus, Trash2, Users, X } from 'lucide-react';
-import type { AppLanguage, AttendanceEntry } from '../types/attendance';
+import {
+  ArrowDown,
+  ArrowDownWideNarrow,
+  ArrowUp,
+  ArrowUpAZ,
+  ArrowUpToLine,
+  Briefcase,
+  FolderGit2,
+  GripVertical,
+  ListOrdered,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  AppLanguage,
+  AttendanceEntry,
+  RoleSortConfig,
+  RoleSortMode,
+} from '../types/attendance';
 import {
   BLUEPRINT_LIMITS,
   buildAvailableRolesList,
   calculateRoleSummaries,
+  DEFAULT_ROLE_SORT_CONFIG,
 } from '../utils/attendanceLogic';
 import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
 
@@ -12,6 +33,7 @@ interface RoleManagerModalProps {
   open: boolean;
   entries: readonly AttendanceEntry[];
   customRoles: readonly string[];
+  roleSortConfig?: RoleSortConfig;
   initialSourceRole?: string | null;
   language?: AppLanguage;
   customRoleMap?: Record<string, string>;
@@ -19,6 +41,7 @@ interface RoleManagerModalProps {
   onReassignEntries: (entryIds: string[], targetRole: string) => Promise<void>;
   onCreateRole: (role: string) => boolean;
   onRemoveCustomRole: (role: string) => void;
+  onChangeRoleSortConfig?: (config: RoleSortConfig, notifyMessage?: string) => void;
   onClose: () => void;
 }
 
@@ -26,6 +49,7 @@ export function RoleManagerModal({
   open,
   entries,
   customRoles,
+  roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
   initialSourceRole = null,
   language = 'km',
   customRoleMap,
@@ -33,10 +57,11 @@ export function RoleManagerModal({
   onReassignEntries,
   onCreateRole,
   onRemoveCustomRole,
+  onChangeRoleSortConfig,
   onClose,
 }: RoleManagerModalProps) {
   const t = UI_COPY[language];
-  const [activeTab, setActiveTab] = useState<'group' | 'catalog'>('group');
+  const [activeTab, setActiveTab] = useState<'group' | 'catalog' | 'sort'>('group');
   const [groupMode, setGroupMode] = useState<'by_role' | 'by_participant'>('by_role');
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
@@ -46,10 +71,13 @@ export function RoleManagerModal({
   const [newCatalogRole, setNewCatalogRole] = useState('');
   const [applying, setApplying] = useState(false);
 
-  const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
+  const roleSummaries = useMemo(
+    () => calculateRoleSummaries(entries, roleSortConfig),
+    [entries, roleSortConfig]
+  );
   const availableRoles = useMemo(
-    () => buildAvailableRolesList(entries, customRoles),
-    [entries, customRoles]
+    () => buildAvailableRolesList(entries, customRoles, roleSortConfig),
+    [entries, customRoles, roleSortConfig]
   );
 
   const roleCountsMap = useMemo(() => {
@@ -207,12 +235,12 @@ export function RoleManagerModal({
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
           <button
             type="button"
             data-testid="role-tab-group"
             onClick={() => setActiveTab('group')}
-            className={`flex-1 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`flex-1 min-w-[120px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'group'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -224,13 +252,25 @@ export function RoleManagerModal({
             type="button"
             data-testid="role-tab-catalog"
             onClick={() => setActiveTab('catalog')}
-            className={`flex-1 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+            className={`flex-1 min-w-[120px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               activeTab === 'catalog'
                 ? 'bg-white text-indigo-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             {t.roleTabCatalog} ({availableRoles.length})
+          </button>
+          <button
+            type="button"
+            data-testid="role-tab-sort"
+            onClick={() => setActiveTab('sort')}
+            className={`flex-1 min-w-[120px] px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              activeTab === 'sort'
+                ? 'bg-white text-indigo-700 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.roleTabSort}
           </button>
         </div>
 
@@ -465,7 +505,7 @@ export function RoleManagerModal({
               </button>
             </div>
           </form>
-        ) : (
+        ) : activeTab === 'catalog' ? (
           <div className="space-y-4">
             {/* Create New Role Form */}
             <form onSubmit={handleCreateCatalogRole} className="space-y-1.5">
@@ -571,6 +611,219 @@ export function RoleManagerModal({
                 type="button"
                 onClick={onClose}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+              >
+                {t.closeBtn}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-slate-800">{t.roleSortTitle}</p>
+              <p className="text-[11px] text-slate-500 leading-relaxed">{t.roleSortHint}</p>
+            </div>
+
+            {/* Sort Mode Selector (Auto vs Custom) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  {
+                    mode: 'count_desc' as RoleSortMode,
+                    label: t.roleSortCountDesc,
+                    icon: ArrowDownWideNarrow,
+                    auto: true,
+                  },
+                  {
+                    mode: 'hierarchy' as RoleSortMode,
+                    label: t.roleSortHierarchy,
+                    icon: ListOrdered,
+                    auto: true,
+                  },
+                  {
+                    mode: 'alpha_asc' as RoleSortMode,
+                    label: t.roleSortAlphaAsc,
+                    icon: ArrowUpAZ,
+                    auto: true,
+                  },
+                  {
+                    mode: 'custom' as RoleSortMode,
+                    label: t.roleSortCustom,
+                    icon: GripVertical,
+                    auto: false,
+                  },
+                ]
+              ).map(({ mode, label, icon: Icon, auto }) => {
+                const isActive = roleSortConfig.mode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`role-sort-mode-${mode}`}
+                    onClick={() => {
+                      if (!onChangeRoleSortConfig) return;
+                      if (mode === 'custom') {
+                        onChangeRoleSortConfig(
+                          {
+                            mode: 'custom',
+                            customOrder:
+                              roleSortConfig.customOrder.length > 0
+                                ? roleSortConfig.customOrder
+                                : [...availableRoles],
+                          },
+                          t.roleSortSavedToast
+                        );
+                      } else {
+                        onChangeRoleSortConfig(
+                          {
+                            mode,
+                            customOrder: roleSortConfig.customOrder,
+                          },
+                          t.roleSortSavedToast
+                        );
+                      }
+                    }}
+                    className={`flex flex-col items-start gap-1 p-2.5 rounded-lg border text-left transition-colors ${
+                      isActive
+                        ? 'bg-indigo-50 border-indigo-500 text-indigo-800 shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full gap-1">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {auto && (
+                        <span
+                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                            isActive
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {t.roleSortAutoLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-semibold leading-tight">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>{t.roleSortCustomTip}</span>
+              {(roleSortConfig.mode !== 'count_desc' || roleSortConfig.customOrder.length > 0) && (
+                <button
+                  type="button"
+                  data-testid="role-sort-reset-btn"
+                  onClick={() =>
+                    onChangeRoleSortConfig?.(
+                      { mode: 'count_desc', customOrder: [] },
+                      t.roleSortResetToast
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md font-medium transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{t.roleSortResetBtn}</span>
+                </button>
+              )}
+            </div>
+
+            {/* Live Reorderable Role List */}
+            {availableRoles.length === 0 ? (
+              <div className="py-8 px-4 border border-dashed border-slate-200 rounded-lg text-center text-xs text-slate-500">
+                {t.roleSortEmpty}
+              </div>
+            ) : (
+              <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                {availableRoles.map((roleName, idx) => {
+                  const norm = roleName.trim().toLowerCase();
+                  const count = roleCountsMap.get(norm) || 0;
+                  const localized = getLocalizedRoleLabel(roleName, language, customRoleMap);
+
+                  const moveRole = (toIndex: number) => {
+                    if (!onChangeRoleSortConfig) return;
+                    const clamped = Math.max(0, Math.min(availableRoles.length - 1, toIndex));
+                    if (clamped === idx) return;
+                    const nextOrder = [...availableRoles];
+                    const [moved] = nextOrder.splice(idx, 1);
+                    nextOrder.splice(clamped, 0, moved);
+                    onChangeRoleSortConfig({
+                      mode: 'custom',
+                      customOrder: nextOrder,
+                    });
+                  };
+
+                  return (
+                    <div
+                      key={roleName}
+                      data-testid={`role-sort-item-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs bg-white hover:bg-slate-50"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-6 h-6 rounded-md bg-slate-100 text-slate-600 font-semibold tabular-nums flex items-center justify-center shrink-0 text-[11px]">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-medium text-slate-900 truncate">
+                            {localized}
+                            {localized !== roleName && (
+                              <span className="text-slate-400 font-normal"> ({roleName})</span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {t.roleInUseCount(count)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {idx > 1 && (
+                          <button
+                            type="button"
+                            data-testid={`role-sort-top-${idx}`}
+                            onClick={() => moveRole(0)}
+                            aria-label={`${t.roleSortMoveTopAria} ${roleName}`}
+                            title={t.roleSortMoveTopAria}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 text-[10px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors"
+                          >
+                            <ArrowUpToLine className="w-3 h-3" />
+                            <span className="hidden sm:inline">{t.roleSortMoveTopShort}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid={`role-sort-up-${idx}`}
+                          disabled={idx === 0}
+                          onClick={() => moveRole(idx - 1)}
+                          aria-label={`${t.roleSortMoveUpAria} ${roleName}`}
+                          title={t.roleSortMoveUpAria}
+                          className="p-1.5 text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-35 rounded-md transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`role-sort-down-${idx}`}
+                          disabled={idx === availableRoles.length - 1}
+                          onClick={() => moveRole(idx + 1)}
+                          aria-label={`${t.roleSortMoveDownAria} ${roleName}`}
+                          title={t.roleSortMoveDownAria}
+                          className="p-1.5 text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-35 rounded-md transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
               >
                 {t.closeBtn}
               </button>

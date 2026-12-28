@@ -6,6 +6,7 @@ import type {
   ExportScope,
   Gender,
   GenderFilter,
+  RoleSortConfig,
   RoleSummary,
   SessionListItem,
   SessionMeta,
@@ -775,7 +776,131 @@ export function calculateAttendanceStats(entries: readonly AttendanceEntry[]): A
   };
 }
 
-export function calculateRoleSummaries(entries: readonly AttendanceEntry[]): RoleSummary[] {
+export const DEFAULT_ROLE_SORT_CONFIG: RoleSortConfig = {
+  mode: 'count_desc',
+  customOrder: [],
+};
+
+export function getRoleHierarchyRank(roleName: string): number {
+  const raw = roleName.trim().toLowerCase();
+  if (!raw || raw === 'មិនបានបញ្ជាក់' || raw === 'unspecified' || raw.includes('ផ្សេង') || raw === 'other') {
+    return 120;
+  }
+  // Normalize Khmer dotted abbreviations (e.g., គ.គ.ស.)
+  const compact = raw.replace(/[\s.,៖]/g, '');
+
+  // Check deputy / vice variants BEFORE senior variants to prevent substring collisions
+  if (raw.includes('នាយករង') || raw.includes('deputy director') || raw.includes('vice principal')) {
+    return 20;
+  }
+  if (raw.includes('នាយក') || raw.includes('director') || raw.includes('principal')) {
+    return 10;
+  }
+  if (raw.includes('អនុប្រធាន') || raw.includes('vice chair') || raw.includes('deputy head') || raw.includes('vice president')) {
+    return 40;
+  }
+  if (raw.includes('ប្រធាន') || raw.includes('chair') || raw.includes('president') || raw.includes('head')) {
+    return 30;
+  }
+  if (raw.includes('លេខា') || raw.includes('secretary')) {
+    return 50;
+  }
+  if (
+    raw.includes('គណនេយ្យ') ||
+    raw.includes('បេឡា') ||
+    raw.includes('ហិរញ្ញ') ||
+    raw.includes('accountant') ||
+    raw.includes('treasurer') ||
+    raw.includes('finance')
+  ) {
+    return 60;
+  }
+  if (
+    raw.includes('គ្រូ') ||
+    raw.includes('សាស្ត្រាចារ្យ') ||
+    raw.includes('teacher') ||
+    raw.includes('instructor') ||
+    raw.includes('lecturer')
+  ) {
+    return 70;
+  }
+  if (raw.includes('បណ្ណារក្ស') || raw.includes('librarian')) {
+    return 80;
+  }
+  if (
+    compact.includes('គគស') ||
+    raw.includes('គណៈកម្មការ') ||
+    raw.includes('committee') ||
+    raw.includes('board')
+  ) {
+    return 90;
+  }
+  if (
+    raw.includes('សមាជិក') ||
+    raw.includes('បុគ្គលិក') ||
+    raw.includes('មន្ត្រី') ||
+    raw.includes('អ្នកសម្របសម្រួល') ||
+    raw.includes('member') ||
+    raw.includes('staff') ||
+    raw.includes('officer') ||
+    raw.includes('coordinator')
+  ) {
+    return 100;
+  }
+  if (
+    raw.includes('មាតាបិតា') ||
+    raw.includes('អាណាព្យាបាល') ||
+    raw.includes('សិស្ស') ||
+    raw.includes('parent') ||
+    raw.includes('guardian') ||
+    raw.includes('student')
+  ) {
+    return 110;
+  }
+  return 105;
+}
+
+export function sortRoleSummaries(
+  summaries: readonly RoleSummary[],
+  sortConfig?: RoleSortConfig
+): RoleSummary[] {
+  const mode = sortConfig?.mode || 'count_desc';
+  const orderIndexMap = new Map<string, number>();
+  if (mode === 'custom' && Array.isArray(sortConfig?.customOrder)) {
+    sortConfig.customOrder.forEach((role, idx) => {
+      const key = role.trim().toLowerCase();
+      if (key && !orderIndexMap.has(key)) {
+        orderIndexMap.set(key, idx);
+      }
+    });
+  }
+
+  return [...summaries].sort((a, b) => {
+    if (mode === 'custom') {
+      const aIdx = orderIndexMap.get(a.role.trim().toLowerCase());
+      const bIdx = orderIndexMap.get(b.role.trim().toLowerCase());
+      if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+      if (aIdx !== undefined) return -1;
+      if (bIdx !== undefined) return 1;
+    } else if (mode === 'alpha_asc') {
+      const cmp = a.role.localeCompare(b.role, 'km');
+      if (cmp !== 0) return cmp;
+    } else if (mode === 'hierarchy') {
+      const rankDiff = getRoleHierarchyRank(a.role) - getRoleHierarchyRank(b.role);
+      if (rankDiff !== 0) return rankDiff;
+    }
+
+    // Default / deterministic tie-breaker: total desc -> female desc -> alphabetical
+    if (b.total !== a.total) return b.total - a.total;
+    if (b.female !== a.female) return b.female - a.female;
+    return a.role.localeCompare(b.role, 'km');
+  });
+}
+
+export function calculateRoleSummaries(
+  entries: readonly AttendanceEntry[],
+  sortConfig?: RoleSortConfig
+): RoleSummary[] {
   const map = new Map<string, RoleSummary>();
   for (const entry of entries) {
     const cleanRole = entry.role.trim() || 'មិនបានបញ្ជាក់';
@@ -797,11 +922,7 @@ export function calculateRoleSummaries(entries: readonly AttendanceEntry[]): Rol
       bucket.male += 1;
     }
   }
-  return Array.from(map.values()).sort((a, b) => {
-    if (b.total !== a.total) return b.total - a.total;
-    if (b.female !== a.female) return b.female - a.female;
-    return a.role.localeCompare(b.role);
-  });
+  return sortRoleSummaries(Array.from(map.values()), sortConfig);
 }
 
 export function filterAttendanceEntries(
@@ -833,7 +954,8 @@ export function filterAttendanceEntries(
 
 export function buildAvailableRolesList(
   entries: readonly AttendanceEntry[],
-  customRoles: readonly string[] = []
+  customRoles: readonly string[] = [],
+  sortConfig?: RoleSortConfig
 ): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -846,13 +968,29 @@ export function buildAvailableRolesList(
     result.push(clean);
   };
 
-  const summaries = calculateRoleSummaries(entries);
+  const summaries = calculateRoleSummaries(entries, sortConfig);
   for (const s of summaries) {
     addRole(s.role);
   }
   for (const custom of customRoles) {
     addRole(custom);
   }
+
+  if (sortConfig && sortConfig.mode !== 'count_desc') {
+    const summaryCountMap = new Map(summaries.map((s) => [s.role.trim().toLowerCase(), s.total]));
+    const summaryFemaleMap = new Map(summaries.map((s) => [s.role.trim().toLowerCase(), s.female]));
+    const pseudoSummaries: RoleSummary[] = result.map((role) => {
+      const k = role.trim().toLowerCase();
+      return {
+        role,
+        total: summaryCountMap.get(k) || 0,
+        male: (summaryCountMap.get(k) || 0) - (summaryFemaleMap.get(k) || 0),
+        female: summaryFemaleMap.get(k) || 0,
+      };
+    });
+    return sortRoleSummaries(pseudoSummaries, sortConfig).map((r) => r.role);
+  }
+
   return result;
 }
 
@@ -1313,8 +1451,9 @@ export function buildWordExportHtml(params: {
   photos: readonly AppendixPhoto[];
   language?: AppLanguage;
   scope?: ExportScope;
+  roleSortConfig?: RoleSortConfig;
 }): string {
-  const { meta, entries, photos, language = 'km', scope = 'both' } = params;
+  const { meta, entries, photos, language = 'km', scope = 'both', roleSortConfig } = params;
   const isEnglish = language === 'en';
   const resolved = resolveReportViewData(meta, language);
   const enRolesMap = isEnglish ? getReportEnglishRolesMap(meta) : undefined;
@@ -1322,7 +1461,7 @@ export function buildWordExportHtml(params: {
   const includeAttendance = scope === 'attendance' || scope === 'both';
 
   const stats = calculateAttendanceStats(entries);
-  const roleSummaries = calculateRoleSummaries(entries);
+  const roleSummaries = calculateRoleSummaries(entries, roleSortConfig);
 
   const orgSigHtml = meta.organizerSignature
     ? `<div style="margin: 4px 0;"><img src="${meta.organizerSignature}" style="display: block; margin: 0 auto; max-height: 58px; width: auto;" /></div>`

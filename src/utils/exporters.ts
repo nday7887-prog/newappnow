@@ -3,6 +3,8 @@ import type {
   AppendixPhoto,
   AttendanceEntry,
   ExportScope,
+  PdfExportOptions,
+  RoleSortConfig,
   SessionMeta,
 } from '../types/attendance';
 import {
@@ -37,8 +39,17 @@ export async function exportAttendanceToExcel(params: {
   language?: AppLanguage;
   scope?: ExportScope;
   customFileName?: string;
+  roleSortConfig?: RoleSortConfig;
 }): Promise<void> {
-  const { meta, entries, photos, language = 'km', scope = 'both', customFileName } = params;
+  const {
+    meta,
+    entries,
+    photos,
+    language = 'km',
+    scope = 'both',
+    customFileName,
+    roleSortConfig,
+  } = params;
   const isEn = language === 'en';
   const resolved = resolveReportViewData(meta, language);
   const enRolesMap = isEn ? getReportEnglishRolesMap(meta) : undefined;
@@ -49,7 +60,7 @@ export async function exportAttendanceToExcel(params: {
   const workbook = new ExcelJS.Workbook();
 
   const stats = calculateAttendanceStats(entries);
-  const roleSummaries = calculateRoleSummaries(entries);
+  const roleSummaries = calculateRoleSummaries(entries, roleSortConfig);
   const cellFontName = isEn ? 'Calibri' : 'Khmer OS Siemreap';
   const orgSigDataUrl = meta.organizerSignature;
 
@@ -505,6 +516,7 @@ export function exportAttendanceToWord(params: {
   language?: AppLanguage;
   scope?: ExportScope;
   customFileName?: string;
+  roleSortConfig?: RoleSortConfig;
 }): void {
   const wordHtml = buildWordExportHtml(params);
   const blob = new Blob(['\ufeff', wordHtml], {
@@ -560,6 +572,7 @@ export function computePdfPageSlices(params: {
   totalHeightPx: number;
   maxPageHeightPx: number;
   blocks: readonly PdfBlockInterval[];
+  forcedBreakYs?: readonly number[];
 }): PdfPageSlice[] {
   const { totalHeightPx, maxPageHeightPx } = params;
   if (totalHeightPx <= 0 || maxPageHeightPx <= 0) return [];
@@ -573,17 +586,34 @@ export function computePdfPageSlices(params: {
     .filter((b) => b.bottom > b.top)
     .sort((a, b) => (a.top !== b.top ? a.top - b.top : a.bottom - b.bottom));
 
+  const forcedBreaks = Array.from(
+    new Set(
+      (params.forcedBreakYs || [])
+        .map((y) => Math.round(y))
+        .filter((y) => y > 4 && y < totalHeightPx - 4)
+    )
+  ).sort((a, b) => a - b);
+
   const slices: PdfPageSlice[] = [];
   let offsetY = 0;
 
   while (offsetY < totalHeightPx - 2) {
     const remaining = totalHeightPx - offsetY;
+    const hardLimit = offsetY + maxPageHeightPx;
+    const nextForced = forcedBreaks.find((y) => y > offsetY + 6);
+
+    // Honor any user-placed manual page break that falls inside this page window
+    if (nextForced !== undefined && nextForced <= hardLimit) {
+      slices.push({ startY: offsetY, endY: nextForced });
+      offsetY = nextForced;
+      continue;
+    }
+
     if (remaining <= maxPageHeightPx) {
       slices.push({ startY: offsetY, endY: totalHeightPx });
       break;
     }
 
-    const hardLimit = offsetY + maxPageHeightPx;
     let cutY = hardLimit;
 
     // Step 1: If hardLimit lands inside any unbreakable block, pull cutY up above its top
@@ -718,7 +748,22 @@ function refineCutToWhiteRow(
   return clampedTarget;
 }
 
-function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
+function collectPdfSectionGroups(
+  rootClone: HTMLElement,
+  sheetWidthPx = 794,
+  photoHeightPx?: number
+): HTMLElement[] {
+  // Strip any preview-only interactive PDF guide controls so they never appear in PDFs
+  rootClone.querySelectorAll('[data-pdf-ignore="true"], .no-print').forEach((el) => el.remove());
+
+  if (photoHeightPx && photoHeightPx >= 100 && photoHeightPx <= 320) {
+    rootClone.querySelectorAll('img[data-pdf-photo="true"]').forEach((img) => {
+      if (img instanceof HTMLElement) {
+        img.style.height = `${photoHeightPx}px`;
+      }
+    });
+  }
+
   const groups: HTMLElement[] = [];
 
   const flushNodesIntoGroup = (nodes: Element[]) => {
@@ -731,7 +776,7 @@ function collectPdfSectionGroups(rootClone: HTMLElement): HTMLElement[] {
     const sheet = document.createElement('div');
     sheet.className = rootClone.className;
     sheet.classList.remove('border', 'border-slate-300', 'shadow-xs', 'mx-auto', 'p-6', 'sm:p-10');
-    sheet.style.width = '794px';
+    sheet.style.width = `${sheetWidthPx}px`;
     sheet.style.backgroundColor = '#ffffff';
     sheet.style.color = '#0f172a';
     // Balanced tight horizontal padding so content fills the A4 page cleanly alongside PDF margins
@@ -780,8 +825,12 @@ export async function exportReportToPdf(params: {
   language?: AppLanguage;
   scope?: ExportScope;
   customFileName?: string;
+  pdfOptions?: PdfExportOptions;
 }): Promise<void> {
-  const { element, meta, language = 'km', scope = 'both', customFileName } = params;
+  const { element, meta, language = 'km', scope = 'both', customFileName, pdfOptions } = params;
+  const scalePercent = Math.max(80, Math.min(105, Math.round(pdfOptions?.scalePercent || 100)));
+  const virtualSheetWidthPx = Math.round(794 / (scalePercent / 100));
+  const manualBreakKeySet = new Set(pdfOptions?.manualBreakKeys || []);
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas-pro'),
     import('jspdf'),
@@ -796,13 +845,17 @@ export async function exportReportToPdf(params: {
   host.style.position = 'fixed';
   host.style.left = '-12000px';
   host.style.top = '0';
-  host.style.width = '794px';
+  host.style.width = `${virtualSheetWidthPx}px`;
   host.style.backgroundColor = '#ffffff';
   host.style.zIndex = '-1';
   host.style.pointerEvents = 'none';
 
   const clonedRoot = element.cloneNode(true) as HTMLElement;
-  const sectionSheets = collectPdfSectionGroups(clonedRoot);
+  const sectionSheets = collectPdfSectionGroups(
+    clonedRoot,
+    virtualSheetWidthPx,
+    pdfOptions?.photoHeightPx
+  );
   if (sectionSheets.length === 0) {
     throw new Error('No printable content found for PDF export');
   }
@@ -879,14 +932,28 @@ export async function exportReportToPdf(params: {
         pushInterval(node, keepNext, pad);
       });
 
+      const forcedBreakCssYs: number[] = [];
+      if (manualBreakKeySet.size > 0) {
+        sheet.querySelectorAll('[data-pdf-break-key]').forEach((node) => {
+          if (!(node instanceof HTMLElement)) return;
+          const key = node.getAttribute('data-pdf-break-key');
+          if (!key || !manualBreakKeySet.has(key)) return;
+          const r = node.getBoundingClientRect();
+          const relTop = Math.max(0, r.top - sheetRect.top - 4);
+          if (relTop > 8) {
+            forcedBreakCssYs.push(relTop);
+          }
+        });
+      }
+
       const canvas = await html2canvas(sheet, {
         scale: captureScale,
         useCORS: true,
         allowTaint: true,
         backgroundColor: '#ffffff',
         logging: false,
-        width: 794,
-        windowWidth: 794,
+        width: virtualSheetWidthPx,
+        windowWidth: virtualSheetWidthPx,
       });
 
       if (canvas.width <= 0 || canvas.height <= 0) continue;
@@ -900,11 +967,13 @@ export async function exportReportToPdf(params: {
         bottom: Math.round(b.bottom * cssToCanvasRatio),
         keepWithNext: b.keepWithNext,
       }));
+      const forcedBreakYs = forcedBreakCssYs.map((y) => Math.round(y * cssToCanvasRatio));
 
       const plannedSlices = computePdfPageSlices({
         totalHeightPx: canvas.height,
         maxPageHeightPx: maxSliceHeightPx,
         blocks: canvasBlocks,
+        forcedBreakYs,
       });
 
       let cursorY = 0;

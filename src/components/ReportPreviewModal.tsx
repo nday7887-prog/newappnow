@@ -1,10 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FileDown, FileSpreadsheet, FileText, Loader2, Printer, RotateCcw, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FileDown,
+  FileSpreadsheet,
+  FileText,
+  Loader2,
+  Printer,
+  RotateCcw,
+  Scissors,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import type {
   AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
   ExportScope,
+  PdfExportOptions,
+  RoleSortConfig,
   SessionMeta,
 } from '../types/attendance';
 import {
@@ -12,11 +24,13 @@ import {
   calculateAttendanceStats,
   calculateRoleSummaries,
   computeReportSectionNumbers,
+  DEFAULT_ROLE_SORT_CONFIG,
   getReportEnglishRolesMap,
   resolveReportViewData,
   sanitizeExportFileName,
   toKhmerDigits,
 } from '../utils/attendanceLogic';
+import { computePdfPageSlices, type PdfBlockInterval } from '../utils/exporters';
 import { getGenderDisplayLabel, getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
 
 interface ReportPreviewModalProps {
@@ -25,6 +39,7 @@ interface ReportPreviewModalProps {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
+  roleSortConfig?: RoleSortConfig;
   initialScope?: ExportScope;
   intendedFormat?: 'word' | 'excel' | 'pdf' | null;
   onLanguageChange: (language: AppLanguage) => void;
@@ -35,8 +50,66 @@ interface ReportPreviewModalProps {
     element: HTMLElement | null,
     language: AppLanguage,
     scope: ExportScope,
-    customFileName?: string
+    customFileName?: string,
+    pdfOptions?: PdfExportOptions
   ) => Promise<void> | void;
+}
+
+interface PageGuideLine {
+  topPx: number;
+  pageNumber: number;
+  manual: boolean;
+}
+
+function PdfBreakTrigger({
+  active,
+  show,
+  addLabel,
+  removeLabel,
+  onToggle,
+}: {
+  active: boolean;
+  show: boolean;
+  addLabel: string;
+  removeLabel: string;
+  onToggle: () => void;
+}) {
+  if (!show) return null;
+  if (active) {
+    return (
+      <div
+        data-pdf-ignore="true"
+        className="no-print flex items-center gap-2 py-1.5 my-1 select-none"
+      >
+        <div className="flex-1 border-t-2 border-dashed border-rose-500" />
+        <button
+          type="button"
+          onClick={onToggle}
+          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold shadow-xs transition-colors whitespace-nowrap"
+        >
+          <Scissors className="w-3 h-3" />
+          <span>{removeLabel}</span>
+          <X className="w-3 h-3" />
+        </button>
+        <div className="flex-1 border-t-2 border-dashed border-rose-500" />
+      </div>
+    );
+  }
+  return (
+    <div
+      data-pdf-ignore="true"
+      className="no-print flex justify-end -mb-1 pt-0.5 select-none"
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50 text-slate-500 hover:text-indigo-700 text-[10px] font-medium transition-colors whitespace-nowrap"
+      >
+        <Scissors className="w-2.5 h-2.5" />
+        <span>+ {addLabel}</span>
+      </button>
+    </div>
+  );
 }
 
 function renderFormattedLines(text: string) {
@@ -85,6 +158,7 @@ export function ReportPreviewModal({
   entries,
   photos,
   language,
+  roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
   initialScope = 'both',
   intendedFormat = null,
   onLanguageChange,
@@ -95,10 +169,19 @@ export function ReportPreviewModal({
 }: ReportPreviewModalProps) {
   const [activeScope, setActiveScope] = useState<ExportScope>(initialScope);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [showPdfGuides, setShowPdfGuides] = useState(false);
+  const [manualBreakKeys, setManualBreakKeys] = useState<string[]>([]);
+  const [scalePercent, setScalePercent] = useState<number>(100);
+  const [photoHeightPx, setPhotoHeightPx] = useState<number>(176);
+  const [estimatedPages, setEstimatedPages] = useState<number>(1);
+  const [sectionGuides, setSectionGuides] = useState<Record<string, PageGuideLine[]>>({});
   const printableAreaRef = useRef<HTMLDivElement>(null);
 
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
-  const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
+  const roleSummaries = useMemo(
+    () => calculateRoleSummaries(entries, roleSortConfig),
+    [entries, roleSortConfig]
+  );
   const resolved = useMemo(() => resolveReportViewData(meta, language), [meta, language]);
   const secNums = useMemo(
     () => computeReportSectionNumbers(resolved, language),
@@ -116,18 +199,182 @@ export function ReportPreviewModal({
   const [fileName, setFileName] = useState(defaultFileName);
   const [hasCustomEditedName, setHasCustomEditedName] = useState(false);
 
+  const manualBreakSet = useMemo(() => new Set(manualBreakKeys), [manualBreakKeys]);
+
+  const toggleManualBreak = useCallback((key: string) => {
+    setManualBreakKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  }, []);
+
   useEffect(() => {
     if (open) {
       setActiveScope(initialScope);
       setHasCustomEditedName(false);
+      if (intendedFormat === 'pdf') {
+        setShowPdfGuides(true);
+      }
     }
-  }, [open, initialScope]);
+  }, [open, initialScope, intendedFormat]);
 
   useEffect(() => {
     if (open && !hasCustomEditedName) {
       setFileName(defaultFileName);
     }
   }, [open, defaultFileName, hasCustomEditedName]);
+
+  // Measure rendered preview sheet sections to show accurate live A4 page break lines & total page count
+  useEffect(() => {
+    if (!open || !showPdfGuides) return;
+    const root = printableAreaRef.current;
+    if (!root) return;
+
+    const measure = () => {
+      const targetRoot = printableAreaRef.current;
+      if (!targetRoot) return;
+      const contentWidthMm = 210 - 16; // 194mm matching exporters.ts
+      const contentHeightMm = 297 - 20; // 277mm matching exporters.ts
+      const sheetNodes = Array.from(
+        targetRoot.querySelectorAll<HTMLElement>('[data-pdf-preview-sheet]')
+      );
+
+      let runningPage = 1;
+      const nextGuides: Record<string, PageGuideLine[]> = {};
+
+      for (const sheetEl of sheetNodes) {
+        const sheetId = sheetEl.getAttribute('data-pdf-preview-sheet') || '';
+        const sheetRect = sheetEl.getBoundingClientRect();
+        if (sheetRect.width <= 0 || sheetRect.height <= 0) continue;
+
+        const ignoredHeights: { top: number; bottom: number; height: number }[] = [];
+        sheetEl.querySelectorAll<HTMLElement>('[data-pdf-ignore="true"]').forEach((ig) => {
+          const r = ig.getBoundingClientRect();
+          if (r.height > 0) {
+            ignoredHeights.push({
+              top: r.top - sheetRect.top,
+              bottom: r.bottom - sheetRect.top,
+              height: r.height,
+            });
+          }
+        });
+
+        const subtractIgnoredAbove = (relY: number) => {
+          let removed = 0;
+          for (const ig of ignoredHeights) {
+            if (ig.bottom <= relY + 1) removed += ig.height;
+          }
+          return Math.max(0, relY - removed);
+        };
+
+        const effectiveTotalHeight = subtractIgnoredAbove(sheetRect.height);
+        const maxPageHeightPx =
+          (sheetRect.width * (contentHeightMm / contentWidthMm)) / (scalePercent / 100);
+
+        const blocks: PdfBlockInterval[] = [];
+        const seen = new Set<HTMLElement>();
+        const pushBlock = (el: HTMLElement, keepWithNext: boolean, pad = 2) => {
+          if (seen.has(el) || el.closest('[data-pdf-ignore="true"]')) return;
+          const r = el.getBoundingClientRect();
+          if (r.height <= 0) return;
+          seen.add(el);
+          const top = subtractIgnoredAbove(Math.max(0, r.top - sheetRect.top - pad));
+          const bottom = subtractIgnoredAbove(Math.max(0, r.bottom - sheetRect.top + pad));
+          if (bottom > top) blocks.push({ top, bottom, keepWithNext });
+        };
+
+        sheetEl.querySelectorAll<HTMLElement>('[data-pdf-block="keep-together"]').forEach((el) => {
+          pushBlock(el, el.getAttribute('data-pdf-keep-next') === 'true', 2);
+        });
+        sheetEl.querySelectorAll<HTMLElement>('[data-pdf-keep-next="true"]').forEach((el) => {
+          pushBlock(el, true, 2);
+        });
+        sheetEl.querySelectorAll<HTMLElement>('tr, p, h1, h2, h3, img').forEach((el) => {
+          if (el.closest('[data-pdf-block="keep-together"]')) return;
+          if (el.tagName !== 'TR' && el.closest('tr')) return;
+          const keepNext =
+            el.getAttribute('data-pdf-keep-next') === 'true' ||
+            el.tagName === 'H1' ||
+            el.tagName === 'H2' ||
+            el.tagName === 'H3';
+          pushBlock(el, keepNext, 2);
+        });
+
+        const forcedPairs: { effectiveY: number; rawTop: number }[] = [];
+        if (manualBreakKeys.length > 0) {
+          sheetEl.querySelectorAll<HTMLElement>('[data-pdf-break-key]').forEach((el) => {
+            const key = el.getAttribute('data-pdf-break-key');
+            if (!key || !manualBreakSet.has(key)) return;
+            const r = el.getBoundingClientRect();
+            const rawTop = Math.max(0, r.top - sheetRect.top - 4);
+            const eff = subtractIgnoredAbove(rawTop);
+            if (eff > 8) {
+              forcedPairs.push({ effectiveY: Math.round(eff), rawTop: Math.round(rawTop) });
+            }
+          });
+        }
+
+        const slices = computePdfPageSlices({
+          totalHeightPx: Math.max(1, effectiveTotalHeight),
+          maxPageHeightPx,
+          blocks,
+          forcedBreakYs: forcedPairs.map((p) => p.effectiveY),
+        });
+
+        const guideLines: PageGuideLine[] = [];
+        for (let i = 0; i < slices.length - 1; i++) {
+          const cutEff = slices[i].endY;
+          const manualMatch = forcedPairs.find((p) => Math.abs(p.effectiveY - cutEff) <= 3);
+          if (!manualMatch) {
+            // Re-add ignored heights before this effective Y to position the visual line accurately
+            let rawY = cutEff;
+            const sortedIg = [...ignoredHeights].sort((a, b) => a.top - b.top);
+            for (const ig of sortedIg) {
+              if (ig.top <= rawY + 2) rawY += ig.height;
+            }
+            guideLines.push({
+              topPx: Math.min(Math.max(4, rawY), sheetRect.height - 4),
+              pageNumber: runningPage + i + 1,
+              manual: false,
+            });
+          }
+        }
+        nextGuides[sheetId] = guideLines;
+        runningPage += Math.max(1, slices.length);
+      }
+
+      setSectionGuides(nextGuides);
+      setEstimatedPages(Math.max(1, runningPage - 1));
+    };
+
+    const rafId = window.requestAnimationFrame(() => window.requestAnimationFrame(measure));
+    const timer = window.setTimeout(measure, 250);
+    window.addEventListener('resize', measure);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(root);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [
+    open,
+    showPdfGuides,
+    activeScope,
+    language,
+    scalePercent,
+    photoHeightPx,
+    manualBreakKeys,
+    manualBreakSet,
+    entries.length,
+    photos.length,
+    roleSummaries.length,
+  ]);
 
   if (!open) return null;
 
@@ -166,10 +413,34 @@ export function ReportPreviewModal({
     if (!onExportPdf || isGeneratingPdf) return;
     setIsGeneratingPdf(true);
     try {
-      await onExportPdf(printableAreaRef.current, language, activeScope, effectiveFileName);
+      await onExportPdf(printableAreaRef.current, language, activeScope, effectiveFileName, {
+        manualBreakKeys,
+        scalePercent,
+        photoHeightPx,
+      });
     } finally {
       setIsGeneratingPdf(false);
     }
+  };
+
+  const renderAutoGuides = (sheetKey: string) => {
+    if (!showPdfGuides) return null;
+    const lines = sectionGuides[sheetKey] || [];
+    if (lines.length === 0) return null;
+    return lines.map((line, i) => (
+      <div
+        key={`${sheetKey}-guide-${i}`}
+        data-pdf-ignore="true"
+        style={{ top: `${Math.round(line.topPx)}px` }}
+        className="no-print pointer-events-none absolute left-0 right-0 z-10 flex items-center gap-2 -translate-y-1/2"
+      >
+        <div className="flex-1 border-t-2 border-dashed border-indigo-400/90" />
+        <span className="px-2 py-0.5 rounded-full bg-indigo-600/95 text-white text-[10px] font-semibold shadow-xs whitespace-nowrap">
+          {t.pdfAutoBreakLabel(line.pageNumber)}
+        </span>
+        <div className="flex-1 border-t-2 border-dashed border-indigo-400/90" />
+      </div>
+    ));
   };
 
   const scopeOptions: { id: ExportScope; label: string; desc: string }[] = [
@@ -370,6 +641,114 @@ export function ReportPreviewModal({
               {t.exportFileNameHint}
             </span>
           </div>
+
+          {/* Interactive PDF Page Setup & Break Adjustment Bar */}
+          {onExportPdf && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="pdf-guides-toggle-btn"
+                  aria-pressed={showPdfGuides}
+                  onClick={() => setShowPdfGuides((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    showPdfGuides
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>{t.pdfGuidesToggleBtn}</span>
+                </button>
+
+                {showPdfGuides && (
+                  <>
+                    <span
+                      data-testid="pdf-pages-count-badge"
+                      className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-semibold tabular-nums whitespace-nowrap"
+                    >
+                      {t.pdfPagesCount(estimatedPages)}
+                    </span>
+                    {manualBreakKeys.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold tabular-nums whitespace-nowrap">
+                        {t.pdfManualBreakCount(manualBreakKeys.length)}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {showPdfGuides && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Scale selector */}
+                  <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 py-0.5">
+                    <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                      {t.pdfScaleLabel}
+                    </span>
+                    {[90, 95, 100].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`pdf-scale-${val}`}
+                        onClick={() => setScalePercent(val)}
+                        className={`px-1.5 py-0.5 text-[11px] font-semibold rounded tabular-nums transition-colors ${
+                          scalePercent === val
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {val}%
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Photo height selector (only shown when photos exist & report included) */}
+                  {includeReport && photos.length > 0 && (
+                    <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 py-0.5">
+                      <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                        {t.pdfPhotoHeightLabel}
+                      </span>
+                      {[
+                        { h: 145, label: t.pdfPhotoSmall },
+                        { h: 176, label: t.pdfPhotoMedium },
+                        { h: 210, label: t.pdfPhotoLarge },
+                      ].map((opt) => (
+                        <button
+                          key={opt.h}
+                          type="button"
+                          data-testid={`pdf-photo-height-${opt.h}`}
+                          onClick={() => setPhotoHeightPx(opt.h)}
+                          className={`px-1.5 py-0.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap ${
+                            photoHeightPx === opt.h
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {(manualBreakKeys.length > 0 || scalePercent !== 100 || photoHeightPx !== 176) && (
+                    <button
+                      type="button"
+                      data-testid="pdf-reset-breaks-btn"
+                      onClick={() => {
+                        setManualBreakKeys([]);
+                        setScalePercent(100);
+                        setPhotoHeightPx(176);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{t.pdfResetBreaksBtn}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Scrollable A4 Document Canvas */}
@@ -386,7 +765,12 @@ export function ReportPreviewModal({
           >
             {/* SECTION A: OFFICIAL REPORT & PHOTO APPENDIX */}
             {includeReport && (
-              <div data-testid="preview-report-section" className="space-y-5">
+              <div
+                data-testid="preview-report-section"
+                data-pdf-preview-sheet="report-main"
+                className="relative space-y-5"
+              >
+                {renderAutoGuides('report-main')}
                 {/* Nation & Kingdom Header (Khmer OS Muol Light: 12pt / 11pt motto) */}
                 <div
                   data-testid="report-nation-header"
@@ -462,19 +846,36 @@ export function ReportPreviewModal({
                       : null}
 
                   {resolved.reportObjectives && secNums.objectives && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.objectives}. {isEnglishView ? 'Objectives:' : 'គោលបំណង៖'}
-                      </p>
-                      {renderFormattedLines(resolved.reportObjectives)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-objectives')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-objectives')}
+                      />
+                      <div data-pdf-break-key="sec-objectives" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.objectives}. {isEnglishView ? 'Objectives:' : 'គោលបំណង៖'}
+                        </p>
+                        {renderFormattedLines(resolved.reportObjectives)}
+                      </div>
                     </div>
                   )}
 
-                  <div className="space-y-1">
-                    <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                      {secNums.composition}.{' '}
-                      {isEnglishView ? 'Participant Composition' : 'សមាសភាពចូលរួម'}
-                    </p>
+                  <div>
+                    <PdfBreakTrigger
+                      active={manualBreakSet.has('sec-composition')}
+                      show={showPdfGuides}
+                      addLabel={t.pdfAddBreakBtn}
+                      removeLabel={t.pdfRemoveBreakBtn}
+                      onToggle={() => toggleManualBreak('sec-composition')}
+                    />
+                    <div data-pdf-break-key="sec-composition" className="space-y-1">
+                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                        {secNums.composition}.{' '}
+                        {isEnglishView ? 'Participant Composition' : 'សមាសភាពចូលរួម'}
+                      </p>
                     {roleSummaries.length > 0 ? (
                       <div className="pl-5 space-y-0.5">
                         {roleSummaries.map((r) => {
@@ -525,93 +926,174 @@ export function ReportPreviewModal({
                           : 'មិនទាន់មានទិន្នន័យសមាសភាពចូលរួមនៅឡើយទេ'}
                       </p>
                     )}
+                    </div>
                   </div>
 
                   {resolved.reportProcess && secNums.process && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.process}.{' '}
-                        {isEnglishView
-                          ? 'Workshop / Meeting Process'
-                          : 'ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
-                      </p>
-                      {renderFormattedLines(resolved.reportProcess)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-process')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-process')}
+                      />
+                      <div data-pdf-break-key="sec-process" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.process}.{' '}
+                          {isEnglishView
+                            ? 'Workshop / Meeting Process'
+                            : 'ដំណើរការនៃសិក្ខាសាលា / កិច្ចប្រជុំ'}
+                        </p>
+                        {renderFormattedLines(resolved.reportProcess)}
+                      </div>
                     </div>
                   )}
 
                   {secNums.achievements && (
-                    <div className="space-y-1.5">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.achievements}.{' '}
-                        {isEnglishView ? 'Achievements' : 'លទ្ធផលសម្រេចបាន'}
-                      </p>
-                      {resolved.reportStrengths && secNums.strengthsSub && (
-                        <div className="space-y-1">
-                          <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
-                            {secNums.strengthsSub}. {isEnglishView ? 'Strengths' : 'ចំណុចល្អ'}
-                          </p>
-                          {renderFormattedLines(resolved.reportStrengths)}
-                        </div>
-                      )}
-                      {resolved.reportImprovements && secNums.improvementsSub && (
-                        <div className="space-y-1">
-                          <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
-                            {secNums.improvementsSub}.{' '}
-                            {isEnglishView ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}
-                          </p>
-                          {renderFormattedLines(resolved.reportImprovements)}
-                        </div>
-                      )}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-achievements')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-achievements')}
+                      />
+                      <div data-pdf-break-key="sec-achievements" className="space-y-1.5">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.achievements}.{' '}
+                          {isEnglishView ? 'Achievements' : 'លទ្ធផលសម្រេចបាន'}
+                        </p>
+                        {resolved.reportStrengths && secNums.strengthsSub && (
+                          <div data-pdf-break-key="sec-strengths" className="space-y-1">
+                            <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
+                              {secNums.strengthsSub}. {isEnglishView ? 'Strengths' : 'ចំណុចល្អ'}
+                            </p>
+                            {renderFormattedLines(resolved.reportStrengths)}
+                          </div>
+                        )}
+                        {resolved.reportImprovements && secNums.improvementsSub && (
+                          <div>
+                            <PdfBreakTrigger
+                              active={manualBreakSet.has('sec-improvements')}
+                              show={showPdfGuides}
+                              addLabel={t.pdfAddBreakBtn}
+                              removeLabel={t.pdfRemoveBreakBtn}
+                              onToggle={() => toggleManualBreak('sec-improvements')}
+                            />
+                            <div data-pdf-break-key="sec-improvements" className="space-y-1">
+                              <p className="font-bold pl-4" data-pdf-block="heading" data-pdf-keep-next="true">
+                                {secNums.improvementsSub}.{' '}
+                                {isEnglishView ? 'Areas for Improvement' : 'ចំណុចកែលម្អ'}
+                              </p>
+                              {renderFormattedLines(resolved.reportImprovements)}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
                   {resolved.reportChallenges && secNums.challenges && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.challenges}.{' '}
-                        {isEnglishView
-                          ? 'Challenges / Remaining Issues'
-                          : 'បញ្ហាប្រឈម/ចំណុចសេសសល់'}
-                      </p>
-                      {renderFormattedLines(resolved.reportChallenges)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-challenges')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-challenges')}
+                      />
+                      <div data-pdf-break-key="sec-challenges" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.challenges}.{' '}
+                          {isEnglishView
+                            ? 'Challenges / Remaining Issues'
+                            : 'បញ្ហាប្រឈម/ចំណុចសេសសល់'}
+                        </p>
+                        {renderFormattedLines(resolved.reportChallenges)}
+                      </div>
                     </div>
                   )}
                   {resolved.reportSolutions && secNums.solutions && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.solutions}. {isEnglishView ? 'Solutions' : 'ដំណោះស្រាយ'}
-                      </p>
-                      {renderFormattedLines(resolved.reportSolutions)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-solutions')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-solutions')}
+                      />
+                      <div data-pdf-break-key="sec-solutions" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.solutions}. {isEnglishView ? 'Solutions' : 'ដំណោះស្រាយ'}
+                        </p>
+                        {renderFormattedLines(resolved.reportSolutions)}
+                      </div>
                     </div>
                   )}
                   {resolved.reportSuggestions && secNums.suggestions && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.suggestions}. {isEnglishView ? 'Suggestions' : 'សំណូមពរ'}
-                      </p>
-                      {renderFormattedLines(resolved.reportSuggestions)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-suggestions')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-suggestions')}
+                      />
+                      <div data-pdf-break-key="sec-suggestions" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.suggestions}. {isEnglishView ? 'Suggestions' : 'សំណូមពរ'}
+                        </p>
+                        {renderFormattedLines(resolved.reportSuggestions)}
+                      </div>
                     </div>
                   )}
                   {resolved.reportNextSteps && secNums.nextSteps && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.nextSteps}. {isEnglishView ? 'Next Steps' : 'ជំហានបន្ទាប់'}
-                      </p>
-                      {renderFormattedLines(resolved.reportNextSteps)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-nextSteps')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-nextSteps')}
+                      />
+                      <div data-pdf-break-key="sec-nextSteps" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.nextSteps}. {isEnglishView ? 'Next Steps' : 'ជំហានបន្ទាប់'}
+                        </p>
+                        {renderFormattedLines(resolved.reportNextSteps)}
+                      </div>
                     </div>
                   )}
                   {resolved.reportConclusion && secNums.conclusion && (
-                    <div className="space-y-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {secNums.conclusion}. {isEnglishView ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}
-                      </p>
-                      {renderFormattedLines(resolved.reportConclusion)}
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('sec-conclusion')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('sec-conclusion')}
+                      />
+                      <div data-pdf-break-key="sec-conclusion" className="space-y-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {secNums.conclusion}. {isEnglishView ? 'Conclusion' : 'សេចក្តីសន្និដ្ឋាន'}
+                        </p>
+                        {renderFormattedLines(resolved.reportConclusion)}
+                      </div>
                     </div>
                   )}
 
                   {/* Dual Signature Footer */}
+                  <PdfBreakTrigger
+                    active={manualBreakSet.has('sec-signatures')}
+                    show={showPdfGuides}
+                    addLabel={t.pdfAddBreakBtn}
+                    removeLabel={t.pdfRemoveBreakBtn}
+                    onToggle={() => toggleManualBreak('sec-signatures')}
+                  />
                   <div
                     data-pdf-block="keep-together"
+                    data-pdf-break-key="sec-signatures"
                     className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-6 items-start"
                   >
                     <div className="text-center space-y-1">
@@ -656,7 +1138,11 @@ export function ReportPreviewModal({
 
                   {/* Photo Appendix */}
                   {photos.length > 0 && (
-                    <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-4">
+                    <div
+                      data-pdf-preview-sheet="appendix"
+                      className="print-page-break relative pt-6 border-t-2 border-dashed border-slate-200 space-y-4"
+                    >
+                      {renderAutoGuides('appendix')}
                       <div
                         data-pdf-block="keep-together"
                         data-pdf-keep-next="true"
@@ -690,36 +1176,50 @@ export function ReportPreviewModal({
                       <div className="space-y-2.5">
                         {Array.from({ length: Math.ceil(photos.length / 2) }, (_, rowIdx) => {
                           const rowPhotos = photos.slice(rowIdx * 2, rowIdx * 2 + 2);
+                          const breakKey = `photo-row-${rowIdx}`;
                           return (
-                            <div
-                              key={rowPhotos[0]?.id || rowIdx}
-                              data-pdf-block="keep-together"
-                              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-                            >
-                              {rowPhotos.map((photo, colIdx) => {
-                                const idx = rowIdx * 2 + colIdx;
-                                return (
-                                  <div
-                                    key={photo.id}
-                                    className="p-2 border border-slate-300 bg-white flex flex-col items-center text-center"
-                                  >
-                                    <img
-                                      src={photo.dataUrl}
-                                      alt={
-                                        photo.caption ||
-                                        (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
-                                      }
-                                      className="w-full h-44 object-cover"
-                                      referrerPolicy="no-referrer"
-                                    />
-                                    {photo.caption && (
-                                      <p className="text-slate-700 mt-1.5 leading-snug">
-                                        {photo.caption}
-                                      </p>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                            <div key={rowPhotos[0]?.id || rowIdx}>
+                              {rowIdx > 0 && (
+                                <PdfBreakTrigger
+                                  active={manualBreakSet.has(breakKey)}
+                                  show={showPdfGuides}
+                                  addLabel={t.pdfAddBreakBtn}
+                                  removeLabel={t.pdfRemoveBreakBtn}
+                                  onToggle={() => toggleManualBreak(breakKey)}
+                                />
+                              )}
+                              <div
+                                data-pdf-block="keep-together"
+                                data-pdf-break-key={breakKey}
+                                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                              >
+                                {rowPhotos.map((photo, colIdx) => {
+                                  const idx = rowIdx * 2 + colIdx;
+                                  return (
+                                    <div
+                                      key={photo.id}
+                                      className="p-2 border border-slate-300 bg-white flex flex-col items-center text-center"
+                                    >
+                                      <img
+                                        src={photo.dataUrl}
+                                        data-pdf-photo="true"
+                                        style={{ height: `${photoHeightPx}px` }}
+                                        alt={
+                                          photo.caption ||
+                                          (isEnglishView ? `Photo ${idx + 1}` : `រូបភាពទី ${idx + 1}`)
+                                        }
+                                        className="w-full object-cover"
+                                        referrerPolicy="no-referrer"
+                                      />
+                                      {photo.caption && (
+                                        <p className="text-slate-700 mt-1.5 leading-snug">
+                                          {photo.caption}
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           );
                         })}
@@ -729,7 +1229,11 @@ export function ReportPreviewModal({
 
                   {/* Standalone Composition Matrix when viewing Report-only scope */}
                   {activeScope === 'report' && roleSummaries.length > 0 && (
-                    <div className="print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-3">
+                    <div
+                      data-pdf-preview-sheet="matrix"
+                      className="print-page-break relative pt-6 border-t-2 border-dashed border-slate-200 space-y-3"
+                    >
+                      {renderAutoGuides('matrix')}
                       <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
                         {isEnglishView
                           ? 'Participant Composition Summary'
@@ -802,10 +1306,12 @@ export function ReportPreviewModal({
             {includeAttendance && (
               <div
                 data-testid="preview-attendance-section"
-                className={`space-y-4 ${
+                data-pdf-preview-sheet="attendance"
+                className={`relative space-y-4 ${
                   includeReport ? 'print-page-break pt-6 border-t-2 border-dashed border-slate-200' : ''
                 }`}
               >
+                {renderAutoGuides('attendance')}
                 <div
                   className={`text-center space-y-0.5 leading-[1.6] ${
                     isEnglishView ? 'font-serif font-bold' : 'font-muol-light'
@@ -915,12 +1421,20 @@ export function ReportPreviewModal({
                   </p>
 
                   {roleSummaries.length > 0 && (
-                    <div className="space-y-2 pt-1">
-                      <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
-                        {isEnglishView
-                          ? 'Participant Composition Summary (By Role / Occupation)'
-                          : 'តារាងសមាសភាពចូលរួម (សរុបតាមតួនាទី និងមុខរបរ)'}
-                      </p>
+                    <div>
+                      <PdfBreakTrigger
+                        active={manualBreakSet.has('att-role-summary')}
+                        show={showPdfGuides}
+                        addLabel={t.pdfAddBreakBtn}
+                        removeLabel={t.pdfRemoveBreakBtn}
+                        onToggle={() => toggleManualBreak('att-role-summary')}
+                      />
+                      <div data-pdf-break-key="att-role-summary" className="space-y-2 pt-1">
+                        <p className="font-bold" data-pdf-block="heading" data-pdf-keep-next="true">
+                          {isEnglishView
+                            ? 'Participant Composition Summary (By Role / Occupation)'
+                            : 'តារាងសមាសភាពចូលរួម (សរុបតាមតួនាទី និងមុខរបរ)'}
+                        </p>
                       <table className="w-full border-collapse">
                         <thead data-pdf-block="keep-together" data-pdf-keep-next="true">
                           <tr className="bg-slate-100">
@@ -992,12 +1506,21 @@ export function ReportPreviewModal({
                           </tr>
                         </tbody>
                       </table>
+                      </div>
                     </div>
                   )}
 
                   {/* Organizer Signature Footer */}
+                  <PdfBreakTrigger
+                    active={manualBreakSet.has('att-organizer-sig')}
+                    show={showPdfGuides}
+                    addLabel={t.pdfAddBreakBtn}
+                    removeLabel={t.pdfRemoveBreakBtn}
+                    onToggle={() => toggleManualBreak('att-organizer-sig')}
+                  />
                   <div
                     data-pdf-block="keep-together"
+                    data-pdf-break-key="att-organizer-sig"
                     className="grid grid-cols-1 sm:grid-cols-2 pt-6"
                   >
                     <div />

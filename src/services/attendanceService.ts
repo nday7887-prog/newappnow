@@ -368,6 +368,58 @@ export function saveLocalCustomRoles(roles: readonly string[], scopeUid?: string
   }
 }
 
+export function loadLocalRoleSortConfig(scopeUid?: string | null): {
+  mode: 'count_desc' | 'alpha_asc' | 'hierarchy' | 'custom';
+  customOrder: string[];
+} {
+  try {
+    const scope = normalizeScope(scopeUid);
+    const raw = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}${scope}_role_sort_config`);
+    if (!raw) return { mode: 'count_desc', customOrder: [] };
+    const parsed = JSON.parse(raw) as { mode?: unknown; customOrder?: unknown };
+    const validModes = new Set(['count_desc', 'alpha_asc', 'hierarchy', 'custom']);
+    const mode =
+      typeof parsed?.mode === 'string' && validModes.has(parsed.mode)
+        ? (parsed.mode as 'count_desc' | 'alpha_asc' | 'hierarchy' | 'custom')
+        : 'count_desc';
+    const customOrder = Array.isArray(parsed?.customOrder)
+      ? parsed.customOrder.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        )
+      : [];
+    return { mode, customOrder };
+  } catch {
+    return { mode: 'count_desc', customOrder: [] };
+  }
+}
+
+export function saveLocalRoleSortConfig(
+  config: { mode: 'count_desc' | 'alpha_asc' | 'hierarchy' | 'custom'; customOrder: readonly string[] },
+  scopeUid?: string | null
+): void {
+  try {
+    const scope = normalizeScope(scopeUid);
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const role of config.customOrder) {
+      const clean = role.trim().slice(0, BLUEPRINT_LIMITS.ROLE_MAX);
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        deduped.push(clean);
+      }
+    }
+    localStorage.setItem(
+      `${LOCAL_STORAGE_PREFIX}${scope}_role_sort_config`,
+      JSON.stringify({
+        mode: config.mode,
+        customOrder: deduped.slice(0, 150),
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function isSuperAdminEmail(email?: string | null): boolean {
   return Boolean(email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
 }

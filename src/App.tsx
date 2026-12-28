@@ -51,6 +51,7 @@ import {
   loadLocalEntries,
   loadLocalMeta,
   loadLocalPhotos,
+  loadLocalRoleSortConfig,
   loadLocalSessionIndex,
   permanentlyDeleteLocalSession,
   rejectAdminRequest,
@@ -61,6 +62,7 @@ import {
   saveLocalEntries,
   saveLocalMeta,
   saveLocalPhotos,
+  saveLocalRoleSortConfig,
   setCloudSessionDeleted,
   softDeleteLocalSession,
   submitAdminAccessRequest,
@@ -84,6 +86,8 @@ import type {
   AttendanceEntry,
   ExportScope,
   Gender,
+  PdfExportOptions,
+  RoleSortConfig,
   SessionMeta,
   ToastMessage,
 } from './types/attendance';
@@ -224,6 +228,9 @@ function AttendanceAppContent() {
     getStoredVoiceEnabled()
   );
   const [customRoles, setCustomRoles] = useState<string[]>(() => loadLocalCustomRoles('guest'));
+  const [roleSortConfig, setRoleSortConfig] = useState<RoleSortConfig>(() =>
+    loadLocalRoleSortConfig('guest')
+  );
 
   // Modals & notifications
   const [qrOpen, setQrOpen] = useState(false);
@@ -383,11 +390,12 @@ function AttendanceAppContent() {
 
   useEffect(() => {
     setCustomRoles(loadLocalCustomRoles(storageScopeUid));
+    setRoleSortConfig(loadLocalRoleSortConfig(storageScopeUid));
   }, [storageScopeUid]);
 
   const availableRoles = useMemo(
-    () => buildAvailableRolesList(entries, customRoles),
-    [entries, customRoles]
+    () => buildAvailableRolesList(entries, customRoles, roleSortConfig),
+    [entries, customRoles, roleSortConfig]
   );
 
   const canViewFullDashboard = useMemo(
@@ -1143,6 +1151,18 @@ function AttendanceAppContent() {
     [customRoles, storageScopeUid, showToast, t.toastRoleRemoved]
   );
 
+  const handleChangeRoleSortConfig = useCallback(
+    (nextConfig: RoleSortConfig, notifyMessage?: string) => {
+      if (isInspectingSubAdmin) return;
+      setRoleSortConfig(nextConfig);
+      saveLocalRoleSortConfig(nextConfig, storageScopeUid);
+      if (notifyMessage) {
+        showToast(notifyMessage, 'success');
+      }
+    },
+    [isInspectingSubAdmin, storageScopeUid, showToast]
+  );
+
   const commitBatchRoleChanges = useCallback(
     async (
       updatedEntries: AttendanceEntry[],
@@ -1620,6 +1640,7 @@ function AttendanceAppContent() {
         language: exportLang,
         scope: exportScope,
         customFileName,
+        roleSortConfig,
       });
       showToast(t.toastExcelSuccess, 'success');
     } catch (err) {
@@ -1653,6 +1674,7 @@ function AttendanceAppContent() {
       language: exportLang,
       scope: exportScope,
       customFileName,
+      roleSortConfig,
     });
     showToast(
       exportLang === 'en' ? t.toastWordDownloadingEn : t.toastWordDownloadingKm,
@@ -1664,7 +1686,8 @@ function AttendanceAppContent() {
     element: HTMLElement | null,
     exportLang: AppLanguage = language,
     exportScope: ExportScope = previewScope,
-    customFileName?: string
+    customFileName?: string,
+    pdfOptions?: PdfExportOptions
   ) => {
     if (exportScope === 'attendance' && activeEntries.length === 0) {
       showToast(t.toastNoDataPdf, 'error');
@@ -1690,6 +1713,7 @@ function AttendanceAppContent() {
         language: exportLang,
         scope: exportScope,
         customFileName,
+        pdfOptions,
       });
       showToast(t.toastPdfSuccess, 'success');
     } catch (err) {
@@ -2250,6 +2274,7 @@ function AttendanceAppContent() {
                 highlightNonce={highlightNonce}
                 language={language}
                 customRoleMap={enRolesMap}
+                roleSortConfig={roleSortConfig}
                 onEdit={() => {}}
                 onDeleteSingle={() => {}}
                 onClearAll={() => {}}
@@ -2368,6 +2393,7 @@ function AttendanceAppContent() {
                   showPhone
                   language={language}
                   customRoleMap={activeEnRolesMap}
+                  roleSortConfig={roleSortConfig}
                   onEdit={() => {}}
                   onDeleteSingle={() => {}}
                   onClearAll={() => {}}
@@ -2704,6 +2730,7 @@ function AttendanceAppContent() {
                   highlightNonce={highlightNonce}
                   language={language}
                   customRoleMap={enRolesMap}
+                  roleSortConfig={roleSortConfig}
                   onEdit={(entry) => setEditingEntry(entry)}
                   onDeleteSingle={(entry) => setConfirmState({ mode: 'single', entry })}
                   onClearAll={() => setConfirmState({ mode: 'all' })}
@@ -2722,6 +2749,7 @@ function AttendanceAppContent() {
               entries={entries}
               photos={photos}
               language={language}
+              roleSortConfig={roleSortConfig}
               onLanguageChange={handleLanguageChange}
               onMetaChange={handleMetaChange}
               onAddPhoto={handleAddPhoto}
@@ -2741,6 +2769,7 @@ function AttendanceAppContent() {
         entries={activeEntries}
         photos={activePhotos}
         language={language}
+        roleSortConfig={roleSortConfig}
         initialScope={previewScope}
         intendedFormat={previewIntendedFormat}
         onLanguageChange={handleLanguageChange}
@@ -2752,8 +2781,8 @@ function AttendanceAppContent() {
         onExportExcel={(lang, scope, customFileName) =>
           void handleExportExcel(lang, scope, customFileName)
         }
-        onExportPdf={(el, lang, scope, customFileName) =>
-          handleExportPdf(el, lang, scope, customFileName)
+        onExportPdf={(el, lang, scope, customFileName, pdfOptions) =>
+          handleExportPdf(el, lang, scope, customFileName, pdfOptions)
         }
       />
 
@@ -2814,6 +2843,7 @@ function AttendanceAppContent() {
           open={roleManagerOpen}
           entries={entries}
           customRoles={customRoles}
+          roleSortConfig={roleSortConfig}
           initialSourceRole={roleManagerInitialRole}
           language={language}
           customRoleMap={enRolesMap}
@@ -2821,6 +2851,7 @@ function AttendanceAppContent() {
           onReassignEntries={handleReassignEntriesRole}
           onCreateRole={handleCreateCustomRole}
           onRemoveCustomRole={handleRemoveCustomRole}
+          onChangeRoleSortConfig={handleChangeRoleSortConfig}
           onClose={() => {
             setRoleManagerOpen(false);
             setRoleManagerInitialRole(null);

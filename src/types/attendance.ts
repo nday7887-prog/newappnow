@@ -115,6 +115,19 @@ export type ReportLanguage = AppLanguage;
 
 export type ExportScope = 'attendance' | 'report' | 'both';
 
+export type RoleSortMode = 'count_desc' | 'alpha_asc' | 'hierarchy' | 'custom';
+
+export interface RoleSortConfig {
+  mode: RoleSortMode;
+  customOrder: string[];
+}
+
+export interface PdfExportOptions {
+  manualBreakKeys?: string[];
+  scalePercent?: number;
+  photoHeightPx?: number;
+}
+
 export interface ToastMessage {
   id: number;
   message: string;

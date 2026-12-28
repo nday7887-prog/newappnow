@@ -1012,3 +1012,72 @@ test('injectSocialMetaTags sets absolute og:image URL and safely escapes meeting
   assert.ok(!out.includes('<script>'));
   assert.ok(out.includes('&lt;script&gt;&quot;xss&quot;&lt;/script&gt;'));
 });
+
+test('calculateRoleSummaries sorts accurately across count_desc, alpha_asc, hierarchy, and custom modes', () => {
+  const mk = (id: string, role: string, gender: 'ប្រុស' | 'ស្រី' = 'ប្រុស'): AttendanceEntry => ({
+    ...sampleEntries[0],
+    id,
+    role,
+    gender,
+  });
+  const testEntries: AttendanceEntry[] = [
+    mk('1', 'គ្រូបង្រៀន', 'ស្រី'),
+    mk('2', 'គ្រូបង្រៀន', 'ស្រី'),
+    mk('3', 'គ្រូបង្រៀន', 'ប្រុស'),
+    mk('4', 'គ.គ.ស.', 'ប្រុស'),
+    mk('5', 'គ.គ.ស.', 'ស្រី'),
+    mk('6', 'នាយករង', 'ប្រុស'),
+    mk('7', 'នាយកសាលា', 'ប្រុស'),
+    mk('8', 'បណ្ណារក្ស', 'ស្រី'),
+  ];
+
+  // 1. Default count descending
+  assert.deepEqual(
+    calculateRoleSummaries(testEntries, { mode: 'count_desc', customOrder: [] }).map((r) => r.role),
+    ['គ្រូបង្រៀន', 'គ.គ.ស.', 'បណ្ណារក្ស', 'នាយករង', 'នាយកសាលា']
+  );
+
+  // 2. Hierarchy puts Principal before Vice Principal before Teacher before Librarian before Committee
+  assert.deepEqual(
+    calculateRoleSummaries(testEntries, { mode: 'hierarchy', customOrder: [] }).map((r) => r.role),
+    ['នាយកសាលា', 'នាយករង', 'គ្រូបង្រៀន', 'បណ្ណារក្ស', 'គ.គ.ស.']
+  );
+
+  // 3. Alphabetical (Khmer locale)
+  const alphaRoles = calculateRoleSummaries(testEntries, { mode: 'alpha_asc', customOrder: [] }).map(
+    (r) => r.role
+  );
+  assert.equal(alphaRoles.length, 5);
+  assert.ok(alphaRoles.indexOf('គ.គ.ស.') < alphaRoles.indexOf('បណ្ណារក្ស'));
+
+  // 4. Custom order respects user sequence and gracefully appends unseen roles
+  assert.deepEqual(
+    calculateRoleSummaries(testEntries, {
+      mode: 'custom',
+      customOrder: ['បណ្ណារក្ស', 'នាយកសាលា', 'គ.គ.ស.'],
+    }).map((r) => r.role),
+    ['បណ្ណារក្ស', 'នាយកសាលា', 'គ.គ.ស.', 'គ្រូបង្រៀន', 'នាយករង']
+  );
+});
+
+test('computePdfPageSlices honors forcedBreakYs cleanly for manual page positioning', async () => {
+  const { computePdfPageSlices } = await import('./exporters');
+
+  // 4 photo rows (each 200px tall, 10px gap) inside a 1000px page height.
+  // Normally all 4 fit on 1 page, but user forces a break right before row 3 (y=415).
+  const blocks = [
+    { top: 0, bottom: 200 },
+    { top: 210, bottom: 410 },
+    { top: 420, bottom: 620 },
+    { top: 630, bottom: 830 },
+  ];
+  const slices = computePdfPageSlices({
+    totalHeightPx: 830,
+    maxPageHeightPx: 1000,
+    blocks,
+    forcedBreakYs: [415],
+  });
+  assert.equal(slices.length, 2);
+  assert.deepEqual(slices[0], { startY: 0, endY: 415 });
+  assert.deepEqual(slices[1], { startY: 415, endY: 830 });
+});

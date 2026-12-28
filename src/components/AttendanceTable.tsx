@@ -10,10 +10,16 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import type { AppLanguage, AttendanceEntry, GenderFilter } from '../types/attendance';
+import type {
+  AppLanguage,
+  AttendanceEntry,
+  GenderFilter,
+  RoleSortConfig,
+} from '../types/attendance';
 import {
   calculateAttendanceStats,
   calculateRoleSummaries,
+  DEFAULT_ROLE_SORT_CONFIG,
   filterAttendanceEntries,
 } from '../utils/attendanceLogic';
 import { getGenderDisplayLabel, getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
@@ -28,6 +34,7 @@ interface AttendanceTableProps {
   highlightNonce?: number;
   language?: AppLanguage;
   customRoleMap?: Record<string, string>;
+  roleSortConfig?: RoleSortConfig;
   onEdit: (entry: AttendanceEntry) => void;
   onDeleteSingle: (entry: AttendanceEntry) => void;
   onClearAll: () => void;
@@ -45,6 +52,7 @@ export function AttendanceTable({
   highlightNonce = 0,
   language = 'km',
   customRoleMap,
+  roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
   onEdit,
   onDeleteSingle,
   onClearAll,
@@ -73,7 +81,10 @@ export function AttendanceTable({
 
   const t = UI_COPY[language];
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
-  const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
+  const roleSummaries = useMemo(
+    () => calculateRoleSummaries(entries, roleSortConfig),
+    [entries, roleSortConfig]
+  );
   const filtered = useMemo(
     () => filterAttendanceEntries(entries, searchQuery, genderFilter, roleFilter),
     [entries, searchQuery, genderFilter, roleFilter]

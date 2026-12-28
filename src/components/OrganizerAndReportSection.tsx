@@ -14,6 +14,7 @@ import type {
   AppLanguage,
   AppendixPhoto,
   AttendanceEntry,
+  RoleSortConfig,
   SessionMeta,
 } from '../types/attendance';
 import {
@@ -21,6 +22,7 @@ import {
   calculateAttendanceStats,
   calculateRoleSummaries,
   createOfficialReportTemplateDefaults,
+  DEFAULT_ROLE_SORT_CONFIG,
   generateRecordId,
   getReportEnglishRolesMap,
   toKhmerDigits,
@@ -36,6 +38,7 @@ interface OrganizerAndReportSectionProps {
   entries: readonly AttendanceEntry[];
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
+  roleSortConfig?: RoleSortConfig;
   onLanguageChange: (language: AppLanguage) => void;
   onMetaChange: (patch: Partial<SessionMeta>, commitCloud?: boolean) => void;
   onAddPhoto: (photo: AppendixPhoto) => Promise<void>;
@@ -52,6 +55,7 @@ export function OrganizerAndReportSection({
   entries,
   photos,
   language,
+  roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
   onLanguageChange,
   onMetaChange,
   onAddPhoto,
@@ -68,7 +72,10 @@ export function OrganizerAndReportSection({
   const isEn = language === 'en';
   const formatNum = (val: number) => (isEn ? String(val) : toKhmerDigits(val));
   const stats = useMemo(() => calculateAttendanceStats(entries), [entries]);
-  const roleSummaries = useMemo(() => calculateRoleSummaries(entries), [entries]);
+  const roleSummaries = useMemo(
+    () => calculateRoleSummaries(entries, roleSortConfig),
+    [entries, roleSortConfig]
+  );
   const enRolesMap = useMemo(
     () => (isEn ? getReportEnglishRolesMap(meta) : undefined),
     [isEn, meta]
