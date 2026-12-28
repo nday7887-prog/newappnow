@@ -932,50 +932,104 @@ export async function ensureCloudSession(
   }
 }
 
+const UPDATABLE_SESSION_KEYS = new Set<keyof SessionMeta>([
+  'title',
+  'reportTitle',
+  'date',
+  'organizerName',
+  'organizerRole',
+  'organizerSignature',
+  'meetingReport',
+  'institutionHeader',
+  'reportLocation',
+  'reportReference',
+  'reportIntro',
+  'reportObjectives',
+  'reportProcess',
+  'reportStrengths',
+  'reportImprovements',
+  'reportChallenges',
+  'reportSolutions',
+  'reportSuggestions',
+  'reportNextSteps',
+  'reportConclusion',
+  'reportLunarDate',
+  'reportSolarDate',
+  'reportApprovalTitle',
+  'reportApprovalName',
+  'reportApprovalSignature',
+  'reportReporterLabel',
+  'reportEnglishJson',
+  'isPublicCheckIn',
+  'allowParticipantViewList',
+  'checkInOpenAtMs',
+  'checkInCloseAtMs',
+  'viewListOpenAtMs',
+  'viewListCloseAtMs',
+  'isDeleted',
+]);
+
 export async function updateCloudSessionMeta(
   sessionId: string,
-  meta: SessionMeta
+  meta: SessionMeta,
+  patch?: Partial<SessionMeta>
 ): Promise<void> {
   const path = `sessions/${sessionId}`;
   const sanitized = sanitizeSessionMetaForSave(meta);
+
+  const fullPayload: Record<string, unknown> = {
+    title: sanitized.title,
+    reportTitle: sanitized.reportTitle,
+    date: sanitized.date,
+    organizerName: sanitized.organizerName,
+    organizerRole: sanitized.organizerRole,
+    organizerSignature: sanitized.organizerSignature,
+    meetingReport: sanitized.meetingReport,
+    institutionHeader: sanitized.institutionHeader,
+    reportLocation: sanitized.reportLocation,
+    reportReference: sanitized.reportReference,
+    reportIntro: sanitized.reportIntro,
+    reportObjectives: sanitized.reportObjectives,
+    reportProcess: sanitized.reportProcess,
+    reportStrengths: sanitized.reportStrengths,
+    reportImprovements: sanitized.reportImprovements,
+    reportChallenges: sanitized.reportChallenges,
+    reportSolutions: sanitized.reportSolutions,
+    reportSuggestions: sanitized.reportSuggestions,
+    reportNextSteps: sanitized.reportNextSteps,
+    reportConclusion: sanitized.reportConclusion,
+    reportLunarDate: sanitized.reportLunarDate,
+    reportSolarDate: sanitized.reportSolarDate,
+    reportApprovalTitle: sanitized.reportApprovalTitle,
+    reportApprovalName: sanitized.reportApprovalName,
+    reportApprovalSignature: sanitized.reportApprovalSignature,
+    reportReporterLabel: sanitized.reportReporterLabel,
+    reportEnglishJson: sanitized.reportEnglishJson,
+    isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
+    allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
+    checkInOpenAtMs: parseOptionalEpochMs(sanitized.checkInOpenAtMs),
+    checkInCloseAtMs: parseOptionalEpochMs(sanitized.checkInCloseAtMs),
+    viewListOpenAtMs: parseOptionalEpochMs(sanitized.viewListOpenAtMs),
+    viewListCloseAtMs: parseOptionalEpochMs(sanitized.viewListCloseAtMs),
+    isDeleted: Boolean(sanitized.isDeleted),
+  };
+
+  let payload: Record<string, unknown>;
+  if (patch && Object.keys(patch).length > 0) {
+    payload = {};
+    for (const key of Object.keys(patch) as Array<keyof SessionMeta>) {
+      if (UPDATABLE_SESSION_KEYS.has(key) && key in fullPayload) {
+        payload[key] = fullPayload[key];
+      }
+    }
+    if (Object.keys(payload).length === 0) return;
+  } else {
+    payload = fullPayload;
+  }
+  payload.updatedAt = serverTimestamp();
+
   try {
-    await updateDoc(doc(db, 'sessions', sessionId), {
-      title: sanitized.title,
-      reportTitle: sanitized.reportTitle,
-      date: sanitized.date,
-      organizerName: sanitized.organizerName,
-      organizerRole: sanitized.organizerRole,
-      organizerSignature: sanitized.organizerSignature,
-      meetingReport: sanitized.meetingReport,
-      institutionHeader: sanitized.institutionHeader,
-      reportLocation: sanitized.reportLocation,
-      reportReference: sanitized.reportReference,
-      reportIntro: sanitized.reportIntro,
-      reportObjectives: sanitized.reportObjectives,
-      reportProcess: sanitized.reportProcess,
-      reportStrengths: sanitized.reportStrengths,
-      reportImprovements: sanitized.reportImprovements,
-      reportChallenges: sanitized.reportChallenges,
-      reportSolutions: sanitized.reportSolutions,
-      reportSuggestions: sanitized.reportSuggestions,
-      reportNextSteps: sanitized.reportNextSteps,
-      reportConclusion: sanitized.reportConclusion,
-      reportLunarDate: sanitized.reportLunarDate,
-      reportSolarDate: sanitized.reportSolarDate,
-      reportApprovalTitle: sanitized.reportApprovalTitle,
-      reportApprovalName: sanitized.reportApprovalName,
-      reportApprovalSignature: sanitized.reportApprovalSignature,
-      reportReporterLabel: sanitized.reportReporterLabel,
-      reportEnglishJson: sanitized.reportEnglishJson,
-      isPublicCheckIn: Boolean(sanitized.isPublicCheckIn),
-      allowParticipantViewList: sanitized.allowParticipantViewList ?? true,
-      checkInOpenAtMs: parseOptionalEpochMs(sanitized.checkInOpenAtMs),
-      checkInCloseAtMs: parseOptionalEpochMs(sanitized.checkInCloseAtMs),
-      viewListOpenAtMs: parseOptionalEpochMs(sanitized.viewListOpenAtMs),
-      viewListCloseAtMs: parseOptionalEpochMs(sanitized.viewListCloseAtMs),
-      isDeleted: Boolean(sanitized.isDeleted),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'sessions', sessionId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

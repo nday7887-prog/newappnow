@@ -606,6 +606,10 @@ function AttendanceAppContent() {
             date: publicMeta.date || prev.date,
             isPublicCheckIn: publicMeta.isPublicCheckIn,
             allowParticipantViewList: publicMeta.allowParticipantViewList ?? true,
+            checkInOpenAtMs: publicMeta.checkInOpenAtMs ?? 0,
+            checkInCloseAtMs: publicMeta.checkInCloseAtMs ?? 0,
+            viewListOpenAtMs: publicMeta.viewListOpenAtMs ?? 0,
+            viewListCloseAtMs: publicMeta.viewListCloseAtMs ?? 0,
           }));
           setIsCloudConnected(true);
           if (!isParticipantMode) {
@@ -932,20 +936,48 @@ function AttendanceAppContent() {
     setMetaTag('meta[name="twitter:description"]', fullDesc);
   }, [activeMeta.reportTitle, activeMeta.title, activeMeta.reportLocation, activeMeta.date, shareUrl]);
 
+  const pendingMetaPatchRef = useRef<Partial<SessionMeta>>({});
+
+  useEffect(() => {
+    if (localMetaDebounceRef.current) {
+      window.clearTimeout(localMetaDebounceRef.current);
+      localMetaDebounceRef.current = null;
+    }
+    if (cloudMetaDebounceRef.current) {
+      window.clearTimeout(cloudMetaDebounceRef.current);
+      cloudMetaDebounceRef.current = null;
+    }
+    pendingMetaPatchRef.current = {};
+    hasPendingCloudMetaRef.current = false;
+  }, [sessionId, user?.uid, isInspectingSubAdmin]);
+
   const handleMetaChange = useCallback(
     (patch: Partial<SessionMeta>, commitCloud = false) => {
       if (isInspectingSubAdmin) return;
       const hasPatchKeys = Object.keys(patch).length > 0;
       if (!hasPatchKeys && !commitCloud) return;
 
-      const flushCloud = (target: SessionMeta) => {
+      const flushCloud = (target: SessionMeta, patchToSend?: Partial<SessionMeta>) => {
         if (!isCloudConnected || !user) return;
+        if (target.ownerId && target.ownerId !== 'local' && target.ownerId !== user.uid) {
+          hasPendingCloudMetaRef.current = false;
+          pendingMetaPatchRef.current = {};
+          return;
+        }
+        const effectivePatch =
+          patchToSend && Object.keys(patchToSend).length > 0 ? { ...patchToSend } : undefined;
+        pendingMetaPatchRef.current = {};
         const seq = ++metaWriteSeqRef.current;
-        void updateCloudSessionMeta(target.id, target).finally(() => {
-          if (metaWriteSeqRef.current === seq) {
-            hasPendingCloudMetaRef.current = false;
-          }
-        });
+        void updateCloudSessionMeta(target.id, target, effectivePatch)
+          .catch((err) => {
+            console.error('Failed to update session metadata:', err);
+            showToast(t.toastCloudSaveError, 'error');
+          })
+          .finally(() => {
+            if (metaWriteSeqRef.current === seq) {
+              hasPendingCloudMetaRef.current = false;
+            }
+          });
       };
 
       if (!hasPatchKeys && commitCloud) {
@@ -963,8 +995,9 @@ function AttendanceAppContent() {
         if (!isCloudConnected || !user) {
           setSavedSessions(loadLocalSessionIndex(storageScopeUid));
           hasPendingCloudMetaRef.current = false;
+          pendingMetaPatchRef.current = {};
         } else {
-          flushCloud(current);
+          flushCloud(current, pendingMetaPatchRef.current);
         }
         return;
       }
@@ -976,6 +1009,7 @@ function AttendanceAppContent() {
         updatedAtMs: Date.now(),
       };
       metaRef.current = next;
+      pendingMetaPatchRef.current = { ...pendingMetaPatchRef.current, ...patch };
       lastLocalMetaEditAtRef.current = next.updatedAtMs;
       hasPendingCloudMetaRef.current = true;
       setMeta(next);
@@ -994,13 +1028,14 @@ function AttendanceAppContent() {
         if (!isCloudConnected || !user) {
           setSavedSessions(loadLocalSessionIndex(storageScopeUid));
           hasPendingCloudMetaRef.current = false;
+          pendingMetaPatchRef.current = {};
         }
         syncChannelRef.current?.postMessage({
           type: 'meta',
           sessionId: next.id,
           meta: next,
         });
-        flushCloud(next);
+        flushCloud(next, pendingMetaPatchRef.current);
       } else {
         localMetaDebounceRef.current = window.setTimeout(() => {
           localMetaDebounceRef.current = null;
@@ -1009,6 +1044,7 @@ function AttendanceAppContent() {
           if (!isCloudConnected || !user) {
             setSavedSessions(loadLocalSessionIndex(storageScopeUid));
             hasPendingCloudMetaRef.current = false;
+            pendingMetaPatchRef.current = {};
           }
           syncChannelRef.current?.postMessage({
             type: 'meta',
@@ -1020,12 +1056,12 @@ function AttendanceAppContent() {
         if (isCloudConnected && user) {
           cloudMetaDebounceRef.current = window.setTimeout(() => {
             cloudMetaDebounceRef.current = null;
-            flushCloud(metaRef.current);
+            flushCloud(metaRef.current, pendingMetaPatchRef.current);
           }, 900);
         }
       }
     },
-    [isInspectingSubAdmin, isCloudConnected, user, storageScopeUid]
+    [isInspectingSubAdmin, isCloudConnected, user, storageScopeUid, showToast, t.toastCloudSaveError]
   );
 
   const handleTogglePublicCheckIn = useCallback(

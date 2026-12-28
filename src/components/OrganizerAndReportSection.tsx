@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
   Camera,
   Eye,
   FileImage,
@@ -9,6 +10,7 @@ import {
   LayoutTemplate,
   Pencil,
   Plus,
+  RefreshCw,
   Sparkles,
   Stamp,
   Trash2,
@@ -35,8 +37,16 @@ import {
   toKhmerDigits,
 } from '../utils/attendanceLogic';
 import { getLocalizedRoleLabel, UI_COPY } from '../utils/i18n';
+import {
+  computeLunarDateFromSolarText,
+  extractSolarIsoDate,
+  formatKhmerLunarDate,
+  formatOfficialSolarDate,
+} from '../utils/khmerLunarDate';
+import { compressImageFileToDataUrl } from '../utils/photoCompress';
 import { BUILT_IN_REPORT_TEMPLATE_OPTIONS } from '../utils/reportTemplates';
 import { countTranslatedFields } from '../utils/reportTranslation';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { ReportTranslationModal } from './ReportTranslationModal';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { SmoothInput, SmoothTextarea } from './SmoothField';
@@ -84,6 +94,7 @@ export function OrganizerAndReportSection({
   const orgSigRef = useRef<SignaturePadHandle>(null);
   const [activeTab, setActiveTab] = useState<ReportTab>('header_process');
   const [translationModalOpen, setTranslationModalOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   const t = UI_COPY[language];
   const isEn = language === 'en';
@@ -108,54 +119,82 @@ export function OrganizerAndReportSection({
     onNotify(t.templateInsertedToast, 'success');
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const solarDateIsoValue = useMemo(
+    () => extractSolarIsoDate(meta.reportSolarDate) || extractSolarIsoDate(meta.date),
+    [meta.reportSolarDate, meta.date]
+  );
+
+  const handleSolarDatePickerChange = (isoValue: string) => {
+    const match = isoValue.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const nextSolar = formatOfficialSolarDate(year, month, day, {
+      language,
+      existingSolarText: meta.reportSolarDate,
+    });
+    const nextLunar = formatKhmerLunarDate(year, month, day);
+    if (!nextSolar || !nextLunar) return;
+    onMetaChange({ reportSolarDate: nextSolar, reportLunarDate: nextLunar }, true);
+    onNotify(t.lunarAutoUpdatedToast, 'success');
+  };
+
+  const handleSolarDateTextChange = (val: string) => {
+    const computedLunar = computeLunarDateFromSolarText(val);
+    if (computedLunar && computedLunar !== meta.reportLunarDate) {
+      onMetaChange({ reportSolarDate: val, reportLunarDate: computedLunar }, false);
+    } else {
+      onMetaChange({ reportSolarDate: val }, false);
+    }
+  };
+
+  const handleRecalcLunarDate = () => {
+    const nextLunar =
+      computeLunarDateFromSolarText(meta.reportSolarDate) ||
+      computeLunarDateFromSolarText(meta.date);
+    if (!nextLunar) {
+      onNotify(t.lunarParseErrorToast, 'info');
+      return;
+    }
+    onMetaChange({ reportLunarDate: nextLunar }, true);
+    onNotify(t.lunarAutoUpdatedToast, 'success');
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = '';
     if (files.length === 0) return;
 
-    files.forEach((file, fileIdx) => {
-      if (!file.type.startsWith('image/')) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const result = ev.target?.result;
-        if (typeof result !== 'string') return;
-        const img = new Image();
-        img.onload = () => {
-          const maxWidth = 760;
-          let width = img.width;
-          let height = img.height;
-          if (width > maxWidth) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
-          }
-          const tempCanvas = document.createElement('canvas');
-          tempCanvas.width = width;
-          tempCanvas.height = height;
-          const tCtx = tempCanvas.getContext('2d');
-          if (!tCtx) return;
-          tCtx.drawImage(img, 0, 0, width, height);
-          const compressed = tempCanvas.toDataURL('image/jpeg', 0.82);
+    let addedCount = 0;
+    let failedCount = 0;
 
-          if (compressed.length > BLUEPRINT_LIMITS.PHOTO_DATA_MAX) {
-            onNotify(t.photoTooLargeError, 'error');
-            return;
-          }
+    for (let fileIdx = 0; fileIdx < files.length; fileIdx += 1) {
+      const file = files[fileIdx];
+      if (!file.type.startsWith('image/')) continue;
+      const compressed = await compressImageFileToDataUrl(file);
+      if (!compressed) {
+        failedCount += 1;
+        continue;
+      }
 
-          void onAddPhoto({
-            id: generateRecordId('photo'),
-            sessionId: meta.id,
-            ownerId: meta.ownerId,
-            dataUrl: compressed,
-            caption: `${t.photoPrefix} ${photos.length + fileIdx + 1}`,
-            createdAtMs: Date.now(),
-          });
-        };
-        img.src = result;
-      };
-      reader.readAsDataURL(file);
-    });
+      await onAddPhoto({
+        id: generateRecordId('photo'),
+        sessionId: meta.id,
+        ownerId: meta.ownerId,
+        dataUrl: compressed,
+        caption: `${t.photoPrefix} ${photos.length + addedCount + 1}`,
+        createdAtMs: Date.now() + fileIdx,
+      });
+      addedCount += 1;
+    }
 
-    e.target.value = '';
-    onNotify(t.photoAddedToast, 'success');
+    if (failedCount > 0) {
+      onNotify(t.photoTooLargeError, 'error');
+    }
+    if (addedCount > 0) {
+      onNotify(t.photoAddedToast, 'success');
+    }
   };
 
   return (
@@ -741,9 +780,20 @@ export function OrganizerAndReportSection({
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="reportLunarDate" className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.reportLunarDateLabel}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="reportLunarDate" className="block text-xs font-semibold text-slate-700">
+                      {t.reportLunarDateLabel}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleRecalcLunarDate}
+                      data-testid="recalc-lunar-date-btn"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>{t.recalcLunarBtn}</span>
+                    </button>
+                  </div>
                   <SmoothInput
                     id="reportLunarDate"
                     type="text"
@@ -754,25 +804,45 @@ export function OrganizerAndReportSection({
                     placeholder="ថ្ងៃ............... ខែ......... ឆ្នាំមមី អដ្ឋស័ក ព.ស.២៥៧០"
                     className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   />
+                  <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                    {t.lunarAutoHint}
+                  </p>
                 </div>
                 <div>
                   <label htmlFor="reportSolarDate" className="block text-xs font-semibold text-slate-700 mb-1">
                     {t.reportSolarDateLabel}
                   </label>
-                  <SmoothInput
-                    id="reportSolarDate"
-                    type="text"
-                    maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
-                    value={meta.reportSolarDate}
-                    onValueChange={(val) => onMetaChange({ reportSolarDate: val }, false)}
-                    onCommit={() => onMetaChange({}, true)}
-                    placeholder={
-                      isEn
-                        ? 'Date: ..........................'
-                        : '..............., ត្រូវនឹងថ្ងៃទី....... ខែ...... ឆ្នាំ២០២៦'
-                    }
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <SmoothInput
+                      id="reportSolarDate"
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.SHORT_LABEL_MAX}
+                      value={meta.reportSolarDate}
+                      onValueChange={handleSolarDateTextChange}
+                      onCommit={() => onMetaChange({}, true)}
+                      placeholder={
+                        isEn
+                          ? 'Date: ..........................'
+                          : '..............., ត្រូវនឹងថ្ងៃទី....... ខែ...... ឆ្នាំ២០២៦'
+                      }
+                      className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                    />
+                    <label
+                      title={t.solarDatePickerTitle}
+                      aria-label={t.solarDatePickerTitle}
+                      className="relative shrink-0 inline-flex items-center justify-center w-10 h-[38px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg cursor-pointer transition-colors overflow-hidden"
+                    >
+                      <Calendar className="w-4 h-4 pointer-events-none" />
+                      <input
+                        type="date"
+                        data-testid="solar-date-picker-input"
+                        value={solarDateIsoValue}
+                        onChange={(ev) => handleSolarDatePickerChange(ev.target.value)}
+                        aria-label={t.solarDatePickerTitle}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </label>
+                  </div>
                 </div>
                 <div>
                   <label htmlFor="reportApprovalTitle" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -834,34 +904,55 @@ export function OrganizerAndReportSection({
               />
 
               <div className="pt-2 border-t border-slate-200">
-                <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <span className="text-sm font-medium text-slate-700">{t.appendixTitle}</span>
-                  <label
-                    htmlFor="appendixPhotoInput"
-                    className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <ImagePlus className="w-4 h-4" />
-                    <span>{t.addPhotosBtn}</span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="open-live-camera-btn"
+                      onClick={() => setCameraOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{t.takeLivePhotoBtn}</span>
+                    </button>
+                    <label
+                      htmlFor="appendixPhotoInput"
+                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <ImagePlus className="w-4 h-4" />
+                      <span>{t.addPhotosBtn}</span>
+                    </label>
+                  </div>
                   <input
                     id="appendixPhotoInput"
                     type="file"
                     accept="image/*"
                     multiple
                     className="hidden"
-                    onChange={handlePhotoUpload}
+                    onChange={(ev) => void handlePhotoUpload(ev)}
                   />
                 </div>
 
                 {photos.length === 0 ? (
-                  <label
-                    htmlFor="appendixPhotoInput"
-                    className="cursor-pointer flex flex-col items-center justify-center py-6 px-4 border border-dashed border-slate-300 hover:border-indigo-500 rounded-lg bg-slate-50/60 hover:bg-indigo-50/30 transition-colors text-center"
-                  >
-                    <Camera className="w-7 h-7 text-slate-400 mb-1.5" />
-                    <span className="text-xs font-medium text-slate-700">{t.photoDropPrompt}</span>
-                    <span className="text-xs text-slate-400 mt-0.5">{t.photoDropSub}</span>
-                  </label>
+                  <div className="flex flex-col items-center justify-center py-6 px-4 border border-dashed border-slate-300 rounded-lg bg-slate-50/60 text-center gap-3">
+                    <label
+                      htmlFor="appendixPhotoInput"
+                      className="cursor-pointer flex flex-col items-center justify-center group"
+                    >
+                      <ImagePlus className="w-7 h-7 text-slate-400 group-hover:text-indigo-600 transition-colors mb-1.5" />
+                      <span className="text-xs font-medium text-slate-700">{t.photoDropPrompt}</span>
+                      <span className="text-xs text-slate-400 mt-0.5">{t.photoDropSub}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCameraOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{t.takeLivePhotoBtn}</span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {photos.map((photo, idx) => (
@@ -922,6 +1013,21 @@ export function OrganizerAndReportSection({
         }}
         onClearEnglishJson={() => onMetaChange({ reportEnglishJson: '' }, true)}
         onClose={() => setTranslationModalOpen(false)}
+        onNotify={onNotify}
+      />
+
+      <CameraCaptureModal
+        open={cameraOpen}
+        language={language}
+        existingPhotoCount={photos.length}
+        sessionId={meta.id}
+        ownerId={meta.ownerId}
+        onSavePhotos={async (newPhotos) => {
+          for (const photo of newPhotos) {
+            await onAddPhoto(photo);
+          }
+        }}
+        onClose={() => setCameraOpen(false)}
         onNotify={onNotify}
       />
     </div>
