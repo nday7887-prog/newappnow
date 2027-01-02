@@ -9,7 +9,12 @@ import {
 } from './reportNumbering';
 import { buildFacebookCaptions, buildSocialImageFileName } from './socialPostKit';
 import { formatCompositionSummaryText } from './reportTemplates';
-import { buildWordExportHtml } from './attendanceLogic';
+import {
+  buildDuplicatedEntries,
+  buildDuplicatedPhotos,
+  buildDuplicatedSessionMeta,
+  buildWordExportHtml,
+} from './attendanceLogic';
 import {
   addSavedSignatureToStore,
   emptySavedSignaturesStore,
@@ -221,3 +226,84 @@ test('Word report export formats signer names in Khmer OS Muol Light shifted rig
   assert.ok(html.includes('លី វិសាល'));
   assert.ok(html.includes('ចាន់ តារា'));
 });
+
+test('buildDuplicated helpers clone metadata, entries, and photos into an independent private room', () => {
+  const sourceMeta = makeMeta({
+    id: 'room_source_1',
+    title: 'កិច្ចប្រជុំប្រចាំខែ',
+    isPublicCheckIn: true,
+    allowParticipantViewList: true,
+    checkInOpenAtMs: 1000,
+    checkInCloseAtMs: 2000,
+    viewListOpenAtMs: 1000,
+    viewListCloseAtMs: 3000,
+    isDeleted: true,
+    reportIntro: 'សេចក្តីផ្តើមដើម',
+  });
+  const dupMeta = buildDuplicatedSessionMeta(sourceMeta, 'room_copy_2', 'owner_2', {
+    copySuffix: '(ចម្លង)',
+    nowMs: 5000,
+  });
+
+  assert.equal(dupMeta.id, 'room_copy_2');
+  assert.equal(dupMeta.ownerId, 'owner_2');
+  assert.equal(dupMeta.title, 'កិច្ចប្រជុំប្រចាំខែ (ចម្លង)');
+  assert.equal(dupMeta.reportIntro, 'សេចក្តីផ្តើមដើម');
+  assert.equal(dupMeta.isPublicCheckIn, false);
+  assert.equal(dupMeta.allowParticipantViewList, false);
+  assert.equal(dupMeta.checkInOpenAtMs, 0);
+  assert.equal(dupMeta.checkInCloseAtMs, 0);
+  assert.equal(dupMeta.viewListOpenAtMs, 0);
+  assert.equal(dupMeta.viewListCloseAtMs, 0);
+  assert.equal(dupMeta.isDeleted, false);
+  // Original untouched
+  assert.equal(sourceMeta.id, 'room_source_1');
+  assert.equal(sourceMeta.isPublicCheckIn, true);
+
+  const sourceEntries: AttendanceEntry[] = [
+    {
+      id: 'entry_orig_1',
+      sessionId: 'room_source_1',
+      sessionOwnerId: 'owner_1',
+      submittedBy: 'public_qr',
+      fullName: 'សុខ សំណាង',
+      gender: 'ប្រុស',
+      role: 'មន្ត្រី',
+      phone: '012345678',
+      signature: 'data:image/png;base64,abc',
+      createdAtMs: 100,
+      updatedAtMs: 100,
+    },
+  ];
+  const dupEntries = buildDuplicatedEntries(sourceEntries, 'room_copy_2', 'owner_2', 'owner_2', {
+    nowMs: 5000,
+  });
+  assert.equal(dupEntries.length, 1);
+  assert.notEqual(dupEntries[0].id, 'entry_orig_1');
+  assert.equal(dupEntries[0].sessionId, 'room_copy_2');
+  assert.equal(dupEntries[0].sessionOwnerId, 'owner_2');
+  assert.equal(dupEntries[0].submittedBy, 'owner_2');
+  assert.equal(dupEntries[0].fullName, 'សុខ សំណាង');
+
+  const dupPhotos = buildDuplicatedPhotos(
+    [
+      {
+        id: 'photo_orig_1',
+        sessionId: 'room_source_1',
+        ownerId: 'owner_1',
+        dataUrl: 'data:image/jpeg;base64,xyz',
+        caption: 'រូបទី១',
+        createdAtMs: 200,
+      },
+    ],
+    'room_copy_2',
+    'owner_2',
+    { nowMs: 5000 }
+  );
+  assert.equal(dupPhotos.length, 1);
+  assert.notEqual(dupPhotos[0].id, 'photo_orig_1');
+  assert.equal(dupPhotos[0].sessionId, 'room_copy_2');
+  assert.equal(dupPhotos[0].ownerId, 'owner_2');
+  assert.equal(dupPhotos[0].caption, 'រូបទី១');
+});
+

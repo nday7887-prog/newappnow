@@ -43,6 +43,7 @@ import {
   deleteCloudEntry,
   deleteCloudPhoto,
   deleteCloudSessionPermanently,
+  duplicateCloudSession,
   ensureCloudSession,
   fetchCloudSessionMeta,
   getLastActiveSessionForUser,
@@ -95,6 +96,9 @@ import type {
 import {
   BLUEPRINT_LIMITS,
   buildAvailableRolesList,
+  buildDuplicatedEntries,
+  buildDuplicatedPhotos,
+  buildDuplicatedSessionMeta,
   buildParticipantShareUrl,
   canViewFullOrganizerWorkspace,
   createSeedDemoEntries,
@@ -1869,6 +1873,123 @@ function AttendanceAppContent() {
     showToast(`${t.toastNewRoom} ${newId}`, 'success');
   }, [user, storageScopeUid, handleSwitchSession, showToast, t.toastNewRoom]);
 
+  const handleDuplicateSession = useCallback(
+    async (
+      target: SessionListItem,
+      options: { title: string; includeEntries: boolean; includePhotos: boolean }
+    ) => {
+      const newId = generateSessionId();
+      const ownerUid = user?.uid || 'guest';
+      const isCurrent = target.id === sessionId;
+      const fallbackMeta = isCurrent
+        ? metaRef.current
+        : loadLocalMeta(target.id, storageScopeUid) ||
+          createDefaultSessionMeta(target.id, ownerUid);
+      const fallbackEntries = options.includeEntries
+        ? isCurrent
+          ? entries
+          : loadLocalEntries(target.id, storageScopeUid)
+        : [];
+      const fallbackPhotos = options.includePhotos
+        ? isCurrent
+          ? photos
+          : loadLocalPhotos(target.id, storageScopeUid)
+        : [];
+
+      try {
+        let finalMeta: SessionMeta;
+        let finalEntries: AttendanceEntry[];
+        let finalPhotos: AppendixPhoto[];
+
+        if (isCloudConnected && user && isEmailVerified) {
+          const dupResult = await duplicateCloudSession({
+            sourceSessionId: target.id,
+            newSessionId: newId,
+            user,
+            fallbackMeta,
+            fallbackEntries,
+            fallbackPhotos,
+            title: options.title,
+            copySuffix: t.duplicateCopySuffix,
+            includeEntries: options.includeEntries,
+            includePhotos: options.includePhotos,
+          });
+          finalMeta = dupResult.meta;
+          finalEntries = dupResult.entries;
+          finalPhotos = dupResult.photos;
+        } else {
+          const nowMs = Date.now();
+          finalMeta = buildDuplicatedSessionMeta(fallbackMeta, newId, ownerUid, {
+            title: options.title,
+            copySuffix: t.duplicateCopySuffix,
+            nowMs,
+          });
+          finalEntries = options.includeEntries
+            ? buildDuplicatedEntries(fallbackEntries, newId, ownerUid, ownerUid, { nowMs })
+            : [];
+          finalPhotos = options.includePhotos
+            ? buildDuplicatedPhotos(fallbackPhotos, newId, ownerUid, { nowMs })
+            : [];
+        }
+
+        // Persist duplicated local data including any custom/periodic report template state
+        saveLocalMeta(finalMeta, storageScopeUid);
+        saveLocalEntries(newId, finalEntries, storageScopeUid);
+        saveLocalPhotos(newId, finalPhotos, storageScopeUid);
+        try {
+          const sourceTplState = loadLocalSessionTemplateState(
+            target.id,
+            storageScopeUid,
+            fallbackMeta
+          );
+          saveLocalSessionTemplateState(newId, sourceTplState, storageScopeUid);
+        } catch {
+          // Ignore template state copy errors
+        }
+
+        if (user && isEmailVerified) {
+          saveLastActiveSessionForUser(user.uid, newId);
+        }
+        setSavedSessions((prev) => {
+          const nextLocal = loadLocalSessionIndex(storageScopeUid);
+          const merged = new Map<string, SessionListItem>();
+          for (const item of [...prev, ...nextLocal]) {
+            merged.set(item.id, item);
+          }
+          merged.set(newId, {
+            id: newId,
+            title: finalMeta.title,
+            date: finalMeta.date,
+            updatedAtMs: finalMeta.updatedAtMs,
+            isDeleted: false,
+          });
+          return Array.from(merged.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        });
+        setEnteredViaParticipantLink(false);
+        handleSwitchSession(newId);
+        showToast(`${t.toastSessionDuplicated} (${finalMeta.title})`, 'success');
+      } catch (err) {
+        console.error('Failed to duplicate session:', err);
+        showToast(t.toastSessionDuplicateError, 'error');
+        throw err;
+      }
+    },
+    [
+      user,
+      isEmailVerified,
+      isCloudConnected,
+      sessionId,
+      entries,
+      photos,
+      storageScopeUid,
+      handleSwitchSession,
+      showToast,
+      t.duplicateCopySuffix,
+      t.toastSessionDuplicated,
+      t.toastSessionDuplicateError,
+    ]
+  );
+
   const handleSoftDeleteSession = useCallback(
     async (target: SessionListItem) => {
       const nextList = softDeleteLocalSession(target.id, storageScopeUid);
@@ -3345,6 +3466,7 @@ function AttendanceAppContent() {
           handleSwitchSession(nextId);
         }}
         onCreateNewSession={handleCreateNewRoom}
+        onDuplicateSession={handleDuplicateSession}
         onSoftDeleteSession={(item) => void handleSoftDeleteSession(item)}
         onRestoreSession={(item) => void handleRestoreSession(item)}
         onPermanentDeleteSession={(item) =>

@@ -30,6 +30,9 @@ import type {
 import {
   ADMIN_EMAIL,
   BLUEPRINT_LIMITS,
+  buildDuplicatedEntries,
+  buildDuplicatedPhotos,
+  buildDuplicatedSessionMeta,
   dedupeEntriesById,
   getDefaultKhmerDate,
   sanitizeSessionMetaForSave,
@@ -1264,6 +1267,212 @@ export async function deleteCloudSessionPermanently(sessionId: string): Promise<
     await deleteDoc(doc(db, 'sessions', sessionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function duplicateCloudSession(params: {
+  sourceSessionId: string;
+  newSessionId: string;
+  user: User;
+  fallbackMeta: SessionMeta;
+  fallbackEntries: readonly AttendanceEntry[];
+  fallbackPhotos: readonly AppendixPhoto[];
+  title?: string;
+  copySuffix?: string;
+  includeEntries: boolean;
+  includePhotos: boolean;
+}): Promise<{ meta: SessionMeta; entries: AttendanceEntry[]; photos: AppendixPhoto[] }> {
+  const {
+    sourceSessionId,
+    newSessionId,
+    user,
+    fallbackMeta,
+    fallbackEntries,
+    fallbackPhotos,
+    title,
+    copySuffix,
+    includeEntries,
+    includePhotos,
+  } = params;
+  const newSessionPath = `sessions/${newSessionId}`;
+
+  try {
+    // 1. Read authoritative source session metadata when available
+    const sourceMeta = (await fetchCloudSessionMeta(sourceSessionId)) || fallbackMeta;
+
+    // 2. Read authoritative source entries if requested
+    let sourceEntries: AttendanceEntry[] = [];
+    if (includeEntries) {
+      try {
+        const entriesSnap = await getDocs(
+          query(
+            collection(db, 'sessions', sourceSessionId, 'entries'),
+            where('sessionOwnerId', '==', user.uid),
+            limit(500)
+          )
+        );
+        entriesSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          sourceEntries.push({
+            id: docSnap.id,
+            sessionId: sourceSessionId,
+            sessionOwnerId: String(d.sessionOwnerId || user.uid),
+            submittedBy: String(d.submittedBy || user.uid),
+            fullName: String(d.fullName || ''),
+            gender: d.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
+            role: String(d.role || ''),
+            phone: String(d.phone || ''),
+            signature: String(d.signature || ''),
+            createdAtMs: timestampToMs(d.createdAt),
+            updatedAtMs: timestampToMs(d.updatedAt),
+          });
+        });
+      } catch {
+        // Fallback to local entries when cloud read fails
+      }
+      if (sourceEntries.length === 0 && fallbackEntries.length > 0) {
+        sourceEntries = [...fallbackEntries];
+      }
+    }
+
+    // 3. Read authoritative source photos if requested
+    let sourcePhotos: AppendixPhoto[] = [];
+    if (includePhotos) {
+      try {
+        const photosSnap = await getDocs(
+          query(
+            collection(db, 'sessions', sourceSessionId, 'photos'),
+            where('ownerId', '==', user.uid),
+            limit(100)
+          )
+        );
+        photosSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          sourcePhotos.push({
+            id: docSnap.id,
+            sessionId: sourceSessionId,
+            ownerId: String(d.ownerId || user.uid),
+            dataUrl: String(d.dataUrl || ''),
+            caption: String(d.caption || ''),
+            createdAtMs: timestampToMs(d.createdAt),
+          });
+        });
+      } catch {
+        // Fallback to local photos when cloud read fails
+      }
+      if (sourcePhotos.length === 0 && fallbackPhotos.length > 0) {
+        sourcePhotos = [...fallbackPhotos];
+      }
+    }
+
+    const nowMs = Date.now();
+    const newMeta = buildDuplicatedSessionMeta(sourceMeta, newSessionId, user.uid, {
+      title,
+      copySuffix,
+      nowMs,
+    });
+    const newEntries = includeEntries
+      ? buildDuplicatedEntries(sourceEntries, newSessionId, user.uid, user.uid, { nowMs })
+      : [];
+    const newPhotos = includePhotos
+      ? buildDuplicatedPhotos(sourcePhotos, newSessionId, user.uid, { nowMs })
+      : [];
+
+    // 4. Commit parent session doc FIRST so firestore.rules exists()/get() checks pass for subcollections
+    await setDoc(doc(db, 'sessions', newSessionId), {
+      ownerId: user.uid,
+      title: newMeta.title,
+      reportTitle: newMeta.reportTitle,
+      date: newMeta.date,
+      organizerName: newMeta.organizerName,
+      organizerRole: newMeta.organizerRole,
+      organizerSignature: newMeta.organizerSignature,
+      meetingReport: newMeta.meetingReport,
+      institutionHeader: newMeta.institutionHeader,
+      reportLocation: newMeta.reportLocation,
+      reportReference: newMeta.reportReference,
+      reportIntro: newMeta.reportIntro,
+      reportObjectives: newMeta.reportObjectives,
+      reportProcess: newMeta.reportProcess,
+      reportStrengths: newMeta.reportStrengths,
+      reportImprovements: newMeta.reportImprovements,
+      reportChallenges: newMeta.reportChallenges,
+      reportSolutions: newMeta.reportSolutions,
+      reportSuggestions: newMeta.reportSuggestions,
+      reportNextSteps: newMeta.reportNextSteps,
+      reportConclusion: newMeta.reportConclusion,
+      reportLunarDate: newMeta.reportLunarDate,
+      reportSolarDate: newMeta.reportSolarDate,
+      reportApprovalTitle: newMeta.reportApprovalTitle,
+      reportApprovalName: newMeta.reportApprovalName,
+      reportApprovalSignature: newMeta.reportApprovalSignature,
+      reportReporterLabel: newMeta.reportReporterLabel,
+      reportEnglishJson: newMeta.reportEnglishJson,
+      isPublicCheckIn: false,
+      allowParticipantViewList: false,
+      checkInOpenAtMs: 0,
+      checkInCloseAtMs: 0,
+      viewListOpenAtMs: 0,
+      viewListCloseAtMs: 0,
+      isDeleted: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 5. Write cloned entries + matching private publicEntries projections in safe batches (max 150 entries = 300 writes)
+    const BATCH_ENTRY_CHUNK = 150;
+    for (let i = 0; i < newEntries.length; i += BATCH_ENTRY_CHUNK) {
+      const chunk = newEntries.slice(i, i + BATCH_ENTRY_CHUNK);
+      const batch = writeBatch(db);
+      for (const entry of chunk) {
+        batch.set(doc(db, 'sessions', newSessionId, 'entries', entry.id), {
+          sessionId: newSessionId,
+          sessionOwnerId: user.uid,
+          submittedBy: user.uid,
+          fullName: entry.fullName,
+          gender: entry.gender,
+          role: entry.role,
+          phone: entry.phone,
+          signature: entry.signature,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'sessions', newSessionId, 'publicEntries', entry.id), {
+          sessionId: newSessionId,
+          sessionOwnerId: user.uid,
+          isPublicCheckIn: false,
+          allowParticipantViewList: false,
+          fullName: entry.fullName,
+          gender: entry.gender,
+          role: entry.role,
+          signature: entry.signature,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    // 6. Write cloned photos in small parallel chunks (base64 payloads can be up to 450KB each)
+    const PHOTO_CHUNK = 3;
+    for (let i = 0; i < newPhotos.length; i += PHOTO_CHUNK) {
+      const chunk = newPhotos.slice(i, i + PHOTO_CHUNK);
+      await Promise.all(
+        chunk.map((photo) =>
+          setDoc(doc(db, 'sessions', newSessionId, 'photos', photo.id), {
+            sessionId: newSessionId,
+            ownerId: user.uid,
+            dataUrl: photo.dataUrl,
+            caption: photo.caption,
+            createdAt: serverTimestamp(),
+          })
+        )
+      );
+    }
+
+    return { meta: newMeta, entries: newEntries, photos: newPhotos };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, newSessionPath);
   }
 }
 

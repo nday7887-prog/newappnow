@@ -1858,3 +1858,101 @@ export function createSeedDemoEntries(sessionId: string, ownerId = 'local_demo')
     },
   ];
 }
+
+export function buildDuplicatedSessionMeta(
+  sourceMeta: SessionMeta,
+  newSessionId: string,
+  ownerUid: string,
+  options?: { title?: string; copySuffix?: string; nowMs?: number }
+): SessionMeta {
+  const now = options?.nowMs ?? Date.now();
+  const suffix = options?.copySuffix ?? '(ចម្លង)';
+  const baseTitle = (sourceMeta.title || '').trim() || 'បញ្ជីវត្តមានអ្នកចូលរួមកិច្ចប្រជុំ';
+  const requestedTitle = (options?.title ?? '').trim();
+  const rawTitle = requestedTitle || `${baseTitle} ${suffix}`;
+  const sanitized = sanitizeSessionMetaForSave({
+    ...sourceMeta,
+    id: newSessionId,
+    ownerId: ownerUid,
+    title: rawTitle.slice(0, BLUEPRINT_LIMITS.TITLE_MAX),
+    isPublicCheckIn: false,
+    allowParticipantViewList: false,
+    checkInOpenAtMs: 0,
+    checkInCloseAtMs: 0,
+    viewListOpenAtMs: 0,
+    viewListCloseAtMs: 0,
+    isDeleted: false,
+    createdAtMs: now,
+    updatedAtMs: now,
+  });
+  return {
+    ...sanitized,
+    id: newSessionId,
+    ownerId: ownerUid,
+    isPublicCheckIn: false,
+    allowParticipantViewList: false,
+    checkInOpenAtMs: 0,
+    checkInCloseAtMs: 0,
+    viewListOpenAtMs: 0,
+    viewListCloseAtMs: 0,
+    isDeleted: false,
+    createdAtMs: now,
+    updatedAtMs: now,
+  };
+}
+
+export function buildDuplicatedEntries(
+  sourceEntries: readonly AttendanceEntry[],
+  newSessionId: string,
+  ownerUid: string,
+  submittedByUid: string,
+  options?: { nowMs?: number }
+): AttendanceEntry[] {
+  const baseTime = options?.nowMs ?? Date.now();
+  const sorted = [...sourceEntries].sort((a, b) => a.createdAtMs - b.createdAtMs);
+  return sorted
+    .filter((entry) => Boolean((entry.fullName || '').trim()) && Boolean(entry.signature))
+    .map((entry, idx) => {
+      const rand = Math.random().toString(36).slice(2, 7);
+      const id = `entry_${baseTime.toString(36)}_${idx}_${rand}`;
+      const ts = baseTime + idx;
+      return {
+        id,
+        sessionId: newSessionId,
+        sessionOwnerId: ownerUid,
+        submittedBy: submittedByUid,
+        fullName: (entry.fullName || '').trim().slice(0, BLUEPRINT_LIMITS.NAME_MAX),
+        gender: entry.gender === 'ស្រី' ? 'ស្រី' : 'ប្រុស',
+        role: ((entry.role || '').trim() || 'អ្នកចូលរួម').slice(0, BLUEPRINT_LIMITS.ROLE_MAX),
+        phone: ((entry.phone || '').trim() || '-').slice(0, BLUEPRINT_LIMITS.PHONE_MAX),
+        signature: (entry.signature || '').slice(0, BLUEPRINT_LIMITS.SIGNATURE_MAX),
+        createdAtMs: ts,
+        updatedAtMs: ts,
+      };
+    });
+}
+
+export function buildDuplicatedPhotos(
+  sourcePhotos: readonly AppendixPhoto[],
+  newSessionId: string,
+  ownerUid: string,
+  options?: { nowMs?: number }
+): AppendixPhoto[] {
+  const baseTime = options?.nowMs ?? Date.now();
+  const sorted = [...sourcePhotos].sort((a, b) => a.createdAtMs - b.createdAtMs);
+  return sorted
+    .filter((photo) => Boolean(photo.dataUrl))
+    .map((photo, idx) => {
+      const rand = Math.random().toString(36).slice(2, 7);
+      const id = `photo_${baseTime.toString(36)}_${idx}_${rand}`;
+      return {
+        id,
+        sessionId: newSessionId,
+        ownerId: ownerUid,
+        dataUrl: (photo.dataUrl || '').slice(0, BLUEPRINT_LIMITS.PHOTO_DATA_MAX),
+        caption: (photo.caption || '').slice(0, BLUEPRINT_LIMITS.CAPTION_MAX),
+        createdAtMs: baseTime + idx,
+      };
+    });
+}
+
