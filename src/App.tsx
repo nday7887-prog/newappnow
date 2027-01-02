@@ -185,6 +185,41 @@ function getInitialUrlState(): {
   };
 }
 
+function formatCloudSaveErrorToast(
+  err: unknown,
+  lang: AppLanguage,
+  fallback: string
+): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  const isEn = lang === 'en';
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return isEn
+      ? 'Cloud quota exceeded (resets daily at midnight Pacific). Saved locally.'
+      : 'កូតា Cloud ពេញបណ្តោះអាសន្ន (កំណត់ឡើងវិញរៀងរាល់ថ្ងៃម៉ោង 12 យប់ Pacific)។ ទិន្នន័យត្រូវបានរក្សាទុកក្នុងឧបករណ៍។';
+  }
+  if (
+    lower.includes('permission-denied') ||
+    lower.includes('missing or insufficient permissions')
+  ) {
+    return isEn
+      ? 'No permission to save this room to Cloud. Please sign in again with an approved Admin account.'
+      : 'គ្មានសិទ្ធិផ្ញើទិន្នន័យទៅ Cloud ទេ។ សូមពិនិត្យការចូលគណនី Admin ម្តងទៀត!';
+  }
+  if (
+    lower.includes('unavailable') ||
+    lower.includes('offline') ||
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('timed out')
+  ) {
+    return isEn
+      ? 'Network offline or unstable. Changes saved locally — please retry when online.'
+      : 'អ៊ីនធឺណិតដាច់ ឬយឺត។ ទិន្នន័យត្រូវបានរក្សាទុកក្នុងឧបករណ៍ — សូមព្យាយាមម្តងទៀតពេលមានសេវា!';
+  }
+  return fallback;
+}
+
 function AttendanceAppContent() {
   const initial = useMemo(() => getInitialUrlState(), []);
 
@@ -301,6 +336,7 @@ function AttendanceAppContent() {
   const localMetaDebounceRef = useRef<number | null>(null);
   const lastLocalMetaEditAtRef = useRef<number>(0);
   const hasPendingCloudMetaRef = useRef<boolean>(false);
+  const cloudReadySessionIdRef = useRef<string>('');
   const metaWriteSeqRef = useRef<number>(0);
   const metaRef = useRef<SessionMeta>(meta);
   metaRef.current = meta;
@@ -698,6 +734,7 @@ function AttendanceAppContent() {
     let unsubSessionsList: (() => void) | null = null;
 
     setLoadingSession(true);
+    cloudReadySessionIdRef.current = '';
     const localSeed =
       loadLocalMeta(sessionId, user.uid) || createDefaultSessionMeta(sessionId, user.uid);
 
@@ -730,10 +767,40 @@ function AttendanceAppContent() {
 
         const cloudMeta = ensureResult.meta;
         saveLastActiveSessionForUser(user.uid, cloudMeta.id);
-        setMeta(cloudMeta);
-        saveLocalMeta(cloudMeta, user.uid);
+        const curLocal = metaRef.current;
+        const bufferedPatch =
+          curLocal.id === cloudMeta.id && hasPendingCloudMetaRef.current
+            ? { ...pendingMetaPatchRef.current }
+            : null;
+        const hydratedMeta: SessionMeta =
+          bufferedPatch && Object.keys(bufferedPatch).length > 0
+            ? { ...cloudMeta, ...bufferedPatch, updatedAtMs: Math.max(cloudMeta.updatedAtMs, curLocal.updatedAtMs) }
+            : cloudMeta;
+        metaRef.current = hydratedMeta;
+        setMeta(hydratedMeta);
+        saveLocalMeta(hydratedMeta, user.uid);
+        cloudReadySessionIdRef.current = cloudMeta.id;
         setIsCloudConnected(true);
         setLoadingSession(false);
+
+        if (
+          bufferedPatch &&
+          Object.keys(bufferedPatch).length > 0 &&
+          (!cloudMeta.ownerId || cloudMeta.ownerId === 'local' || cloudMeta.ownerId === user.uid)
+        ) {
+          pendingMetaPatchRef.current = {};
+          const seq = ++metaWriteSeqRef.current;
+          void updateCloudSessionMeta(cloudMeta.id, hydratedMeta, bufferedPatch)
+            .catch((err) => {
+              console.error('Failed to flush buffered session metadata:', err);
+              showToast(formatCloudSaveErrorToast(err, languageRef.current, t.toastCloudSaveError), 'error');
+            })
+            .finally(() => {
+              if (metaWriteSeqRef.current === seq) {
+                hasPendingCloudMetaRef.current = false;
+              }
+            });
+        }
 
         unsubSession = subscribeCloudSession(sessionId, user, cloudMeta.ownerId, isAdminUser, {
           onMeta: (m, isLocalEcho) => {
@@ -961,8 +1028,13 @@ function AttendanceAppContent() {
       if (!hasPatchKeys && !commitCloud) return;
 
       const flushCloud = (target: SessionMeta, patchToSend?: Partial<SessionMeta>) => {
-        if (!isCloudConnected || !user) return;
-        if (target.ownerId && target.ownerId !== 'local' && target.ownerId !== user.uid) {
+        if (!user) return;
+        if (!isCloudConnected || cloudReadySessionIdRef.current !== target.id) {
+          // Keep edits buffered until ensureCloudSession finishes creating/loading this session doc
+          hasPendingCloudMetaRef.current = true;
+          return;
+        }
+        if (target.ownerId && target.ownerId !== 'local' && target.ownerId !== 'guest' && target.ownerId !== user.uid) {
           hasPendingCloudMetaRef.current = false;
           pendingMetaPatchRef.current = {};
           return;
@@ -974,7 +1046,7 @@ function AttendanceAppContent() {
         void updateCloudSessionMeta(target.id, target, effectivePatch)
           .catch((err) => {
             console.error('Failed to update session metadata:', err);
-            showToast(t.toastCloudSaveError, 'error');
+            showToast(formatCloudSaveErrorToast(err, languageRef.current, t.toastCloudSaveError), 'error');
           })
           .finally(() => {
             if (metaWriteSeqRef.current === seq) {
@@ -995,7 +1067,7 @@ function AttendanceAppContent() {
         if (!hasPendingCloudMetaRef.current) return;
         const current = metaRef.current;
         saveLocalMeta(current, storageScopeUid);
-        if (!isCloudConnected || !user) {
+        if (!user) {
           setSavedSessions(loadLocalSessionIndex(storageScopeUid));
           hasPendingCloudMetaRef.current = false;
           pendingMetaPatchRef.current = {};
@@ -1028,7 +1100,7 @@ function AttendanceAppContent() {
 
       if (commitCloud) {
         saveLocalMeta(next, storageScopeUid);
-        if (!isCloudConnected || !user) {
+        if (!user) {
           setSavedSessions(loadLocalSessionIndex(storageScopeUid));
           hasPendingCloudMetaRef.current = false;
           pendingMetaPatchRef.current = {};
@@ -1044,7 +1116,7 @@ function AttendanceAppContent() {
           localMetaDebounceRef.current = null;
           const latest = metaRef.current;
           saveLocalMeta(latest, storageScopeUid);
-          if (!isCloudConnected || !user) {
+          if (!user) {
             setSavedSessions(loadLocalSessionIndex(storageScopeUid));
             hasPendingCloudMetaRef.current = false;
             pendingMetaPatchRef.current = {};
@@ -1679,7 +1751,9 @@ function AttendanceAppContent() {
         window.clearTimeout(cloudMetaDebounceRef.current);
         cloudMetaDebounceRef.current = null;
       }
+      pendingMetaPatchRef.current = {};
       hasPendingCloudMetaRef.current = false;
+      cloudReadySessionIdRef.current = '';
       lastLocalMetaEditAtRef.current = 0;
       metaRef.current = localMeta;
       setMeta(localMeta);

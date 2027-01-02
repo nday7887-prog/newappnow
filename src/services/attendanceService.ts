@@ -17,7 +17,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AdminAccessRequest,
   AdminAccount,
@@ -969,12 +969,43 @@ const UPDATABLE_SESSION_KEYS = new Set<keyof SessionMeta>([
   'isDeleted',
 ]);
 
+function getFirestoreErrorCodeAndMessage(error: unknown): { code: string; message: string } {
+  const code = String((error as { code?: unknown } | null)?.code || '').toLowerCase();
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return { code, message };
+}
+
+function isNotFoundFirestoreError(error: unknown): boolean {
+  const { code, message } = getFirestoreErrorCodeAndMessage(error);
+  return code === 'not-found' || message.includes('no document to update') || message.includes('not-found');
+}
+
+function isTransientFirestoreError(error: unknown): boolean {
+  const { code, message } = getFirestoreErrorCodeAndMessage(error);
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'internal' ||
+    message.includes('unavailable') ||
+    message.includes('offline') ||
+    message.includes('network') ||
+    message.includes('failed to fetch') ||
+    message.includes('timed out')
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function updateCloudSessionMeta(
   sessionId: string,
   meta: SessionMeta,
   patch?: Partial<SessionMeta>
 ): Promise<void> {
   const path = `sessions/${sessionId}`;
+  const docRef = doc(db, 'sessions', sessionId);
   const sanitized = sanitizeSessionMetaForSave(meta);
 
   const fullPayload: Record<string, unknown> = {
@@ -1028,9 +1059,46 @@ export async function updateCloudSessionMeta(
   }
   payload.updatedAt = serverTimestamp();
 
+  const tryCreateIfMissingOwner = async (): Promise<boolean> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.emailVerified) return false;
+    const owner = meta.ownerId;
+    if (owner && owner !== 'local' && owner !== 'guest' && owner !== currentUser.uid) {
+      return false;
+    }
+    await setDoc(docRef, {
+      ...fullPayload,
+      ownerId: currentUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  };
+
+  const writeAttempt = async (): Promise<void> => {
+    try {
+      await updateDoc(docRef, payload);
+    } catch (err) {
+      if (isNotFoundFirestoreError(err)) {
+        const created = await tryCreateIfMissingOwner();
+        if (created) return;
+      }
+      throw err;
+    }
+  };
+
   try {
-    await updateDoc(doc(db, 'sessions', sessionId), payload);
+    await writeAttempt();
   } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      await sleepMs(1000);
+      try {
+        await writeAttempt();
+        return;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -1046,6 +1114,7 @@ export async function setCloudSessionDeleted(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isNotFoundFirestoreError(error)) return;
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

@@ -168,13 +168,14 @@ export function OrganizerAndReportSection({
   // Auto-issue next report reference number once per session when Auto mode is turned ON and ref is blank
   useEffect(() => {
     if (!numConfig.autoEnabled) return;
+    if (!meta.ownerId || meta.ownerId === 'local' || meta.ownerId === 'guest') return;
     if (hasConcreteReportReference(meta.reportReference)) return;
     if (autoIssuedSessionRef.current === meta.id) return;
     autoIssuedSessionRef.current = meta.id;
     const { referenceText, nextConfig } = issueNextReportNumber(storageScopeUid, numConfig);
     setNumConfig(nextConfig);
     onMetaChange({ reportReference: referenceText }, true);
-  }, [meta.id, meta.reportReference, numConfig, storageScopeUid, onMetaChange]);
+  }, [meta.id, meta.ownerId, meta.reportReference, numConfig, storageScopeUid, onMetaChange]);
 
   const handleSaveSigPreset = (slot: SavedSignatureSlot) => {
     const isApprover = slot === 'approver';
