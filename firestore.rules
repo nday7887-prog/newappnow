@@ -41,20 +41,24 @@ service cloud.firestore {
       );
     }
 
+    function isValidMaxString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
     function isOptionalString(data, field, maxLen) {
-      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+      return !(field in data) || isValidMaxString(data[field], maxLen);
     }
 
     function isOptionalBool(data, field) {
       return !(field in data) || data[field] is bool;
     }
 
+    function isValidEpochMsValue(val) {
+      return val is number && val >= 0 && val <= 4102444800000;
+    }
+
     function isOptionalEpochMs(data, field) {
-      return !(field in data) || (
-        data[field] is number
-        && data[field] >= 0
-        && data[field] <= 4102444800000
-      );
+      return !(field in data) || isValidEpochMsValue(data[field]);
     }
 
     function isWithinCheckInSchedule(sessionData) {
@@ -153,6 +157,57 @@ service cloud.firestore {
         && isOptionalBool(data, 'isDeleted')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidSessionUpdate(data, existingData) {
+      let changed = data.diff(existingData).affectedKeys();
+      return changed.hasOnly([
+          'title', 'reportTitle', 'reportEnglishJson', 'date', 'organizerName', 'organizerRole',
+          'organizerSignature', 'meetingReport',
+          'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
+          'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
+          'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
+          'reportConclusion', 'reportLunarDate', 'reportSolarDate',
+          'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
+          'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList',
+          'checkInOpenAtMs', 'checkInCloseAtMs', 'viewListOpenAtMs', 'viewListCloseAtMs',
+          'isDeleted', 'updatedAt'
+        ])
+        && data.keys().hasAll(['ownerId', 'title', 'date', 'isPublicCheckIn', 'createdAt', 'updatedAt'])
+        && (!('title' in changed) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 200))
+        && (!('reportTitle' in changed) || isOptionalString(data, 'reportTitle', 200))
+        && (!('reportEnglishJson' in changed) || isOptionalString(data, 'reportEnglishJson', 25000))
+        && (!('date' in changed) || (data.date is string && data.date.size() <= 120))
+        && (!('organizerName' in changed) || isOptionalString(data, 'organizerName', 120))
+        && (!('organizerRole' in changed) || isOptionalString(data, 'organizerRole', 120))
+        && (!('organizerSignature' in changed) || isOptionalString(data, 'organizerSignature', 150000))
+        && (!('meetingReport' in changed) || isOptionalString(data, 'meetingReport', 5000))
+        && (!('institutionHeader' in changed) || isOptionalString(data, 'institutionHeader', 500))
+        && (!('reportLocation' in changed) || isOptionalString(data, 'reportLocation', 300))
+        && (!('reportReference' in changed) || isOptionalString(data, 'reportReference', 300))
+        && (!('reportIntro' in changed) || isOptionalString(data, 'reportIntro', 2000))
+        && (!('reportObjectives' in changed) || isOptionalString(data, 'reportObjectives', 2000))
+        && (!('reportProcess' in changed) || isOptionalString(data, 'reportProcess', 4000))
+        && (!('reportStrengths' in changed) || isOptionalString(data, 'reportStrengths', 2000))
+        && (!('reportImprovements' in changed) || isOptionalString(data, 'reportImprovements', 2000))
+        && (!('reportChallenges' in changed) || isOptionalString(data, 'reportChallenges', 2000))
+        && (!('reportSolutions' in changed) || isOptionalString(data, 'reportSolutions', 2000))
+        && (!('reportSuggestions' in changed) || isOptionalString(data, 'reportSuggestions', 2000))
+        && (!('reportNextSteps' in changed) || isOptionalString(data, 'reportNextSteps', 2000))
+        && (!('reportConclusion' in changed) || isOptionalString(data, 'reportConclusion', 2000))
+        && (!('reportLunarDate' in changed) || isOptionalString(data, 'reportLunarDate', 200))
+        && (!('reportSolarDate' in changed) || isOptionalString(data, 'reportSolarDate', 200))
+        && (!('reportApprovalTitle' in changed) || isOptionalString(data, 'reportApprovalTitle', 200))
+        && (!('reportApprovalName' in changed) || isOptionalString(data, 'reportApprovalName', 120))
+        && (!('reportApprovalSignature' in changed) || isOptionalString(data, 'reportApprovalSignature', 150000))
+        && (!('reportReporterLabel' in changed) || isOptionalString(data, 'reportReporterLabel', 200))
+        && (!('isPublicCheckIn' in changed) || data.isPublicCheckIn is bool)
+        && (!('allowParticipantViewList' in changed) || isOptionalBool(data, 'allowParticipantViewList'))
+        && (!('checkInOpenAtMs' in changed) || isOptionalEpochMs(data, 'checkInOpenAtMs'))
+        && (!('checkInCloseAtMs' in changed) || isOptionalEpochMs(data, 'checkInCloseAtMs'))
+        && (!('viewListOpenAtMs' in changed) || isOptionalEpochMs(data, 'viewListOpenAtMs'))
+        && (!('viewListCloseAtMs' in changed) || isOptionalEpochMs(data, 'viewListCloseAtMs'))
+        && (!('isDeleted' in changed) || isOptionalBool(data, 'isDeleted'));
     }
 
     function isValidEntry(data, sessionId) {
@@ -314,19 +369,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'reportTitle', 'reportEnglishJson', 'date', 'organizerName', 'organizerRole',
-          'organizerSignature', 'meetingReport',
-          'institutionHeader', 'reportLocation', 'reportReference', 'reportIntro',
-          'reportObjectives', 'reportProcess', 'reportStrengths', 'reportImprovements',
-          'reportChallenges', 'reportSolutions', 'reportSuggestions', 'reportNextSteps',
-          'reportConclusion', 'reportLunarDate', 'reportSolarDate',
-          'reportApprovalTitle', 'reportApprovalName', 'reportApprovalSignature',
-          'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList',
-          'checkInOpenAtMs', 'checkInCloseAtMs', 'viewListOpenAtMs', 'viewListCloseAtMs',
-          'isDeleted', 'updatedAt'
-        ])
-        && isValidSession(incoming());
+        && isValidSessionUpdate(incoming(), existing());
 
       allow delete: if isValidId(sessionId) && isApprovedAdmin() && existing().ownerId == request.auth.uid;
 

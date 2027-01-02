@@ -108,7 +108,7 @@ test('UPDATABLE_SESSION_KEYS, firestore.rules, and firebase-blueprint.json stay 
   assert.ok(updatableMatch, 'Expected UPDATABLE_SESSION_KEYS in attendanceService.ts');
   const updatableKeys = [...updatableMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 
-  const updateBlocks = rulesContent.match(/affectedKeys\(\)\.hasOnly\(\[([\s\S]*?)\]\)/g) || [];
+  const updateBlocks = rulesContent.match(/(?:affectedKeys\(\)|changed)\.hasOnly\(\[([\s\S]*?)\]\)/g) || [];
   const sessionUpdateBlock = updateBlocks.find((b) => b.includes('reportEnglishJson'));
   assert.ok(sessionUpdateBlock, 'Expected sessions affectedKeys allowlist in firestore.rules');
   const allowUpdateKeys = [...sessionUpdateBlock.matchAll(/'([^']+)'/g)].map((m) => m[1]);
@@ -132,5 +132,6 @@ test('UPDATABLE_SESSION_KEYS, firestore.rules, and firebase-blueprint.json stay 
     'isValidSession keys must match firebase-blueprint.json AttendanceSession properties'
   );
   assert.match(rulesContent, /allow update:\s*if\s+resource\s*!=\s*null/);
-  assert.match(rulesContent, /data\[field\]\s+is\s+number/);
+  assert.match(rulesContent, /val\s+is\s+number/);
+  assert.match(rulesContent, /isValidSessionUpdate\(incoming\(\),\s*existing\(\)\)/);
 });
