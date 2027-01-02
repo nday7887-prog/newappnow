@@ -16,10 +16,16 @@ import type {
   RoleSortConfig,
   SessionMeta,
 } from '../types/attendance';
+import type {
+  ReportTemplateSchema,
+  SessionReportTemplatesState,
+} from '../types/reportTemplates';
+import { BUILT_IN_REPORT_TEMPLATE_OPTIONS } from '../utils/reportTemplates';
 import {
   buildFacebookCaptions,
   buildSocialImageFileName,
   renderSocialGraphicCanvas,
+  resolveSocialTemplateLabel,
   type SocialCaptionStyle,
   type SocialGraphicAspect,
 } from '../utils/socialPostKit';
@@ -32,6 +38,8 @@ interface SocialPostModalProps {
   language: AppLanguage;
   shareUrl: string;
   roleSortConfig?: RoleSortConfig;
+  templateState?: SessionReportTemplatesState;
+  customReportTemplates?: readonly ReportTemplateSchema[];
   onClose: () => void;
   onNotify: (message: string, type: 'success' | 'error' | 'info') => void;
 }
@@ -64,6 +72,8 @@ export function SocialPostModal({
   language,
   shareUrl,
   roleSortConfig,
+  templateState,
+  customReportTemplates,
   onClose,
   onNotify,
 }: SocialPostModalProps) {
@@ -71,6 +81,9 @@ export function SocialPostModal({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const [captionStyle, setCaptionStyle] = useState<SocialCaptionStyle>('official');
+  const [captionTemplateId, setCaptionTemplateId] = useState<string>(
+    templateState?.activeTemplateId || 'standard_workshop'
+  );
   const [captionDraft, setCaptionDraft] = useState('');
   const [copied, setCopied] = useState(false);
   const [aspect, setAspect] = useState<SocialGraphicAspect>('landscape');
@@ -78,6 +91,11 @@ export function SocialPostModal({
     photos[0]?.id || 'none'
   );
   const [sharingNative, setSharingNative] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setCaptionTemplateId(templateState?.activeTemplateId || 'standard_workshop');
+  }, [open, templateState?.activeTemplateId]);
 
   const captionSet = useMemo(
     () =>
@@ -87,8 +105,11 @@ export function SocialPostModal({
         language,
         shareUrl,
         roleSortConfig,
+        templateState,
+        customTemplates: customReportTemplates,
+        templateIdOverride: captionTemplateId,
       }),
-    [meta, entries, language, shareUrl, roleSortConfig]
+    [meta, entries, language, shareUrl, roleSortConfig, templateState, customReportTemplates, captionTemplateId]
   );
 
   useEffect(() => {
@@ -131,6 +152,9 @@ export function SocialPostModal({
           coverPhoto,
           aspect,
           language,
+          templateState,
+          customTemplates: customReportTemplates,
+          templateIdOverride: captionTemplateId,
         });
       } catch (err) {
         console.error('Social card render error:', err);
@@ -140,7 +164,7 @@ export function SocialPostModal({
     return () => {
       active = false;
     };
-  }, [open, meta, entries, coverPhoto, aspect, language]);
+  }, [open, meta, entries, coverPhoto, aspect, language, templateState, customReportTemplates, captionTemplateId]);
 
   if (!open) return null;
 
@@ -317,6 +341,33 @@ export function SocialPostModal({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5">
+              <label
+                htmlFor="social-template-select"
+                className="text-xs font-medium text-slate-600 shrink-0"
+              >
+                {isEn ? 'Report template:' : 'ប្រភេទទម្រង់របាយការណ៍៖'}
+              </label>
+              <select
+                id="social-template-select"
+                data-testid="social-template-select"
+                value={captionTemplateId}
+                onChange={(e) => setCaptionTemplateId(e.target.value)}
+                className="w-full sm:flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:bg-white"
+              >
+                {BUILT_IN_REPORT_TEMPLATE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {isEn ? opt.nameEn : opt.nameKm}
+                  </option>
+                ))}
+                {(customReportTemplates || []).map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {resolveSocialTemplateLabel(tpl.id, customReportTemplates, language)}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <textarea

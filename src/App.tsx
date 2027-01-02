@@ -3447,6 +3447,8 @@ function AttendanceAppContent() {
         language={language}
         shareUrl={shareUrl}
         roleSortConfig={roleSortConfig}
+        templateState={isInspectingSubAdmin ? undefined : templateState}
+        customReportTemplates={customReportTemplates}
         onClose={() => setSocialPostOpen(false)}
         onNotify={showToast}
       />

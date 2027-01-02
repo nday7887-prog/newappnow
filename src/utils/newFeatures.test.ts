@@ -7,8 +7,9 @@ import {
   hasConcreteReportReference,
   issueNextReportNumber,
 } from './reportNumbering';
-import { buildFacebookCaptions, buildSocialImageFileName } from './socialPostKit';
-import { formatCompositionSummaryText } from './reportTemplates';
+import { buildFacebookCaptions, buildSocialImageFileName, resolveSocialTemplateLabel } from './socialPostKit';
+import { createDefaultSessionReportTemplatesState, formatCompositionSummaryText } from './reportTemplates';
+import type { ReportTemplateSchema } from '../types/reportTemplates';
 import {
   buildDuplicatedEntries,
   buildDuplicatedPhotos,
@@ -146,6 +147,183 @@ test('buildFacebookCaptions generates official, short, and invite captions with 
   const fname = buildSocialImageFileName('សិក្ខាសាលា 2027', 'cover_landscape');
   assert.ok(fname.startsWith('FB_Cover_1200x630_'));
   assert.ok(fname.endsWith('.png'));
+});
+
+test('buildFacebookCaptions adapts content per report template and strips placeholder bullets', () => {
+  const meta = makeMeta();
+  const baseState = createDefaultSessionReportTemplatesState(meta);
+
+  // 1. Meeting minutes — placeholder bullets like "១- \n២- \n៣- " must be stripped
+  const minutesState = {
+    ...baseState,
+    activeTemplateId: 'meeting_minutes',
+    meetingMinutes: {
+      ...baseState.meetingMinutes,
+      topic: 'ប្រជុំបូកសរុបប្រចាំខែមករា',
+      presidedBy: 'ឯកឧត្តម លី វិសាល',
+      agenda: '១- \n២- \n៣- ',
+      discussion: 'ពិភាក្សាផែនការបង្រៀន',
+      decisions: 'អនុម័តផែនការត្រីមាសទី១',
+    },
+  };
+  const mmCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    shareUrl: 'https://example.com/?s=room_mm',
+    templateState: minutesState,
+  });
+  assert.ok(mmCaptions.official.includes('កំណត់ហេតុអង្គប្រជុំ៖ ប្រជុំបូកសរុបប្រចាំខែមករា'));
+  assert.ok(mmCaptions.official.includes('ឯកឧត្តម លី វិសាល'));
+  assert.ok(mmCaptions.official.includes('អនុម័តផែនការត្រីមាសទី១'));
+  assert.ok(!mmCaptions.official.includes('របៀបវារៈ'));
+  assert.ok(mmCaptions.official.includes('#កំណត់ហេតុ'));
+
+  // 2. Mission report
+  const missionState = {
+    ...baseState,
+    activeTemplateId: 'mission_report',
+    missionReport: {
+      ...baseState.missionReport,
+      topic: 'ចុះត្រួតពិនិត្យសាលាគោលដៅ',
+      delegationLeader: 'លោក សុខ ចាន់',
+      location: 'ខេត្តសៀមរាប',
+      duration: '៣ ថ្ងៃ',
+      outcomes: 'បានចុះជួបគ្រូបង្រៀន ២០ នាក់',
+    },
+  };
+  const mrCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    templateState: missionState,
+  });
+  assert.ok(mrCaptions.official.includes('របាយការណ៍បេសកកម្ម៖ ចុះត្រួតពិនិត្យសាលាគោលដៅ'));
+  assert.ok(mrCaptions.official.includes('ខេត្តសៀមរាប'));
+  assert.ok(mrCaptions.official.includes('បានចុះជួបគ្រូបង្រៀន ២០ នាក់'));
+  assert.ok(mrCaptions.official.includes('#របាយការណ៍បេសកកម្ម'));
+
+  // 3. Invitation letter
+  const inviteState = {
+    ...baseState,
+    activeTemplateId: 'invitation_letter',
+    invitationLetter: {
+      ...baseState.invitationLetter,
+      purpose: 'សិក្ខាសាលាផ្សព្វផ្សាយគោលនយោបាយ',
+      inviterTitle: 'នាយកដ្ឋានបឋមសិក្សា',
+      dateTime: 'ថ្ងៃទី១០ ខែមករា ឆ្នាំ២០២៧ ម៉ោង ៨:០០ ព្រឹក',
+      venueAddress: 'សាលប្រជុំក្រសួង',
+    },
+  };
+  const invCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    shareUrl: 'https://example.com/?s=inv',
+    templateState: inviteState,
+  });
+  assert.ok(invCaptions.official.includes('លិខិតអញ្ជើញ៖ សិក្ខាសាលាផ្សព្វផ្សាយគោលនយោបាយ'));
+  assert.ok(invCaptions.official.includes('នាយកដ្ឋានបឋមសិក្សា'));
+  assert.ok(invCaptions.official.includes('https://example.com/?s=inv'));
+  assert.ok(invCaptions.official.includes('#លិខិតអញ្ជើញ'));
+
+  // 4. Individual report
+  const indState = {
+    ...baseState,
+    activeTemplateId: 'individual_report',
+    individualReport: {
+      ...baseState.individualReport,
+      periodMonth: 'មករា',
+      periodYear: '២០២៧',
+      staffName: 'កញ្ញា ចាន់ ស្រីពៅ',
+      staffRole: 'មន្ត្រីជំនាញ',
+      rows: {
+        implemented: [{ id: 'r1', date: '០២/០១/២០២៧', activity: 'រៀបចំឯកសារបណ្តុះបណ្តាល', result: 'សម្រេច ១០០%' }],
+        nextActions: [{ id: 'r2', date: '០៥/០១/២០២៧', activity: 'បន្តចុះតាមដាន', result: '' }],
+        suggestions: [],
+      },
+    },
+  };
+  const indCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    templateState: indState,
+  });
+  assert.ok(indCaptions.official.includes('របាយការណ៍ផ្ទាល់ខ្លួន មករា ២០២៧'));
+  assert.ok(indCaptions.official.includes('កញ្ញា ចាន់ ស្រីពៅ'));
+  assert.ok(indCaptions.official.includes('រៀបចំឯកសារបណ្តុះបណ្តាល — សម្រេច ១០០%'));
+
+  // 5. Periodic summary — default blank specialized bullets ("១- \n២- \n៣- ") stripped
+  const psState = {
+    ...baseState,
+    activeTemplateId: 'periodic_summary',
+    periodicSummary: {
+      ...baseState.periodicSummary,
+      periodLabel: 'ត្រីមាសទី១',
+      yearLabel: '២០២៧',
+      specializedActivities: '១- \n២- \n៣- ',
+      generalActivities: 'បើកវគ្គបណ្តុះបណ្តាលចំនួន ៣ វគ្គ',
+      actionPlan: 'ពង្រីកទៅ ៥ ស្រុកបន្ថែម',
+    },
+  };
+  const psCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    templateState: psState,
+  });
+  assert.ok(psCaptions.official.includes('របាយការណ៍បូកសរុបការងារ ត្រីមាសទី១ ២០២៧'));
+  assert.ok(!psCaptions.official.includes('I. ការងារជំនាញ'));
+  assert.ok(psCaptions.official.includes('បើកវគ្គបណ្តុះបណ្តាលចំនួន ៣ វគ្គ'));
+  assert.ok(psCaptions.official.includes('ពង្រីកទៅ ៥ ស្រុកបន្ថែម'));
+
+  // 6. Custom report template + override selector
+  const customSchema: ReportTemplateSchema = {
+    id: 'custom_tpl_1',
+    name: 'របាយការណ៍ត្រួតពិនិត្យ',
+    description: 'ទម្រង់ត្រួតពិនិត្យសាលារៀន',
+    isBuiltIn: false,
+    docTitle: 'របាយការណ៍ត្រួតពិនិត្យសាលារៀន',
+    subtitlePrefix: '',
+    showNationHeader: true,
+    showInstitutionHeader: true,
+    includeComposition: true,
+    includePhotos: false,
+    showLeftSignature: true,
+    leftSigHeader: '',
+    leftSigTitle: '',
+    leftSigFooter: '',
+    rightSigTitle: '',
+    rightSigFooter: '',
+    fields: [
+      { id: 'f_finding', label: 'លទ្ធផលសង្កេត', type: 'textarea' },
+      { id: 'f_table', label: 'តារាងសាលា', type: 'table', tableColumns: ['សាលា', 'ពិន្ទុ'] },
+    ],
+    updatedAtMs: 1,
+  };
+  const customState = {
+    ...baseState,
+    customDataByTemplateId: {
+      custom_tpl_1: {
+        f_finding: 'ថ្នាក់រៀនមានសណ្តាប់ធ្នាប់ល្អ',
+        f_table: [{ សាលា: 'សាលាបឋមសិក្សា ក', ពិន្ទុ: '៩៥' }],
+      },
+    },
+  };
+  const customCaptions = buildFacebookCaptions({
+    meta,
+    entries: sampleEntries,
+    language: 'km',
+    templateState: customState,
+    customTemplates: [customSchema],
+    templateIdOverride: 'custom_tpl_1',
+  });
+  assert.ok(customCaptions.official.includes('របាយការណ៍ត្រួតពិនិត្យសាលារៀន'));
+  assert.ok(customCaptions.official.includes('លទ្ធផលសង្កេត'));
+  assert.ok(customCaptions.official.includes('ថ្នាក់រៀនមានសណ្តាប់ធ្នាប់ល្អ'));
+  assert.ok(customCaptions.official.includes('សាលាបឋមសិក្សា ក — ៩៥'));
+  assert.equal(resolveSocialTemplateLabel('custom_tpl_1', [customSchema], 'km'), 'របាយការណ៍ត្រួតពិនិត្យ');
 });
 
 test('multi-person savedSignatures store separates approver/reporter lists and supports edit/delete', () => {
