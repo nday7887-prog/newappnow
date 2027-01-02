@@ -16,7 +16,7 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId
@@ -76,6 +76,10 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
+
   const probe = async () => {
     await getDocFromServer(doc(db, 'test', 'connection'));
   };
@@ -88,22 +92,27 @@ export async function testConnection(): Promise<boolean> {
     const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     const isTransientOffline =
       code === 'unavailable' ||
+      code === 'deadline-exceeded' ||
       msg.includes('the client is offline') ||
       msg.includes('could not reach cloud firestore');
 
     if (isTransientOffline) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
         await probe();
         return true;
       } catch (retryError) {
+        const retryCode = (retryError as { code?: string } | null)?.code;
         const retryMsg =
           retryError instanceof Error ? retryError.message.toLowerCase() : String(retryError).toLowerCase();
-        if (retryMsg.includes('the client is offline')) {
+        if (retryMsg.includes('the client is offline') && retryCode !== 'unavailable') {
           console.error('Please check your Firebase configuration (client is offline).');
           return false;
         }
-        return (retryError as { code?: string } | null)?.code !== 'unavailable';
+        return retryCode !== 'unavailable' && retryCode !== 'deadline-exceeded';
       }
     }
     // Any server response (including permission-denied on test/connection) confirms connectivity
