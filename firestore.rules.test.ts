@@ -113,3 +113,29 @@ test('Rules validate optional schedule timestamps and enforce guest check-in tim
   assert.match(rulesContent, /request\.time\.toMillis\(\)\s*<=\s*sessionData\.checkInCloseAtMs/);
 });
 
+test('Rules enforce owner-isolated multi-person savedSignatures library synced with blueprint', () => {
+  const sigProps = blueprint.entities.SavedSignature.properties;
+  assert.equal(sigProps.name.maxLength, 120);
+  assert.equal(sigProps.role.maxLength, 120);
+  assert.equal(sigProps.signature.maxLength, 150000);
+  assert.deepEqual(sigProps.slot.enum, ['approver', 'reporter']);
+
+  const savedSigMatch = rulesContent.match(
+    /match \/savedSignatures\/\{signatureId\}\s*\{[\s\S]*?\n    \}/
+  );
+  assert.ok(savedSigMatch, 'Expected savedSignatures match block');
+  const block = savedSigMatch[0];
+  assert.match(block, /isApprovedAdmin\(\)/);
+  assert.match(block, /existing\(\)\.ownerId\s*==\s*request\.auth\.uid/);
+  assert.match(block, /incoming\(\)\.slot\s*==\s*existing\(\)\.slot/);
+  assert.match(block, /incoming\(\)\.ownerId\s*==\s*existing\(\)\.ownerId/);
+  assert.match(block, /incoming\(\)\.createdAt\s*==\s*existing\(\)\.createdAt/);
+  assert.match(block, /incoming\(\)\.updatedAt\s*==\s*request\.time/);
+  assert.match(block, /isValidSavedSignature\(incoming\(\)\)/);
+  assert.match(block, /isValidSavedSignatureUpdate\(incoming\(\),\s*existing\(\)\)/);
+  assert.doesNotMatch(block, /isSuperAdmin\s*\(/);
+  const listMatch = block.match(/allow list:[\s\S]*?;/);
+  assert.ok(listMatch, 'Expected allow list in savedSignatures');
+  assert.doesNotMatch(listMatch[0], /\b(get|exists)\s*\(/);
+});
+

@@ -493,6 +493,50 @@
         }
       },
       "required": ["uid", "email", "approved", "approvedBy", "createdAt", "updatedAt"]
+    },
+    "SavedSignature": {
+      "title": "SavedSignature",
+      "description": "A reusable organizer or meeting chair digital signature saved in an admin's Cloud library across rooms and devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who owns this saved signature.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slot": {
+          "type": "string",
+          "description": "Role library slot this signature belongs to.",
+          "enum": ["approver", "reporter"]
+        },
+        "name": {
+          "type": "string",
+          "description": "Signer full name displayed below the signature in official reports.",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Signer role or title.",
+          "maxLength": 120
+        },
+        "signature": {
+          "type": "string",
+          "description": "Base64 PNG data URL of the digital signature.",
+          "minLength": 1,
+          "maxLength": 150000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "slot", "name", "role", "signature", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -503,6 +547,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminAccount" },
       "description": "Approved admin accounts."
+    },
+    "/savedSignatures/{signatureId}": {
+      "schema": { "$ref": "#/entities/SavedSignature" },
+      "description": "Owner-isolated multi-person signature libraries reusable across rooms and devices."
     },
     "/sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AttendanceSession" },

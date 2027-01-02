@@ -3050,6 +3050,7 @@ function AttendanceAppContent() {
               language={language}
               roleSortConfig={roleSortConfig}
               storageScopeUid={storageScopeUid}
+              isCloudConnected={isCloudConnected}
               templateState={templateState}
               customTemplates={customReportTemplates}
               onTemplateStateChange={handleTemplateStateChange}

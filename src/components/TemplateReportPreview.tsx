@@ -103,34 +103,46 @@ export function TemplateReportPreview({
       <div className="text-center space-y-1">
         <p className="font-bold">{opts.leftHeader || 'បានឃើញ និង ឯកភាព'}</p>
         <p className="font-bold">{opts.leftTitle}</p>
-        {meta.reportApprovalSignature ? (
-          <img
-            src={meta.reportApprovalSignature}
-            alt="Approver Signature"
-            className="h-14 mx-auto object-contain"
-          />
-        ) : (
-          <div className="h-14" />
-        )}
-        <p className="font-bold">
-          {meta.reportApprovalName || opts.leftFooter || 'ហត្ថលេខា និងឈ្មោះ'}
-        </p>
+        <div className="mx-auto w-full max-w-[220px] pt-1">
+          <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+            {meta.reportApprovalSignature ? (
+              <img
+                src={meta.reportApprovalSignature}
+                alt="Approver Signature"
+                className="max-h-14 w-auto max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <p
+            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+              isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
+            }`}
+          >
+            {meta.reportApprovalName || opts.leftFooter || 'ហត្ថលេខា និងឈ្មោះ'}
+          </p>
+        </div>
       </div>
       <div className="text-center space-y-1">
         <p>{dot(opts.datePlace, '......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
         <p className="font-bold">{opts.rightTitle}</p>
-        {meta.organizerSignature ? (
-          <img
-            src={meta.organizerSignature}
-            alt="Reporter Signature"
-            className="h-14 mx-auto object-contain"
-          />
-        ) : (
-          <div className="h-14" />
-        )}
-        <p className="font-bold">
-          {meta.organizerName || opts.rightFooter || 'ហត្ថលេខា និងឈ្មោះ'}
-        </p>
+        <div className="mx-auto w-full max-w-[220px] pt-1">
+          <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+            {meta.organizerSignature ? (
+              <img
+                src={meta.organizerSignature}
+                alt="Reporter Signature"
+                className="max-h-14 w-auto max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <p
+            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+              isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
+            }`}
+          >
+            {meta.organizerName || opts.rightFooter || 'ហត្ថលេខា និងឈ្មោះ'}
+          </p>
+        </div>
       </div>
     </div>
   );
@@ -143,16 +155,24 @@ export function TemplateReportPreview({
       <div />
       <div className="text-center space-y-1">
         <p>{dot(datePlace, 'ធ្វើនៅ ......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
-        {meta.organizerSignature ? (
-          <img
-            src={meta.organizerSignature}
-            alt="Signature"
-            className="h-14 mx-auto object-contain"
-          />
-        ) : (
-          <div className="h-14" />
-        )}
-        <p className="font-bold">{meta.organizerName || footer}</p>
+        <div className="mx-auto w-full max-w-[220px] pt-1">
+          <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+            {meta.organizerSignature ? (
+              <img
+                src={meta.organizerSignature}
+                alt="Signature"
+                className="max-h-14 w-auto max-w-full object-contain"
+              />
+            ) : null}
+          </div>
+          <p
+            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+              isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
+            }`}
+          >
+            {meta.organizerName || footer}
+          </p>
+        </div>
       </div>
     </div>
   );

@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookmarkCheck,
   Calendar,
   Camera,
   Copy,
@@ -15,7 +14,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Save,
   Settings2,
   Sparkles,
   Stamp,
@@ -64,14 +62,28 @@ import {
 } from '../utils/reportTemplates';
 import { countTranslatedFields } from '../utils/reportTranslation';
 import {
-  clearSignaturePreset,
-  loadSavedSignatures,
-  saveSignaturePreset,
+  createCloudSavedSignature,
+  deleteCloudSavedSignature,
+  listCloudSavedSignatures,
+  updateCloudSavedSignature,
+} from '../services/savedSignaturesService';
+import {
+  addSavedSignatureToStore,
+  findSignatureDuplicate,
+  getPendingLegacySignaturesForMigration,
+  loadSavedSignaturesCache,
+  markLegacySignaturesMigrated,
+  removeSavedSignatureFromStore,
+  saveLocalSavedSignatureEntry,
+  saveSavedSignaturesCache,
+  updateSavedSignatureInStore,
+  type SavedSignatureItem,
   type SavedSignatureSlot,
   type SavedSignaturesStore,
 } from '../utils/savedSignatures';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { ReportTranslationModal } from './ReportTranslationModal';
+import { SavedSignatureLibrary } from './SavedSignatureLibrary';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { SmoothInput, SmoothTextarea } from './SmoothField';
 import { TemplateReportFormEditor } from './TemplateReportFormEditor';
@@ -83,6 +95,7 @@ interface OrganizerAndReportSectionProps {
   language: AppLanguage;
   roleSortConfig?: RoleSortConfig;
   storageScopeUid?: string | null;
+  isCloudConnected?: boolean;
   templateState?: SessionReportTemplatesState;
   customTemplates?: readonly ReportTemplateSchema[];
   onTemplateStateChange?: (next: SessionReportTemplatesState) => void;
@@ -106,6 +119,7 @@ export function OrganizerAndReportSection({
   language,
   roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
   storageScopeUid = 'guest',
+  isCloudConnected = false,
   templateState,
   customTemplates = [],
   onTemplateStateChange,
@@ -124,18 +138,56 @@ export function OrganizerAndReportSection({
   const [translationModalOpen, setTranslationModalOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [savedSigs, setSavedSigs] = useState<SavedSignaturesStore>(() =>
-    loadSavedSignatures(storageScopeUid)
+    loadSavedSignaturesCache(storageScopeUid)
   );
+  const [sigsLoading, setSigsLoading] = useState(false);
+  const [savingSlot, setSavingSlot] = useState<SavedSignatureSlot | null>(null);
   const [numConfig, setNumConfig] = useState<ReportNumberingConfig>(() =>
     loadReportNumberingConfig(storageScopeUid)
   );
   const [numSettingsOpen, setNumSettingsOpen] = useState(false);
   const autoIssuedSessionRef = useRef<string>('');
+  const isCloudSigMode = Boolean(
+    isCloudConnected && storageScopeUid && storageScopeUid !== 'guest'
+  );
+
+  const syncCloudSignatures = useCallback(
+    async (scopeUid: string) => {
+      setSigsLoading(true);
+      try {
+        let store = await listCloudSavedSignatures(scopeUid);
+        const pendingLegacy = getPendingLegacySignaturesForMigration(scopeUid);
+        if (pendingLegacy.length > 0) {
+          for (const legacy of pendingLegacy) {
+            if (!findSignatureDuplicate(store[legacy.slot], legacy)) {
+              const created = await createCloudSavedSignature(scopeUid, legacy.slot, {
+                name: legacy.name,
+                role: legacy.role,
+                signature: legacy.signature,
+              });
+              store = addSavedSignatureToStore(store, created);
+            }
+          }
+          markLegacySignaturesMigrated(scopeUid);
+        }
+        saveSavedSignaturesCache(scopeUid, store);
+        setSavedSigs(store);
+      } catch {
+        // Keep locally cached entries visible if offline or rules pending
+      } finally {
+        setSigsLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    setSavedSigs(loadSavedSignatures(storageScopeUid));
+    setSavedSigs(loadSavedSignaturesCache(storageScopeUid));
     setNumConfig(loadReportNumberingConfig(storageScopeUid));
-  }, [storageScopeUid]);
+    if (isCloudSigMode && storageScopeUid) {
+      void syncCloudSignatures(storageScopeUid);
+    }
+  }, [storageScopeUid, isCloudSigMode, syncCloudSignatures]);
 
   const t = UI_COPY[language];
   const isEn = language === 'en';
@@ -177,60 +229,154 @@ export function OrganizerAndReportSection({
     onMetaChange({ reportReference: referenceText }, true);
   }, [meta.id, meta.ownerId, meta.reportReference, numConfig, storageScopeUid, onMetaChange]);
 
-  const handleSaveSigPreset = (slot: SavedSignatureSlot) => {
+  const handleSaveSigPreset = async (
+    slot: SavedSignatureSlot,
+    labelName: string,
+    labelRole: string
+  ) => {
     const isApprover = slot === 'approver';
     const sig = isApprover ? meta.reportApprovalSignature : meta.organizerSignature;
     if (!sig) {
       onNotify(
-        isEn ? 'Please draw or upload a signature first.' : 'សូមគូស ឬបញ្ចូលរូបភាពហត្ថលេខាជាមុនសិន។',
+        isEn
+          ? 'Please draw or upload a signature first.'
+          : 'សូមគូស ឬបញ្ចូលរូបភាពហត្ថលេខាជាមុនសិន។',
         'info'
       );
       return;
     }
-    const next = saveSignaturePreset(storageScopeUid, slot, {
-      name: isApprover ? meta.reportApprovalName : meta.organizerName,
-      role: isApprover ? meta.reportApprovalTitle : meta.organizerRole,
+    const cleanName = labelName.trim();
+    const cleanRole = labelRole.trim();
+    const existingDup = findSignatureDuplicate(savedSigs[slot], {
+      name: cleanName,
+      role: cleanRole,
       signature: sig,
     });
-    setSavedSigs(next);
-    onNotify(
-      isEn
-        ? isApprover
-          ? 'Head of Organization signature saved!'
-          : 'Report Maker signature saved!'
-        : isApprover
-          ? 'បានរក្សាទុកហត្ថលេខាប្រធានអង្គភាពរួចរាល់!'
-          : 'បានរក្សាទុកហត្ថលេខាអ្នកធ្វើរបាយការណ៍រួចរាល់!',
-      'success'
-    );
+    if (existingDup) {
+      onNotify(
+        isEn
+          ? 'This signature is already in your saved library.'
+          : 'ហត្ថលេខា និងឈ្មោះនេះមានរួចហើយនៅក្នុងបញ្ជី។',
+        'info'
+      );
+      return;
+    }
+
+    setSavingSlot(slot);
+    try {
+      if (isCloudSigMode && storageScopeUid) {
+        const created = await createCloudSavedSignature(storageScopeUid, slot, {
+          name: cleanName,
+          role: cleanRole,
+          signature: sig,
+        });
+        setSavedSigs((prev) => {
+          const next = addSavedSignatureToStore(prev, created);
+          saveSavedSignaturesCache(storageScopeUid, next);
+          return next;
+        });
+        onNotify(
+          isEn
+            ? 'Signature saved to Cloud library for reuse across all rooms!'
+            : 'បានរក្សាទុកហត្ថលេខាលើ Cloud រួចរាល់ — អាចប្រើក្នុងបន្ទប់ផ្សេងៗបាន!',
+          'success'
+        );
+      } else {
+        const { store } = saveLocalSavedSignatureEntry(storageScopeUid, slot, {
+          name: cleanName,
+          role: cleanRole,
+          signature: sig,
+        });
+        setSavedSigs(store);
+        onNotify(
+          isEn
+            ? 'Signature saved on this device!'
+            : 'បានរក្សាទុកហត្ថលេខានៅលើឧបករណ៍នេះរួចរាល់!',
+          'success'
+        );
+      }
+    } catch {
+      onNotify(
+        isEn
+          ? 'Could not save signature to Cloud. Please check your connection and try again.'
+          : 'មិនអាចរក្សាទុកហត្ថលេខាទៅ Cloud បានទេ។ សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។',
+        'error'
+      );
+    } finally {
+      setSavingSlot(null);
+    }
   };
 
-  const handleApplySigPreset = (slot: SavedSignatureSlot) => {
-    const preset = savedSigs[slot];
-    if (!preset) return;
-    if (slot === 'approver') {
-      const patch: Partial<SessionMeta> = { reportApprovalSignature: preset.signature };
-      if (!meta.reportApprovalName.trim() && preset.name) patch.reportApprovalName = preset.name;
-      if (!meta.reportApprovalTitle.trim() && preset.role) patch.reportApprovalTitle = preset.role;
+  const handleApplySigPreset = (item: SavedSignatureItem) => {
+    if (item.slot === 'approver') {
+      const patch: Partial<SessionMeta> = { reportApprovalSignature: item.signature };
+      if (item.name) patch.reportApprovalName = item.name;
+      if (item.role) patch.reportApprovalTitle = item.role;
       onMetaChange(patch, true);
     } else {
-      const patch: Partial<SessionMeta> = { organizerSignature: preset.signature };
-      if (!meta.organizerName.trim() && preset.name) patch.organizerName = preset.name;
-      if (!meta.organizerRole.trim() && preset.role) patch.organizerRole = preset.role;
+      const patch: Partial<SessionMeta> = { organizerSignature: item.signature };
+      if (item.name) patch.organizerName = item.name;
+      if (item.role) patch.organizerRole = item.role;
       onMetaChange(patch, true);
     }
     onNotify(
-      isEn ? 'Saved signature applied!' : 'បានបញ្ចូលហត្ថលេខាដែលបានរក្សាទុករួចរាល់!',
+      isEn
+        ? 'Saved signature applied to this room!'
+        : 'បានបញ្ចូលហត្ថលេខាដែលបានរក្សាទុកទៅបន្ទប់នេះរួចរាល់!',
       'success'
     );
   };
 
-  const handleClearSigPreset = (slot: SavedSignatureSlot) => {
-    setSavedSigs(clearSignaturePreset(storageScopeUid, slot));
-    onNotify(
-      isEn ? 'Saved signature removed.' : 'បានលុបហត្ថលេខាដែលបានរក្សាទុក។',
-      'info'
-    );
+  const handleUpdateSigLabel = async (
+    item: SavedSignatureItem,
+    name: string,
+    role: string
+  ) => {
+    try {
+      if (isCloudSigMode) {
+        await updateCloudSavedSignature(item.id, { name, role });
+      }
+      setSavedSigs((prev) => {
+        const next = updateSavedSignatureInStore(prev, item.id, item.slot, { name, role });
+        saveSavedSignaturesCache(storageScopeUid, next);
+        return next;
+      });
+      onNotify(
+        isEn ? 'Signer info updated!' : 'បានកែសម្រួលឈ្មោះ/តួនាទីរួចរាល់!',
+        'success'
+      );
+    } catch {
+      onNotify(
+        isEn
+          ? 'Could not update saved signature.'
+          : 'មិនអាចកែសម្រួលហត្ថលេខាដែលបានរក្សាទុកបានទេ។',
+        'error'
+      );
+    }
+  };
+
+  const handleDeleteSigPreset = async (item: SavedSignatureItem) => {
+    try {
+      if (isCloudSigMode) {
+        await deleteCloudSavedSignature(item.id);
+      }
+      setSavedSigs((prev) => {
+        const next = removeSavedSignatureFromStore(prev, item.id, item.slot);
+        saveSavedSignaturesCache(storageScopeUid, next);
+        return next;
+      });
+      onNotify(
+        isEn ? 'Saved signature removed.' : 'បានលុបហត្ថលេខាចេញពីបញ្ជី។',
+        'info'
+      );
+    } catch {
+      onNotify(
+        isEn
+          ? 'Could not delete saved signature.'
+          : 'មិនអាចលុបហត្ថលេខាពី Cloud បានទេ។',
+        'error'
+      );
+    }
   };
 
   const handleUpdateNumConfig = (patch: Partial<ReportNumberingConfig>) => {
@@ -407,63 +553,27 @@ export function OrganizerAndReportSection({
             onNotify={onNotify}
           />
 
-          {/* Saved Report Maker / Organizer Signature Bar */}
-          <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-slate-700">
-                {isEn ? 'Saved Reporter Signature' : 'រក្សាទុកហត្ថលេខាអ្នកធ្វើរបាយការណ៍'}
-              </span>
-              <button
-                type="button"
-                data-testid="save-reporter-sig-preset-btn"
-                onClick={() => handleSaveSigPreset('reporter')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
-              >
-                <Save className="w-3 h-3" />
-                <span>{isEn ? 'Save' : 'រក្សាទុក'}</span>
-              </button>
-            </div>
-            {savedSigs.reporter ? (
-              <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5">
-                <img
-                  src={savedSigs.reporter.signature}
-                  alt={savedSigs.reporter.name || 'Saved reporter signature'}
-                  className="h-8 w-16 object-contain bg-slate-50 rounded border border-slate-100 shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-slate-800 truncate">
-                    {savedSigs.reporter.name || (isEn ? 'Saved Signature' : 'ហត្ថលេខាដែលបានរក្សាទុក')}
-                  </p>
-                  {savedSigs.reporter.role && (
-                    <p className="text-[10px] text-slate-500 truncate">{savedSigs.reporter.role}</p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  data-testid="apply-reporter-sig-preset-btn"
-                  onClick={() => handleApplySigPreset('reporter')}
-                  className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold shrink-0 transition-colors"
-                >
-                  <BookmarkCheck className="w-3 h-3" />
-                  <span>{isEn ? 'Use' : 'ប្រើ'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleClearSigPreset('reporter')}
-                  aria-label={isEn ? 'Remove saved signature' : 'លុបហត្ថលេខាដែលបានរក្សាទុក'}
-                  className="p-1 text-rose-600 hover:bg-rose-50 rounded-md shrink-0 transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-500 leading-snug">
-                {isEn
-                  ? 'Save once to reuse your signature and name across future reports.'
-                  : 'ចុច «រក្សាទុក» ដើម្បីប្រើឡើងវិញលើរបាយការណ៍ក្រោយៗដោយមិនបាច់គូសថ្មី។'}
-              </p>
-            )}
-          </div>
+          {/* Saved Report Maker / Organizer Multi-Person Signature Library */}
+          <SavedSignatureLibrary
+            slot="reporter"
+            items={savedSigs.reporter}
+            language={language}
+            isCloudMode={isCloudSigMode}
+            isLoading={sigsLoading}
+            isSaving={savingSlot === 'reporter'}
+            currentName={meta.organizerName}
+            currentRole={meta.organizerRole}
+            currentSignature={meta.organizerSignature}
+            onSaveNew={(name, role) => handleSaveSigPreset('reporter', name, role)}
+            onApply={handleApplySigPreset}
+            onUpdateLabel={handleUpdateSigLabel}
+            onDelete={handleDeleteSigPreset}
+            onRefresh={
+              isCloudSigMode && storageScopeUid
+                ? () => void syncCloudSignatures(storageScopeUid)
+                : undefined
+            }
+          />
         </div>
       </section>
 
@@ -1252,68 +1362,27 @@ export function OrganizerAndReportSection({
                 onNotify={onNotify}
               />
 
-              {/* Saved Head of Organization / Approver Signature Bar */}
-              <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-700">
-                    {isEn
-                      ? 'Saved Head of Organization Signature'
-                      : 'រក្សាទុកហត្ថលេខាប្រធានអង្គភាព'}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="save-approver-sig-preset-btn"
-                    onClick={() => handleSaveSigPreset('approver')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
-                  >
-                    <Save className="w-3 h-3" />
-                    <span>{isEn ? 'Save' : 'រក្សាទុក'}</span>
-                  </button>
-                </div>
-                {savedSigs.approver ? (
-                  <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5">
-                    <img
-                      src={savedSigs.approver.signature}
-                      alt={savedSigs.approver.name || 'Saved approver signature'}
-                      className="h-8 w-16 object-contain bg-slate-50 rounded border border-slate-100 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-semibold text-slate-800 truncate">
-                        {savedSigs.approver.name ||
-                          (isEn ? 'Saved Signature' : 'ហត្ថលេខាដែលបានរក្សាទុក')}
-                      </p>
-                      {savedSigs.approver.role && (
-                        <p className="text-[10px] text-slate-500 truncate">
-                          {savedSigs.approver.role}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="apply-approver-sig-preset-btn"
-                      onClick={() => handleApplySigPreset('approver')}
-                      className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold shrink-0 transition-colors"
-                    >
-                      <BookmarkCheck className="w-3 h-3" />
-                      <span>{isEn ? 'Use' : 'ប្រើ'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleClearSigPreset('approver')}
-                      aria-label={isEn ? 'Remove saved signature' : 'លុបហត្ថលេខាដែលបានរក្សាទុក'}
-                      className="p-1 text-rose-600 hover:bg-rose-50 rounded-md shrink-0 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    {isEn
-                      ? 'Save once to reuse the Head of Organization signature and title on future reports.'
-                      : 'ចុច «រក្សាទុក» ដើម្បីប្រើហត្ថលេខា និងឈ្មោះប្រធានអង្គភាពឡើងវិញលើរបាយការណ៍ក្រោយៗ។'}
-                  </p>
-                )}
-              </div>
+              {/* Saved Head of Organization / Chair Multi-Person Signature Library */}
+              <SavedSignatureLibrary
+                slot="approver"
+                items={savedSigs.approver}
+                language={language}
+                isCloudMode={isCloudSigMode}
+                isLoading={sigsLoading}
+                isSaving={savingSlot === 'approver'}
+                currentName={meta.reportApprovalName}
+                currentRole={meta.reportApprovalTitle}
+                currentSignature={meta.reportApprovalSignature}
+                onSaveNew={(name, role) => handleSaveSigPreset('approver', name, role)}
+                onApply={handleApplySigPreset}
+                onUpdateLabel={handleUpdateSigLabel}
+                onDelete={handleDeleteSigPreset}
+                onRefresh={
+                  isCloudSigMode && storageScopeUid
+                    ? () => void syncCloudSignatures(storageScopeUid)
+                    : undefined
+                }
+              />
 
               <div className="pt-2 border-t border-slate-200">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2.5">

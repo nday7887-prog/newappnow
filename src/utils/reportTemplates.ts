@@ -584,11 +584,23 @@ export function buildTemplateWordExportHtml(params: {
   `;
 
   const approvalSigImg = meta.reportApprovalSignature
-    ? `<img src="${meta.reportApprovalSignature}" style="display:block;margin:4px auto;max-height:54px;" />`
-    : `<div style="height:46px;"></div>`;
+    ? `<div style="height:60px;margin:4px 0 6px 0;text-align:center;"><img src="${meta.reportApprovalSignature}" style="display:block;margin:0 auto;max-height:54px;max-width:210px;" /></div>`
+    : `<div style="height:60px;margin:4px 0 6px 0;"></div>`;
   const reporterSigImg = meta.organizerSignature
-    ? `<img src="${meta.organizerSignature}" style="display:block;margin:4px auto;max-height:54px;" />`
-    : `<div style="height:46px;"></div>`;
+    ? `<div style="height:60px;margin:4px 0 6px 0;text-align:center;"><img src="${meta.organizerSignature}" style="display:block;margin:0 auto;max-height:54px;max-width:210px;" /></div>`
+    : `<div style="height:60px;margin:4px 0 6px 0;"></div>`;
+
+  const buildSigNameBlock = (nameText: string, sigImgHtml: string) => `
+    <table style="width:220px;margin:0 auto;border-collapse:collapse;border:none;">
+      <tr>
+        <td colspan="2" style="text-align:center;vertical-align:middle;border:none;padding:0;">${sigImgHtml}</td>
+      </tr>
+      <tr>
+        <td style="width:33.333%;border:none;padding:0;"></td>
+        <td style="width:66.667%;text-align:left;vertical-align:top;border:none;padding:0;font-family:${headingFont};font-size:10pt;${isEn ? 'font-weight:bold;' : 'font-weight:normal;'}line-height:1.5;">${escapeHtmlText(nameText)}</td>
+      </tr>
+    </table>
+  `;
 
   const dualSignatures = (opts: {
     leftHeader?: string;
@@ -603,15 +615,13 @@ export function buildTemplateWordExportHtml(params: {
         <td style="width: 48%; text-align: center; vertical-align: top;">
           <p style="margin: 0; font-weight: bold;">${escapeHtmlText(opts.leftHeader || 'បានឃើញ និង ឯកភាព')}</p>
           <p style="margin: 2px 0;">${escapeHtmlText(opts.leftTitle)}</p>
-          ${approvalSigImg}
-          <p style="margin: 2px 0; font-weight: bold;">${escapeHtmlText(meta.reportApprovalName || opts.leftFooter || 'ហត្ថលេខា និងឈ្មោះ')}</p>
+          ${buildSigNameBlock(meta.reportApprovalName || opts.leftFooter || 'ហត្ថលេខា និងឈ្មោះ', approvalSigImg)}
         </td>
         <td style="width: 4%;"></td>
         <td style="width: 48%; text-align: center; vertical-align: top;">
           <p style="margin: 0;">${dotted(opts.datePlace, '......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
           <p style="margin: 2px 0; font-weight: bold;">${escapeHtmlText(opts.rightTitle)}</p>
-          ${reporterSigImg}
-          <p style="margin: 2px 0; font-weight: bold;">${escapeHtmlText(meta.organizerName || opts.rightFooter || 'ហត្ថលេខា និងឈ្មោះ')}</p>
+          ${buildSigNameBlock(meta.organizerName || opts.rightFooter || 'ហត្ថលេខា និងឈ្មោះ', reporterSigImg)}
         </td>
       </tr>
     </table>
@@ -623,8 +633,7 @@ export function buildTemplateWordExportHtml(params: {
         <td style="width: 48%;"></td>
         <td style="width: 52%; text-align: center; vertical-align: top;">
           <p style="margin: 0;">${dotted(datePlace, 'ធ្វើនៅ ......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
-          ${reporterSigImg}
-          <p style="margin: 4px 0; font-weight: bold;">${escapeHtmlText(meta.organizerName || footer)}</p>
+          ${buildSigNameBlock(meta.organizerName || footer, reporterSigImg)}
         </td>
       </tr>
     </table>

@@ -1180,38 +1180,58 @@ export function ReportPreviewModal({
                         {isEnglishView ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}
                       </p>
                       <p className="font-bold">{resolved.reportApprovalTitle}</p>
-                      {meta.reportApprovalSignature ? (
-                        <img
-                          src={meta.reportApprovalSignature}
-                          alt={isEnglishView ? 'Approver Signature' : 'ហត្ថលេខាអ្នកឯកភាព'}
-                          data-testid="preview-approver-signature-img"
-                          className="h-14 mx-auto object-contain"
-                        />
-                      ) : (
-                        <div className="h-14" />
-                      )}
-                      <p className={resolved.reportApprovalName ? 'font-bold' : ''}>
-                        {resolved.reportApprovalName || '..........................................'}
-                      </p>
+                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                        <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+                          {meta.reportApprovalSignature ? (
+                            <img
+                              src={meta.reportApprovalSignature}
+                              alt={isEnglishView ? 'Approver Signature' : 'ហត្ថលេខាអ្នកឯកភាព'}
+                              data-testid="preview-approver-signature-img"
+                              className="max-h-14 w-auto max-w-full object-contain"
+                            />
+                          ) : null}
+                        </div>
+                        <p
+                          data-testid="preview-approver-name"
+                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                            isEnglishView
+                              ? resolved.reportApprovalName
+                                ? 'font-serif font-bold'
+                                : 'font-serif'
+                              : 'font-muol-light font-normal'
+                          }`}
+                        >
+                          {resolved.reportApprovalName || '....................'}
+                        </p>
+                      </div>
                     </div>
                     <div className="text-center space-y-1">
                       {resolved.reportLunarDate && <p>{resolved.reportLunarDate}</p>}
                       <p>{resolved.reportSolarDate}</p>
                       <p className="font-bold">{resolved.reportReporterLabel}</p>
-                      {meta.organizerSignature ? (
-                        <img
-                          src={meta.organizerSignature}
-                          alt={
-                            isEnglishView ? 'Reporter Signature' : 'ហត្ថលេខាអ្នកធ្វើរបាយការណ៍'
-                          }
-                          className="h-14 mx-auto object-contain"
-                        />
-                      ) : (
-                        <div className="h-14" />
-                      )}
-                      <p className="font-bold">
-                        {resolved.organizerName || '..........................................'}
-                      </p>
+                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                        <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+                          {meta.organizerSignature ? (
+                            <img
+                              src={meta.organizerSignature}
+                              alt={
+                                isEnglishView ? 'Reporter Signature' : 'ហត្ថលេខាអ្នកធ្វើរបាយការណ៍'
+                              }
+                              className="max-h-14 w-auto max-w-full object-contain"
+                            />
+                          ) : null}
+                        </div>
+                        <p
+                          data-testid="preview-reporter-name"
+                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                            isEnglishView
+                              ? 'font-serif font-bold'
+                              : 'font-muol-light font-normal'
+                          }`}
+                        >
+                          {resolved.organizerName || '....................'}
+                        </p>
+                      </div>
                     </div>
                   </div>
 
@@ -1613,19 +1633,27 @@ export function ReportPreviewModal({
                             ? `អ្នករៀបចំបញ្ជីវត្តមាន (${resolved.organizerRole})`
                             : 'អ្នករៀបចំបញ្ជីវត្តមាន'}
                       </p>
-                      {meta.organizerSignature ? (
-                        <img
-                          src={meta.organizerSignature}
-                          alt={isEnglishView ? 'Organizer Signature' : 'ហត្ថលេខាអ្នករៀបចំ'}
-                          className="h-14 mx-auto object-contain"
-                        />
-                      ) : (
-                        <div className="h-14" />
-                      )}
-                      <p className="font-bold">
-                        {resolved.organizerName ||
-                          (isEnglishView ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ')}
-                      </p>
+                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                        <div className="w-full h-16 mb-1.5 flex items-center justify-center">
+                          {meta.organizerSignature ? (
+                            <img
+                              src={meta.organizerSignature}
+                              alt={isEnglishView ? 'Organizer Signature' : 'ហត្ថលេខាអ្នករៀបចំ'}
+                              className="max-h-14 w-auto max-w-full object-contain"
+                            />
+                          ) : null}
+                        </div>
+                        <p
+                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                            isEnglishView
+                              ? 'font-serif font-bold'
+                              : 'font-muol-light font-normal'
+                          }`}
+                        >
+                          {resolved.organizerName ||
+                            (isEnglishView ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ')}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>

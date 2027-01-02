@@ -1473,12 +1473,12 @@ export function buildWordExportHtml(params: {
   const roleSummaries = calculateRoleSummaries(entries, roleSortConfig);
 
   const orgSigHtml = meta.organizerSignature
-    ? `<div style="margin: 4px 0;"><img src="${meta.organizerSignature}" style="display: block; margin: 0 auto; max-height: 58px; width: auto;" /></div>`
-    : `<div style="height: 48px;"></div>`;
+    ? `<div style="height: 62px; margin: 4px 0 6px 0; text-align: center;"><img src="${meta.organizerSignature}" style="display: block; margin: 0 auto; max-height: 58px; max-width: 210px; width: auto;" /></div>`
+    : `<div style="height: 62px; margin: 4px 0 6px 0;"></div>`;
 
   const approvalSigHtml = meta.reportApprovalSignature
-    ? `<div style="margin: 4px 0;"><img src="${meta.reportApprovalSignature}" style="display: block; margin: 0 auto; max-height: 58px; width: auto;" /></div>`
-    : `<div style="height: 52px;"></div>`;
+    ? `<div style="height: 62px; margin: 4px 0 6px 0; text-align: center;"><img src="${meta.reportApprovalSignature}" style="display: block; margin: 0 auto; max-height: 58px; max-width: 210px; width: auto;" /></div>`
+    : `<div style="height: 62px; margin: 4px 0 6px 0;"></div>`;
 
   const formatNum = (val: number) => (isEnglish ? String(val) : toKhmerDigits(val));
 
@@ -1488,6 +1488,17 @@ export function buildWordExportHtml(params: {
   const headingFont = isEnglish
     ? "'Times New Roman', Georgia, serif"
     : "'Khmer OS Muol Light', 'Moul', serif";
+  const buildWordSigNameBlock = (nameText: string, sigImgHtml: string) => `
+    <table style="width: 220px; margin: 0 auto; border-collapse: collapse; border: none;">
+      <tr>
+        <td colspan="2" style="text-align: center; vertical-align: middle; border: none; padding: 0;">${sigImgHtml}</td>
+      </tr>
+      <tr>
+        <td style="width: 33.333%; border: none; padding: 0;"></td>
+        <td style="width: 66.667%; text-align: left; vertical-align: top; border: none; padding: 0; font-family: ${headingFont}; font-size: 10pt; ${isEnglish ? 'font-weight: bold;' : 'font-weight: normal;'} line-height: 1.5;">${escapeHtmlText(nameText)}</td>
+      </tr>
+    </table>
+  `;
 
   const compositionLinesHtml =
     roleSummaries.length > 0
@@ -1616,15 +1627,13 @@ export function buildWordExportHtml(params: {
           <td style="width: 45%; text-align: center; vertical-align: top; padding-top: 24px;">
             <p style="margin: 0; font-weight: bold;">${isEnglish ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}</p>
             <p style="margin: 2px 0 0 0; font-weight: bold;">${escapeHtmlText(resolved.reportApprovalTitle)}</p>
-            ${approvalSigHtml}
-            <p style="margin: 0; font-weight: bold;">${resolved.reportApprovalName ? escapeHtmlText(resolved.reportApprovalName) : '..........................................'}</p>
+            ${buildWordSigNameBlock(resolved.reportApprovalName || '....................', approvalSigHtml)}
           </td>
           <td style="width: 55%; text-align: center; vertical-align: top;">
             ${resolved.reportLunarDate ? `<p style="margin: 0;">${escapeHtmlText(resolved.reportLunarDate)}</p>` : ''}
             <p style="margin: 2px 0 4px 0;">${escapeHtmlText(resolved.reportSolarDate)}</p>
             <p style="margin: 0; font-weight: bold;">${escapeHtmlText(resolved.reportReporterLabel)}</p>
-            ${orgSigHtml}
-            <p style="margin: 0; font-weight: bold;">${resolved.organizerName ? escapeHtmlText(resolved.organizerName) : '..........................................'}</p>
+            ${buildWordSigNameBlock(resolved.organizerName || '....................', orgSigHtml)}
           </td>
         </tr>
       </table>
@@ -1783,14 +1792,11 @@ export function buildWordExportHtml(params: {
                   ? `អ្នករៀបចំបញ្ជីវត្តមាន (${escapeHtmlText(resolved.organizerRole)})`
                   : 'អ្នករៀបចំបញ្ជីវត្តមាន'
             }</p>
-            ${orgSigHtml}
-            <p style="margin: 0; font-size: 10pt; font-weight: bold;">${
-              resolved.organizerName
-                ? escapeHtmlText(resolved.organizerName)
-                : isEnglish
-                  ? 'Signature & Full Name'
-                  : 'ហត្ថលេខា និងឈ្មោះ'
-            }</p>
+            ${buildWordSigNameBlock(
+              resolved.organizerName ||
+                (isEnglish ? 'Signature & Full Name' : 'ហត្ថលេខា និងឈ្មោះ'),
+              orgSigHtml
+            )}
           </td>
         </tr>
       </table>

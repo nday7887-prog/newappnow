@@ -9,7 +9,15 @@ import {
 } from './reportNumbering';
 import { buildFacebookCaptions, buildSocialImageFileName } from './socialPostKit';
 import { formatCompositionSummaryText } from './reportTemplates';
-import { clearSignaturePreset, loadSavedSignatures, saveSignaturePreset } from './savedSignatures';
+import { buildWordExportHtml } from './attendanceLogic';
+import {
+  addSavedSignatureToStore,
+  emptySavedSignaturesStore,
+  findSignatureDuplicate,
+  loadSavedSignaturesCache,
+  removeSavedSignatureFromStore,
+  updateSavedSignatureInStore,
+} from './savedSignatures';
 
 function makeMeta(overrides?: Partial<SessionMeta>): SessionMeta {
   return {
@@ -135,17 +143,81 @@ test('buildFacebookCaptions generates official, short, and invite captions with 
   assert.ok(fname.endsWith('.png'));
 });
 
-test('savedSignatures helpers work safely without window.localStorage in Node', () => {
-  const empty = loadSavedSignatures('u1');
-  assert.equal(empty.approver, null);
-  assert.equal(empty.reporter, null);
+test('multi-person savedSignatures store separates approver/reporter lists and supports edit/delete', () => {
+  const empty = loadSavedSignaturesCache('u1');
+  assert.deepEqual(empty.approver, []);
+  assert.deepEqual(empty.reporter, []);
 
-  const saved = saveSignaturePreset('u1', 'approver', {
+  let store = emptySavedSignaturesStore();
+  store = addSavedSignatureToStore(store, {
+    id: 'sig_app_1',
+    ownerId: 'u1',
+    slot: 'approver',
     name: 'លី វិសាល',
     role: 'ប្រធានអង្គភាព',
-    signature: 'data:image/png;base64,sig',
+    signature: 'data:image/png;base64,app1',
+    createdAtMs: 100,
+    updatedAtMs: 100,
   });
-  assert.equal(saved.approver?.name, 'លី វិសាល');
-  const cleared = clearSignaturePreset('u1', 'approver');
-  assert.equal(cleared.approver, null);
+  store = addSavedSignatureToStore(store, {
+    id: 'sig_app_2',
+    ownerId: 'u1',
+    slot: 'approver',
+    name: 'សុខ សំណាង',
+    role: 'អនុប្រធានអង្គភាព',
+    signature: 'data:image/png;base64,app2',
+    createdAtMs: 200,
+    updatedAtMs: 200,
+  });
+  store = addSavedSignatureToStore(store, {
+    id: 'sig_rep_1',
+    ownerId: 'u1',
+    slot: 'reporter',
+    name: 'ចាន់ តារា',
+    role: 'អ្នកធ្វើរបាយការណ៍',
+    signature: 'data:image/png;base64,rep1',
+    createdAtMs: 150,
+    updatedAtMs: 150,
+  });
+
+  assert.equal(store.approver.length, 2);
+  assert.equal(store.reporter.length, 1);
+  assert.equal(store.approver[0].name, 'សុខ សំណាង');
+
+  const dup = findSignatureDuplicate(store.approver, {
+    name: 'លី វិសាល',
+    role: 'ប្រធានអង្គភាព',
+    signature: 'data:image/png;base64,app1',
+  });
+  assert.equal(dup?.id, 'sig_app_1');
+
+  store = updateSavedSignatureInStore(store, 'sig_app_1', 'approver', {
+    name: 'លី វិសាល (កែ)',
+    updatedAtMs: 300,
+  });
+  assert.equal(store.approver[0].name, 'លី វិសាល (កែ)');
+
+  store = removeSavedSignatureFromStore(store, 'sig_app_1', 'approver');
+  assert.equal(store.approver.length, 1);
+  assert.equal(store.reporter.length, 1);
+});
+
+test('Word report export formats signer names in Khmer OS Muol Light shifted right by 1/3', () => {
+  const html = buildWordExportHtml({
+    meta: makeMeta({
+      reportApprovalName: 'លី វិសាល',
+      reportApprovalSignature: 'data:image/png;base64,app',
+      organizerName: 'ចាន់ តារា',
+      organizerSignature: 'data:image/png;base64,rep',
+    }),
+    entries: [],
+    photos: [],
+    language: 'km',
+    scope: 'report',
+  });
+  assert.match(html, /width:\s*33\.333%/);
+  assert.match(html, /width:\s*66\.667%/);
+  assert.match(html, /Khmer OS Muol Light/);
+  assert.ok(html.includes('លី វិសាល'));
+  assert.ok(html.includes('ចាន់ តារា'));
 });

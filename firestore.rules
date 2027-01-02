@@ -106,6 +106,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSavedSignature(data) {
+      return data.keys().hasAll(['ownerId', 'slot', 'name', 'role', 'signature', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'slot', 'name', 'role', 'signature', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.slot is string && data.slot in ['approver', 'reporter']
+        && data.name is string && data.name.size() <= 120
+        && data.role is string && data.role.size() <= 120
+        && data.signature is string && data.signature.size() >= 1 && data.signature.size() <= 150000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedSignatureUpdate(data, existingData) {
+      let changed = data.diff(existingData).affectedKeys();
+      return changed.hasOnly(['name', 'role', 'signature', 'updatedAt'])
+        && data.keys().hasAll(['ownerId', 'slot', 'name', 'role', 'signature', 'createdAt', 'updatedAt'])
+        && (!('name' in changed) || (data.name is string && data.name.size() <= 120))
+        && (!('role' in changed) || (data.role is string && data.role.size() <= 120))
+        && (!('signature' in changed) || (data.signature is string && data.signature.size() >= 1 && data.signature.size() <= 150000));
+    }
+
     function isValidSession(data) {
       return data.keys().hasAll(['ownerId', 'title', 'date', 'isPublicCheckIn', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -337,6 +358,37 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(adminId) && isSuperAdmin();
+    }
+
+    // Reusable Multi-Person Saved Signatures (strictly owner-isolated per admin account)
+    match /savedSignatures/{signatureId} {
+      allow get: if isValidId(signatureId)
+        && isApprovedAdmin()
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isValidId(signatureId)
+        && isApprovedAdmin()
+        && isValidSavedSignature(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if resource != null
+        && isValidId(signatureId)
+        && isApprovedAdmin()
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().slot == existing().slot
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isValidSavedSignatureUpdate(incoming(), existing());
+
+      allow delete: if isValidId(signatureId)
+        && isApprovedAdmin()
+        && existing().ownerId == request.auth.uid;
     }
 
     // Attendance Sessions
