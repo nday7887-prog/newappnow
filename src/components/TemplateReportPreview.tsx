@@ -103,7 +103,7 @@ export function TemplateReportPreview({
       <div className="text-center space-y-1">
         <p className="font-bold">{opts.leftHeader || 'បានឃើញ និង ឯកភាព'}</p>
         <p className="font-bold">{opts.leftTitle}</p>
-        <div className="mx-auto w-full max-w-[220px] pt-1">
+        <div className="mx-auto w-[180px] max-w-full pt-1">
           <div className="w-full h-16 mb-1.5 flex items-center justify-center">
             {meta.reportApprovalSignature ? (
               <img
@@ -114,7 +114,7 @@ export function TemplateReportPreview({
             ) : null}
           </div>
           <p
-            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+            className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
               isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
             }`}
           >
@@ -125,7 +125,7 @@ export function TemplateReportPreview({
       <div className="text-center space-y-1">
         <p>{dot(opts.datePlace, '......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
         <p className="font-bold">{opts.rightTitle}</p>
-        <div className="mx-auto w-full max-w-[220px] pt-1">
+        <div className="mx-auto w-[180px] max-w-full pt-1">
           <div className="w-full h-16 mb-1.5 flex items-center justify-center">
             {meta.organizerSignature ? (
               <img
@@ -136,7 +136,7 @@ export function TemplateReportPreview({
             ) : null}
           </div>
           <p
-            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+            className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
               isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
             }`}
           >
@@ -155,7 +155,7 @@ export function TemplateReportPreview({
       <div />
       <div className="text-center space-y-1">
         <p>{dot(datePlace, 'ធ្វើនៅ ......... ថ្ងៃទី ........ ខែ ........ ឆ្នាំ ........')}</p>
-        <div className="mx-auto w-full max-w-[220px] pt-1">
+        <div className="mx-auto w-[180px] max-w-full pt-1">
           <div className="w-full h-16 mb-1.5 flex items-center justify-center">
             {meta.organizerSignature ? (
               <img
@@ -166,7 +166,7 @@ export function TemplateReportPreview({
             ) : null}
           </div>
           <p
-            className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+            className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
               isEn ? 'font-serif font-bold' : 'font-muol-light font-normal'
             }`}
           >

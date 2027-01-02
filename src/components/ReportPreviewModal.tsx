@@ -1180,7 +1180,7 @@ export function ReportPreviewModal({
                         {isEnglishView ? 'Seen and Approved' : 'បានឃើញ និងឯកភាព'}
                       </p>
                       <p className="font-bold">{resolved.reportApprovalTitle}</p>
-                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                      <div className="mx-auto w-[180px] max-w-full pt-1">
                         <div className="w-full h-16 mb-1.5 flex items-center justify-center">
                           {meta.reportApprovalSignature ? (
                             <img
@@ -1193,7 +1193,7 @@ export function ReportPreviewModal({
                         </div>
                         <p
                           data-testid="preview-approver-name"
-                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                          className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
                             isEnglishView
                               ? resolved.reportApprovalName
                                 ? 'font-serif font-bold'
@@ -1209,7 +1209,7 @@ export function ReportPreviewModal({
                       {resolved.reportLunarDate && <p>{resolved.reportLunarDate}</p>}
                       <p>{resolved.reportSolarDate}</p>
                       <p className="font-bold">{resolved.reportReporterLabel}</p>
-                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                      <div className="mx-auto w-[180px] max-w-full pt-1">
                         <div className="w-full h-16 mb-1.5 flex items-center justify-center">
                           {meta.organizerSignature ? (
                             <img
@@ -1223,7 +1223,7 @@ export function ReportPreviewModal({
                         </div>
                         <p
                           data-testid="preview-reporter-name"
-                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                          className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
                             isEnglishView
                               ? 'font-serif font-bold'
                               : 'font-muol-light font-normal'
@@ -1633,7 +1633,7 @@ export function ReportPreviewModal({
                             ? `អ្នករៀបចំបញ្ជីវត្តមាន (${resolved.organizerRole})`
                             : 'អ្នករៀបចំបញ្ជីវត្តមាន'}
                       </p>
-                      <div className="mx-auto w-full max-w-[220px] pt-1">
+                      <div className="mx-auto w-[180px] max-w-full pt-1">
                         <div className="w-full h-16 mb-1.5 flex items-center justify-center">
                           {meta.organizerSignature ? (
                             <img
@@ -1644,7 +1644,7 @@ export function ReportPreviewModal({
                           ) : null}
                         </div>
                         <p
-                          className={`w-full pl-[33.333%] text-left leading-relaxed break-words ${
+                          className={`w-full pl-[66.667%] text-left leading-relaxed whitespace-nowrap ${
                             isEnglishView
                               ? 'font-serif font-bold'
                               : 'font-muol-light font-normal'

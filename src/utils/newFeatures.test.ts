@@ -215,8 +215,8 @@ test('Word report export formats signer names in Khmer OS Muol Light shifted rig
     language: 'km',
     scope: 'report',
   });
-  assert.match(html, /width:\s*33\.333%/);
   assert.match(html, /width:\s*66\.667%/);
+  assert.match(html, /width:\s*33\.333%;\s*white-space:\s*nowrap/);
   assert.match(html, /Khmer OS Muol Light/);
   assert.ok(html.includes('លី វិសាល'));
   assert.ok(html.includes('ចាន់ តារា'));

@@ -591,13 +591,13 @@ export function buildTemplateWordExportHtml(params: {
     : `<div style="height:60px;margin:4px 0 6px 0;"></div>`;
 
   const buildSigNameBlock = (nameText: string, sigImgHtml: string) => `
-    <table style="width:220px;margin:0 auto;border-collapse:collapse;border:none;">
+    <table style="width:180px;margin:0 auto;border-collapse:collapse;border:none;">
       <tr>
         <td colspan="2" style="text-align:center;vertical-align:middle;border:none;padding:0;">${sigImgHtml}</td>
       </tr>
       <tr>
-        <td style="width:33.333%;border:none;padding:0;"></td>
-        <td style="width:66.667%;text-align:left;vertical-align:top;border:none;padding:0;font-family:${headingFont};font-size:10pt;${isEn ? 'font-weight:bold;' : 'font-weight:normal;'}line-height:1.5;">${escapeHtmlText(nameText)}</td>
+        <td style="width:66.667%;border:none;padding:0;"></td>
+        <td style="width:33.333%;white-space:nowrap;text-align:left;vertical-align:top;border:none;padding:0;font-family:${headingFont};font-size:10pt;${isEn ? 'font-weight:bold;' : 'font-weight:normal;'}line-height:1.5;">${escapeHtmlText(nameText)}</td>
       </tr>
     </table>
   `;
