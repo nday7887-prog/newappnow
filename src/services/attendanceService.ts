@@ -1295,6 +1295,11 @@ export async function duplicateCloudSession(params: {
     includePhotos,
   } = params;
   const newSessionPath = `sessions/${newSessionId}`;
+  let currentStep: 'read_source' | 'create_session' | 'copy_entries' | 'copy_photos' = 'read_source';
+  let currentPath = newSessionPath;
+  let createFieldCount = 0;
+  let entryCount = 0;
+  let photoCount = 0;
 
   try {
     // 1. Read authoritative source session metadata when available
@@ -1377,102 +1382,132 @@ export async function duplicateCloudSession(params: {
     const newPhotos = includePhotos
       ? buildDuplicatedPhotos(sourcePhotos, newSessionId, user.uid, { nowMs })
       : [];
+    entryCount = newEntries.length;
+    photoCount = newPhotos.length;
 
-    // 4. Commit parent session doc FIRST so firestore.rules exists()/get() checks pass for subcollections
-    await setDoc(doc(db, 'sessions', newSessionId), {
+    // 4. Commit compact parent session doc FIRST so firestore.rules exists()/get() checks pass for subcollections
+    currentStep = 'create_session';
+    currentPath = newSessionPath;
+    const sessionCreatePayload: Record<string, unknown> = {
       ownerId: user.uid,
       title: newMeta.title,
-      reportTitle: newMeta.reportTitle,
       date: newMeta.date,
-      organizerName: newMeta.organizerName,
-      organizerRole: newMeta.organizerRole,
-      organizerSignature: newMeta.organizerSignature,
-      meetingReport: newMeta.meetingReport,
-      institutionHeader: newMeta.institutionHeader,
-      reportLocation: newMeta.reportLocation,
-      reportReference: newMeta.reportReference,
-      reportIntro: newMeta.reportIntro,
-      reportObjectives: newMeta.reportObjectives,
-      reportProcess: newMeta.reportProcess,
-      reportStrengths: newMeta.reportStrengths,
-      reportImprovements: newMeta.reportImprovements,
-      reportChallenges: newMeta.reportChallenges,
-      reportSolutions: newMeta.reportSolutions,
-      reportSuggestions: newMeta.reportSuggestions,
-      reportNextSteps: newMeta.reportNextSteps,
-      reportConclusion: newMeta.reportConclusion,
-      reportLunarDate: newMeta.reportLunarDate,
-      reportSolarDate: newMeta.reportSolarDate,
-      reportApprovalTitle: newMeta.reportApprovalTitle,
-      reportApprovalName: newMeta.reportApprovalName,
-      reportApprovalSignature: newMeta.reportApprovalSignature,
-      reportReporterLabel: newMeta.reportReporterLabel,
-      reportEnglishJson: newMeta.reportEnglishJson,
       isPublicCheckIn: false,
       allowParticipantViewList: false,
-      checkInOpenAtMs: 0,
-      checkInCloseAtMs: 0,
-      viewListOpenAtMs: 0,
-      viewListCloseAtMs: 0,
       isDeleted: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
-
-    // 5. Write cloned entries + matching private publicEntries projections in safe batches (max 150 entries = 300 writes)
-    const BATCH_ENTRY_CHUNK = 150;
-    for (let i = 0; i < newEntries.length; i += BATCH_ENTRY_CHUNK) {
-      const chunk = newEntries.slice(i, i + BATCH_ENTRY_CHUNK);
-      const batch = writeBatch(db);
-      for (const entry of chunk) {
-        batch.set(doc(db, 'sessions', newSessionId, 'entries', entry.id), {
-          sessionId: newSessionId,
-          sessionOwnerId: user.uid,
-          submittedBy: user.uid,
-          fullName: entry.fullName,
-          gender: entry.gender,
-          role: entry.role,
-          phone: entry.phone,
-          signature: entry.signature,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'sessions', newSessionId, 'publicEntries', entry.id), {
-          sessionId: newSessionId,
-          sessionOwnerId: user.uid,
-          isPublicCheckIn: false,
-          allowParticipantViewList: false,
-          fullName: entry.fullName,
-          gender: entry.gender,
-          role: entry.role,
-          signature: entry.signature,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+    };
+    const optionalStringKeys: readonly (keyof SessionMeta)[] = [
+      'reportTitle',
+      'organizerName',
+      'organizerRole',
+      'organizerSignature',
+      'meetingReport',
+      'institutionHeader',
+      'reportLocation',
+      'reportReference',
+      'reportIntro',
+      'reportObjectives',
+      'reportProcess',
+      'reportStrengths',
+      'reportImprovements',
+      'reportChallenges',
+      'reportSolutions',
+      'reportSuggestions',
+      'reportNextSteps',
+      'reportConclusion',
+      'reportLunarDate',
+      'reportSolarDate',
+      'reportApprovalTitle',
+      'reportApprovalName',
+      'reportApprovalSignature',
+      'reportReporterLabel',
+      'reportEnglishJson',
+    ];
+    for (const key of optionalStringKeys) {
+      const value = newMeta[key];
+      if (typeof value === 'string' && value.length > 0) {
+        sessionCreatePayload[key] = value;
       }
-      await batch.commit();
+    }
+    createFieldCount = Object.keys(sessionCreatePayload).length;
+    await setDoc(doc(db, 'sessions', newSessionId), sessionCreatePayload);
+
+    // 5. Write each cloned entry + matching private publicEntry in a 2-op atomic batch
+    // (avoids hitting Firestore security-rules per-batch get()/exists() evaluation limits)
+    currentStep = 'copy_entries';
+    const ENTRY_PARALLEL_CHUNK = 4;
+    for (let i = 0; i < newEntries.length; i += ENTRY_PARALLEL_CHUNK) {
+      const chunk = newEntries.slice(i, i + ENTRY_PARALLEL_CHUNK);
+      await Promise.all(
+        chunk.map((entry) => {
+          currentPath = `sessions/${newSessionId}/entries/${entry.id}`;
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'sessions', newSessionId, 'entries', entry.id), {
+            sessionId: newSessionId,
+            sessionOwnerId: user.uid,
+            submittedBy: user.uid,
+            fullName: entry.fullName,
+            gender: entry.gender,
+            role: entry.role,
+            phone: entry.phone,
+            signature: entry.signature,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'sessions', newSessionId, 'publicEntries', entry.id), {
+            sessionId: newSessionId,
+            sessionOwnerId: user.uid,
+            isPublicCheckIn: false,
+            allowParticipantViewList: false,
+            fullName: entry.fullName,
+            gender: entry.gender,
+            role: entry.role,
+            signature: entry.signature,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          return batch.commit();
+        })
+      );
     }
 
     // 6. Write cloned photos in small parallel chunks (base64 payloads can be up to 450KB each)
+    currentStep = 'copy_photos';
     const PHOTO_CHUNK = 3;
     for (let i = 0; i < newPhotos.length; i += PHOTO_CHUNK) {
       const chunk = newPhotos.slice(i, i + PHOTO_CHUNK);
       await Promise.all(
-        chunk.map((photo) =>
-          setDoc(doc(db, 'sessions', newSessionId, 'photos', photo.id), {
+        chunk.map((photo) => {
+          currentPath = `sessions/${newSessionId}/photos/${photo.id}`;
+          return setDoc(doc(db, 'sessions', newSessionId, 'photos', photo.id), {
             sessionId: newSessionId,
             ownerId: user.uid,
             dataUrl: photo.dataUrl,
             caption: photo.caption,
             createdAt: serverTimestamp(),
-          })
-        )
+          });
+        })
       );
     }
 
     return { meta: newMeta, entries: newEntries, photos: newPhotos };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, newSessionPath);
+    const code = (error as { code?: string } | null)?.code || '';
+    console.error(
+      'Duplicate session diagnostic:',
+      JSON.stringify({
+        step: currentStep,
+        path: currentPath,
+        code,
+        createFieldCount,
+        entryCount,
+        photoCount,
+        emailVerified: user.emailVerified,
+      })
+    );
+    handleFirestoreError(error, OperationType.WRITE, currentPath);
   }
 }
 

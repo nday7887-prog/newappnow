@@ -132,6 +132,6 @@ test('UPDATABLE_SESSION_KEYS, firestore.rules, and firebase-blueprint.json stay 
     'isValidSession keys must match firebase-blueprint.json AttendanceSession properties'
   );
   assert.match(rulesContent, /allow update:\s*if\s+resource\s*!=\s*null/);
-  assert.match(rulesContent, /val\s+is\s+number/);
+  assert.match(rulesContent, /(val|data\[field\])\s+is\s+number/);
   assert.match(rulesContent, /isValidSessionUpdate\(incoming\(\),\s*existing\(\)\)/);
 });

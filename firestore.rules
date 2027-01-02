@@ -41,24 +41,16 @@ service cloud.firestore {
       );
     }
 
-    function isValidMaxString(val, maxLen) {
-      return val is string && val.size() <= maxLen;
-    }
-
     function isOptionalString(data, field, maxLen) {
-      return !(field in data) || isValidMaxString(data[field], maxLen);
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
     function isOptionalBool(data, field) {
       return !(field in data) || data[field] is bool;
     }
 
-    function isValidEpochMsValue(val) {
-      return val is number && val >= 0 && val <= 4102444800000;
-    }
-
     function isOptionalEpochMs(data, field) {
-      return !(field in data) || isValidEpochMsValue(data[field]);
+      return !(field in data) || (data[field] is number && data[field] >= 0 && data[field] <= 4102444800000);
     }
 
     function isWithinCheckInSchedule(sessionData) {
@@ -71,6 +63,53 @@ service cloud.firestore {
         sessionData.checkInCloseAtMs == 0 ||
         request.time.toMillis() <= sessionData.checkInCloseAtMs
       );
+    }
+
+    function isAllowedVerifiedEntryCreate(sessionData, data) {
+      return sessionData.ownerId == data.sessionOwnerId
+        && data.submittedBy == request.auth.uid
+        && (
+          sessionData.ownerId == request.auth.uid ||
+          (sessionData.isPublicCheckIn == true && isWithinCheckInSchedule(sessionData))
+        );
+    }
+
+    function isAllowedPublicQrCreate(sessionData, data) {
+      return sessionData.ownerId == data.sessionOwnerId
+        && sessionData.isPublicCheckIn == true
+        && isWithinCheckInSchedule(sessionData);
+    }
+
+    function isAllowedPublicEntryCreate(sessionData, data) {
+      return sessionData.ownerId == data.sessionOwnerId
+        && data.isPublicCheckIn == sessionData.isPublicCheckIn
+        && (
+          !('allowParticipantViewList' in data) ||
+          (
+            'allowParticipantViewList' in sessionData &&
+            data.allowParticipantViewList == sessionData.allowParticipantViewList
+          ) ||
+          (
+            !('allowParticipantViewList' in sessionData) &&
+            data.allowParticipantViewList == true
+          )
+        )
+        && (
+          (
+            isVerifiedUser()
+            && (
+              sessionData.ownerId == request.auth.uid ||
+              (sessionData.isPublicCheckIn == true && isWithinCheckInSchedule(sessionData))
+            )
+          )
+          ||
+          (
+            request.auth == null
+            && sessionData.isPublicCheckIn == true
+            && data.isPublicCheckIn == true
+            && isWithinCheckInSchedule(sessionData)
+          )
+        );
     }
 
     function isValidAdminRequest(data, requesterUid) {
@@ -446,25 +485,22 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
-          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
           && (
             (
               isVerifiedUser()
-              && incoming().submittedBy == request.auth.uid
-              && (
-                get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
-                (
-                  get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
-                  && isWithinCheckInSchedule(get(/databases/$(database)/documents/sessions/$(sessionId)).data)
-                )
+              && isAllowedVerifiedEntryCreate(
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data,
+                incoming()
               )
             )
             ||
             (
               request.auth == null
               && incoming().submittedBy == 'public_qr'
-              && get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
-              && isWithinCheckInSchedule(get(/databases/$(database)/documents/sessions/$(sessionId)).data)
+              && isAllowedPublicQrCreate(
+                get(/databases/$(database)/documents/sessions/$(sessionId)).data,
+                incoming()
+              )
             )
           );
 
@@ -514,37 +550,9 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/sessions/$(sessionId))
-          && get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == incoming().sessionOwnerId
-          && incoming().isPublicCheckIn == get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn
-          && (
-            !('allowParticipantViewList' in incoming()) ||
-            (
-              'allowParticipantViewList' in get(/databases/$(database)/documents/sessions/$(sessionId)).data &&
-              incoming().allowParticipantViewList == get(/databases/$(database)/documents/sessions/$(sessionId)).data.allowParticipantViewList
-            ) ||
-            (
-              !('allowParticipantViewList' in get(/databases/$(database)/documents/sessions/$(sessionId)).data) &&
-              incoming().allowParticipantViewList == true
-            )
-          )
-          && (
-            (
-              isVerifiedUser()
-              && (
-                get(/databases/$(database)/documents/sessions/$(sessionId)).data.ownerId == request.auth.uid ||
-                (
-                  get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
-                  && isWithinCheckInSchedule(get(/databases/$(database)/documents/sessions/$(sessionId)).data)
-                )
-              )
-            )
-            ||
-            (
-              request.auth == null
-              && get(/databases/$(database)/documents/sessions/$(sessionId)).data.isPublicCheckIn == true
-              && incoming().isPublicCheckIn == true
-              && isWithinCheckInSchedule(get(/databases/$(database)/documents/sessions/$(sessionId)).data)
-            )
+          && isAllowedPublicEntryCreate(
+            get(/databases/$(database)/documents/sessions/$(sessionId)).data,
+            incoming()
           );
 
         allow update: if isVerifiedUser()
