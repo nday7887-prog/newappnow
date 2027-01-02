@@ -861,17 +861,41 @@ export async function ensureCloudSession(
 ): Promise<EnsureCloudSessionResult> {
   const path = `sessions/${sessionId}`;
   const docRef = doc(db, 'sessions', sessionId);
+  const isTransientCloudError = (err: unknown): boolean => {
+    const code = (err as { code?: string } | null)?.code || '';
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    return (
+      code === 'unavailable' ||
+      code === 'deadline-exceeded' ||
+      msg.includes('client is offline') ||
+      msg.includes('could not reach cloud firestore')
+    );
+  };
   try {
     let snap;
     try {
       snap = await getDoc(docRef);
     } catch (readErr) {
-      const code = (readErr as { code?: string } | null)?.code || '';
-      const msg = readErr instanceof Error ? readErr.message : String(readErr);
-      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
-        return { status: 'foreign_owner', ownerId: 'other' };
+      if (isTransientCloudError(readErr)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        try {
+          snap = await getDoc(docRef);
+        } catch (retryErr) {
+          const retryCode = (retryErr as { code?: string } | null)?.code || '';
+          const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          if (retryCode === 'permission-denied' || retryMsg.includes('Missing or insufficient permissions')) {
+            return { status: 'foreign_owner', ownerId: 'other' };
+          }
+          throw retryErr;
+        }
+      } else {
+        const code = (readErr as { code?: string } | null)?.code || '';
+        const msg = readErr instanceof Error ? readErr.message : String(readErr);
+        if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+          return { status: 'foreign_owner', ownerId: 'other' };
+        }
+        throw readErr;
       }
-      throw readErr;
     }
 
     if (snap.exists()) {

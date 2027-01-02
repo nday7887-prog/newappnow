@@ -541,6 +541,17 @@ export const UI_COPY = {
     adminGateSignInBtn: 'ចូលគណនី Admin តាម Google',
     adminGateChecking: 'កំពុងផ្ទៀងផ្ទាត់គណនី Admin...',
     adminGateParticipantHint: 'អ្នកចូលរួមដែលស្កេន QR ឬបើកតំណភ្ជាប់ចុះវត្តមាន មិនចាំបាច់ចូលគណនីទេ។',
+    adminUnverifiedTitle: 'ត្រូវការផ្ទៀងផ្ទាត់គណនី Google ឡើងវិញ',
+    adminUnverifiedDesc:
+      'អ្នកបានចូលគណនីរួចហើយ ប៉ុន្តែឧបករណ៍នេះមិនទាន់ទទួលស្គាល់ស្ថានភាពផ្ទៀងផ្ទាត់អ៊ីមែល (Email Verified) នៅឡើយទេ។ សូមចុច «ពិនិត្យម្តងទៀត» ឬចូលគណនី Google ម្តងទៀត។',
+    adminUnverifiedRecheckBtn: 'ពិនិត្យស្ថានភាពម្តងទៀត',
+    adminUnverifiedSwitchBtn: 'ចូលគណនី Google ម្តងទៀត',
+    adminWorkspaceRetryTitle: 'មិនទាន់អាចផ្ទុកផ្ទាំងគ្រប់គ្រងបានទេ',
+    adminWorkspaceRetryDesc:
+      'គណនី Admin របស់អ្នកបានចូលរួចហើយ ប៉ុន្តែការតភ្ជាប់ទិន្នន័យបន្ទប់ប្រជុំបានជួបបញ្ហាបណ្តោះអាសន្ន។ សូមចុចព្យាយាមម្តងទៀត។',
+    adminWorkspaceRetryBtn: 'ព្យាយាមផ្ទុកម្តងទៀត',
+    toastAuthStillUnverified: 'អ៊ីមែល Google មិនទាន់បង្ហាញថាបានផ្ទៀងផ្ទាត់ទេ។ សូមចូលគណនីម្តងទៀត ឬប្រើគណនីផ្សេង។',
+    toastCloudLoadFallback: 'មិនអាចតភ្ជាប់ Cloud ភ្លាមៗបានទេ។ កំពុងបើកទិន្នន័យក្នុងឧបករណ៍។',
     // Admin request & approval workflow
     navAdminApprovals: 'អនុម័ត Admin',
     adminRequestTitle: 'ស្នើសុំសិទ្ធិគណនី Admin',
@@ -1113,6 +1124,17 @@ export const UI_COPY = {
     adminGateSignInBtn: 'Sign in with Google Admin',
     adminGateChecking: 'Verifying Admin account...',
     adminGateParticipantHint: 'Participants opening a shared QR check-in link do not need to sign in.',
+    adminUnverifiedTitle: 'Google Email Verification Refresh Needed',
+    adminUnverifiedDesc:
+      'You are signed in, but this device has not confirmed your Google email verification status yet. Tap "Recheck Status" or sign in with Google again.',
+    adminUnverifiedRecheckBtn: 'Recheck Status',
+    adminUnverifiedSwitchBtn: 'Sign in with Google Again',
+    adminWorkspaceRetryTitle: 'Could Not Load Admin Workspace',
+    adminWorkspaceRetryDesc:
+      'Your Admin account is signed in, but loading room data hit a temporary connection issue. Tap retry to continue.',
+    adminWorkspaceRetryBtn: 'Retry Loading',
+    toastAuthStillUnverified: 'Your Google email still reports as unverified. Try signing in again or switching accounts.',
+    toastCloudLoadFallback: 'Could not reach Cloud right now. Opening local workspace data.',
     // Admin request & approval workflow
     navAdminApprovals: 'Admin Approvals',
     adminRequestTitle: 'Request Admin Account Access',

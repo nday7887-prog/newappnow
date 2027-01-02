@@ -21,6 +21,7 @@ import {
   LogOut,
   Printer,
   QrCode,
+  RefreshCw,
   Send,
   ShieldCheck,
   UserCheck,
@@ -254,9 +255,14 @@ function AttendanceAppContent() {
   const [reqNote, setReqNote] = useState('');
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(false);
+  const [authRefreshNonce, setAuthRefreshNonce] = useState(0);
+  const [sessionRetryNonce, setSessionRetryNonce] = useState(0);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
   const [loadingSession, setLoadingSession] = useState(false);
+  const autoReloadedUidRef = useRef<string | null>(null);
 
   const [meta, setMeta] = useState<SessionMeta>(() => {
     const base =
@@ -376,11 +382,40 @@ function AttendanceAppContent() {
     []
   );
 
+  const refreshFirebaseUser = useCallback(async (targetUser: User): Promise<boolean> => {
+    try {
+      await targetUser.reload();
+      await targetUser.getIdToken(true);
+    } catch {
+      // Ignore transient network errors during token/profile reload
+    }
+    const refreshed = auth.currentUser || targetUser;
+    const verified = Boolean(refreshed.emailVerified);
+    setUser(refreshed);
+    setIsEmailVerified(verified);
+    setAuthRefreshNonce((n) => n + 1);
+    if (verified) {
+      setIsSuperAdmin(isSuperAdminEmail(refreshed.email));
+      setAdminStatusReady(false);
+    } else {
+      setIsAdminUser(false);
+      setIsSuperAdmin(false);
+      setMyAdminRequest(null);
+      setAdminStatusReady(true);
+    }
+    return verified;
+  }, []);
+
   // Boot Firestore connection check, Auth listener, and redirect fallback result
   useEffect(() => {
+    let active = true;
     void testConnection();
-    void consumeGoogleRedirectResult().then((outcome) => {
+    void consumeGoogleRedirectResult().then(async (outcome) => {
+      if (!active) return;
       if (outcome.user) {
+        if (!outcome.user.emailVerified) {
+          await refreshFirebaseUser(outcome.user);
+        }
         setUnauthorizedDomain(null);
         showToast(`${UI_COPY[getStoredLanguage()].toastSignedIn} ${outcome.user.email || ''}`, 'success');
       } else if (outcome.unauthorizedDomain) {
@@ -392,23 +427,45 @@ function AttendanceAppContent() {
     });
     const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      setIsEmailVerified(Boolean(firebaseUser?.emailVerified));
       setAuthReady(true);
-      if (!firebaseUser || !firebaseUser.emailVerified) {
+      if (!firebaseUser) {
+        autoReloadedUidRef.current = null;
+        setIsCheckingAuth(false);
         setIsAdminUser(false);
         setIsSuperAdmin(false);
         setMyAdminRequest(null);
         setAdminStatusReady(true);
+        return;
+      }
+      if (!firebaseUser.emailVerified) {
+        setIsAdminUser(false);
+        setIsSuperAdmin(false);
+        setMyAdminRequest(null);
+        setAdminStatusReady(true);
+        if (autoReloadedUidRef.current !== firebaseUser.uid) {
+          autoReloadedUidRef.current = firebaseUser.uid;
+          setIsCheckingAuth(true);
+          void refreshFirebaseUser(firebaseUser).finally(() => {
+            if (active) setIsCheckingAuth(false);
+          });
+        }
       } else {
+        autoReloadedUidRef.current = firebaseUser.uid;
+        setIsCheckingAuth(false);
         setIsSuperAdmin(isSuperAdminEmail(firebaseUser.email));
         setAdminStatusReady(false);
       }
     });
-    return () => unsubAuth();
-  }, [showToast]);
+    return () => {
+      active = false;
+      unsubAuth();
+    };
+  }, [showToast, refreshFirebaseUser]);
 
   // Subscribe to real-time admin approval & request status for signed-in Google user
   useEffect(() => {
-    if (!user || !user.emailVerified) return;
+    if (!user || !isEmailVerified) return;
     setAdminStatusReady(false);
     const unsubStatus = subscribeMyAdminStatus(user, {
       onStatus: ({ isApproved, isSuperAdmin: superFlag, request }) => {
@@ -426,11 +483,11 @@ function AttendanceAppContent() {
       },
     });
     return () => unsubStatus();
-  }, [user]);
+  }, [user, isEmailVerified, authRefreshNonce]);
 
   // Subscribe to all admin requests & approved admin accounts for Super Admin
   useEffect(() => {
-    if (!user || !user.emailVerified || !isSuperAdmin) {
+    if (!user || !isEmailVerified || !isSuperAdmin) {
       setAllAdminRequests([]);
       setAllApprovedAdmins([]);
       setAdminApprovalsOpen(false);
@@ -442,7 +499,7 @@ function AttendanceAppContent() {
       unsubReqs();
       unsubAdmins();
     };
-  }, [user, isSuperAdmin]);
+  }, [user, isEmailVerified, isSuperAdmin, authRefreshNonce]);
 
   const pendingAdminRequestsCount = useMemo(
     () => allAdminRequests.filter((r) => r.status === 'pending').length,
@@ -454,7 +511,7 @@ function AttendanceAppContent() {
     [language, meta]
   );
 
-  const storageScopeUid = user && user.emailVerified ? user.uid : 'guest';
+  const storageScopeUid = user && isEmailVerified ? user.uid : 'guest';
 
   useEffect(() => {
     setCustomRoles(loadLocalCustomRoles(storageScopeUid));
@@ -522,14 +579,14 @@ function AttendanceAppContent() {
   const canViewFullDashboard = useMemo(
     () =>
       canViewFullOrganizerWorkspace({
-        isSignedInVerified: Boolean(user && user.emailVerified),
+        isSignedInVerified: Boolean(user && isEmailVerified),
         userUid: user?.uid,
         userEmail: user?.email,
         isAdminUser,
         sessionOwnerId: meta.ownerId,
         enteredViaParticipantLink,
       }),
-    [user, isAdminUser, meta.ownerId, enteredViaParticipantLink]
+    [user, isEmailVerified, isAdminUser, meta.ownerId, enteredViaParticipantLink]
   );
 
   const handleToggleAdminVoice = useCallback(
@@ -597,7 +654,7 @@ function AttendanceAppContent() {
   useEffect(() => {
     if (!authReady) return;
 
-    const isVerifiedAccount = Boolean(user && user.emailVerified);
+    const isVerifiedAccount = Boolean(user && isEmailVerified);
     if (isVerifiedAccount && !adminStatusReady) {
       return;
     }
@@ -860,9 +917,22 @@ function AttendanceAppContent() {
           () => {}
         );
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
+        console.error('Failed to ensure cloud session:', err);
         setIsCloudConnected(false);
+        if (!isParticipantMode && !enteredViaParticipantLink) {
+          const fallbackMeta =
+            loadLocalMeta(sessionId, user.uid) || createDefaultSessionMeta(sessionId, user.uid);
+          const ownedFallback: SessionMeta =
+            fallbackMeta.ownerId === user.uid ? fallbackMeta : { ...fallbackMeta, ownerId: user.uid };
+          metaRef.current = ownedFallback;
+          setMeta(ownedFallback);
+          saveLocalMeta(ownedFallback, user.uid);
+          setEntries(dedupeEntriesById(loadLocalEntries(sessionId, user.uid)));
+          setPhotos(loadLocalPhotos(sessionId, user.uid));
+          showToast(UI_COPY[languageRef.current].toastCloudLoadFallback, 'error');
+        }
         setLoadingSession(false);
       });
 
@@ -871,7 +941,19 @@ function AttendanceAppContent() {
       unsubSession?.();
       unsubSessionsList?.();
     };
-  }, [authReady, adminStatusReady, user, isAdminUser, sessionId, isParticipantMode, enteredViaParticipantLink]);
+  }, [
+    authReady,
+    adminStatusReady,
+    user,
+    isEmailVerified,
+    authRefreshNonce,
+    sessionRetryNonce,
+    isAdminUser,
+    sessionId,
+    isParticipantMode,
+    enteredViaParticipantLink,
+    showToast,
+  ]);
 
   const isInspectingSubAdmin = Boolean(isSuperAdmin && inspectedAdmin);
 
@@ -1901,6 +1983,12 @@ function AttendanceAppContent() {
         return;
       }
       if (outcome.user) {
+        if (!outcome.user.emailVerified) {
+          await refreshFirebaseUser(outcome.user);
+        } else {
+          setIsEmailVerified(true);
+          setAuthRefreshNonce((n) => n + 1);
+        }
         setUnauthorizedDomain(null);
         showToast(`${t.toastSignedIn} ${outcome.user.email || ''}`, 'success');
       } else {
@@ -1916,7 +2004,29 @@ function AttendanceAppContent() {
     }
   };
 
+  const handleRecheckAuthStatus = async () => {
+    if (!user) return;
+    setIsCheckingAuth(true);
+    try {
+      const verified = await refreshFirebaseUser(user);
+      if (verified) {
+        showToast(`${t.toastSignedIn} ${auth.currentUser?.email || user.email || ''}`, 'success');
+      } else {
+        showToast(t.toastAuthStillUnverified, 'error');
+      }
+    } finally {
+      setIsCheckingAuth(false);
+    }
+  };
+
+  const handleRetryWorkspaceLoad = () => {
+    if (!user || !isEmailVerified) return;
+    setLoadingSession(true);
+    setSessionRetryNonce((n) => n + 1);
+  };
+
   const handleGoogleSignOut = async () => {
+    autoReloadedUidRef.current = null;
     await signOutFirebase();
     showToast(t.toastSignedOut, 'info');
   };
@@ -2400,7 +2510,8 @@ function AttendanceAppContent() {
         ) : !canViewFullDashboard && !enteredViaParticipantLink ? (
           <div className="max-w-lg mx-auto py-8 sm:py-14">
             {!authReady ||
-            (user && user.emailVerified && (!adminStatusReady || (isAdminUser && loadingSession))) ? (
+            isCheckingAuth ||
+            (user && isEmailVerified && (!adminStatusReady || (isAdminUser && loadingSession))) ? (
               <section
                 data-testid="admin-signin-gate"
                 className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
@@ -2413,7 +2524,62 @@ function AttendanceAppContent() {
                   <p className="text-sm font-medium text-slate-700">{t.adminGateChecking}</p>
                 </div>
               </section>
-            ) : user && user.emailVerified && !isAdminUser ? (
+            ) : user && !isEmailVerified ? (
+              <section
+                data-testid="admin-unverified-card"
+                className="bg-white border border-amber-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto border border-amber-200">
+                  <AlertTriangle className="w-8 h-8" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                    {t.adminUnverifiedTitle}
+                  </h1>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {t.adminUnverifiedDesc}
+                  </p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-left">
+                  <div className="min-w-0">
+                    <span className="text-slate-500">{t.adminRequestEmailLabel} </span>
+                    <span className="font-mono font-semibold text-slate-800 break-all">
+                      {user.email || user.displayName}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignOut()}
+                    className="text-slate-600 hover:text-slate-900 font-medium underline shrink-0"
+                  >
+                    {t.signOut}
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isCheckingAuth}
+                    onClick={() => void handleRecheckAuthStatus()}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isCheckingAuth ? 'animate-spin' : ''}`} />
+                    <span>{t.adminUnverifiedRecheckBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSigningIn}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>{isSigningIn ? t.signingIn : t.adminUnverifiedSwitchBtn}</span>
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 pt-3 border-t border-slate-100">
+                  {t.adminGateParticipantHint}
+                </p>
+              </section>
+            ) : user && isEmailVerified && !isAdminUser ? (
               <section
                 data-testid="admin-request-card"
                 className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 shadow-xs"
@@ -2547,6 +2713,41 @@ function AttendanceAppContent() {
                 <p className="text-xs text-slate-500 text-center pt-2 border-t border-slate-100">
                   {t.adminGateParticipantHint}
                 </p>
+              </section>
+            ) : user && isEmailVerified && isAdminUser ? (
+              <section
+                data-testid="admin-workspace-retry-card"
+                className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-xs"
+              >
+                <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto border border-amber-200">
+                  <AlertTriangle className="w-8 h-8" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                    {t.adminWorkspaceRetryTitle}
+                  </h1>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {t.adminWorkspaceRetryDesc}
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleRetryWorkspaceLoad}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>{t.adminWorkspaceRetryBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignOut()}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>{t.signOut}</span>
+                  </button>
+                </div>
               </section>
             ) : (
               <section
