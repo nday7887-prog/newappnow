@@ -1075,6 +1075,15 @@ export async function updateCloudSessionMeta(
     return true;
   };
 
+  const isPermissionDeniedFirestoreError = (error: unknown): boolean => {
+    const { code, message } = getFirestoreErrorCodeAndMessage(error);
+    return (
+      code === 'permission-denied' ||
+      message.includes('missing or insufficient permissions') ||
+      message.includes('permission-denied')
+    );
+  };
+
   const writeAttempt = async (): Promise<void> => {
     try {
       await updateDoc(docRef, payload);
@@ -1082,6 +1091,20 @@ export async function updateCloudSessionMeta(
       if (isNotFoundFirestoreError(err)) {
         const created = await tryCreateIfMissingOwner();
         if (created) return;
+      } else if (isPermissionDeniedFirestoreError(err)) {
+        const snap = await getDoc(docRef).catch(() => null);
+        if (snap && !snap.exists()) {
+          const created = await tryCreateIfMissingOwner();
+          if (created) return;
+        } else if (snap && snap.exists()) {
+          const data = snap.data() as Record<string, unknown>;
+          const unexpectedKeys = Object.keys(data).filter(
+            (k) => k !== 'ownerId' && k !== 'createdAt' && k !== 'updatedAt' && !UPDATABLE_SESSION_KEYS.has(k as keyof SessionMeta)
+          );
+          if (unexpectedKeys.length > 0) {
+            console.warn('Firestore session doc has unexpected keys:', { sessionId, unexpectedKeys });
+          }
+        }
       }
       throw err;
     }
