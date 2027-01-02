@@ -51,7 +51,7 @@ service cloud.firestore {
 
     function isOptionalEpochMs(data, field) {
       return !(field in data) || (
-        (data[field] is int || data[field] is float)
+        data[field] is number
         && data[field] >= 0
         && data[field] <= 4102444800000
       );
@@ -307,9 +307,9 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isApprovedAdmin()
+      allow update: if resource != null
+        && isApprovedAdmin()
         && isValidId(sessionId)
-        && isValidSession(incoming())
         && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -325,7 +325,8 @@ service cloud.firestore {
           'reportReporterLabel', 'isPublicCheckIn', 'allowParticipantViewList',
           'checkInOpenAtMs', 'checkInCloseAtMs', 'viewListOpenAtMs', 'viewListCloseAtMs',
           'isDeleted', 'updatedAt'
-        ]);
+        ])
+        && isValidSession(incoming());
 
       allow delete: if isValidId(sessionId) && isApprovedAdmin() && existing().ownerId == request.auth.uid;
 

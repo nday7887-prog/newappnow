@@ -999,13 +999,11 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function updateCloudSessionMeta(
-  sessionId: string,
+export function buildSessionUpdatePayload(
   meta: SessionMeta,
-  patch?: Partial<SessionMeta>
-): Promise<void> {
-  const path = `sessions/${sessionId}`;
-  const docRef = doc(db, 'sessions', sessionId);
+  patch?: Partial<SessionMeta>,
+  existingData?: Record<string, unknown>
+): Record<string, unknown> {
   const sanitized = sanitizeSessionMetaForSave(meta);
 
   const fullPayload: Record<string, unknown> = {
@@ -1050,14 +1048,69 @@ export async function updateCloudSessionMeta(
     payload = {};
     for (const key of Object.keys(patch) as Array<keyof SessionMeta>) {
       if (UPDATABLE_SESSION_KEYS.has(key) && key in fullPayload) {
+        const nextVal = fullPayload[key];
+        if (!existingData || !(key in existingData) || existingData[key] !== nextVal) {
+          payload[key] = nextVal;
+        }
+      }
+    }
+  } else if (existingData) {
+    payload = {};
+    for (const key of Object.keys(fullPayload)) {
+      if (!(key in existingData) || existingData[key] !== fullPayload[key]) {
         payload[key] = fullPayload[key];
       }
     }
-    if (Object.keys(payload).length === 0) return;
   } else {
-    payload = fullPayload;
+    payload = { ...fullPayload };
   }
-  payload.updatedAt = serverTimestamp();
+  return payload;
+}
+
+function summarizePayloadForDiagnostic(payload: Record<string, unknown>): Record<string, string> {
+  const summary: Record<string, string> = {};
+  for (const [key, val] of Object.entries(payload)) {
+    if (key === 'updatedAt') {
+      summary[key] = 'serverTimestamp';
+    } else if (typeof val === 'string') {
+      summary[key] = `string(len=${val.length})`;
+    } else if (typeof val === 'number') {
+      summary[key] = `number(${Number.isFinite(val) ? val : 'non-finite'})`;
+    } else if (typeof val === 'boolean') {
+      summary[key] = `boolean(${val})`;
+    } else {
+      summary[key] = typeof val;
+    }
+  }
+  return summary;
+}
+
+function buildFullSessionCreatePayload(
+  meta: SessionMeta,
+  ownerId: string
+): Record<string, unknown> {
+  return {
+    ...buildSessionUpdatePayload(meta),
+    ownerId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function updateCloudSessionMeta(
+  sessionId: string,
+  meta: SessionMeta,
+  patch?: Partial<SessionMeta>
+): Promise<void> {
+  const path = `sessions/${sessionId}`;
+  const docRef = doc(db, 'sessions', sessionId);
+  const dataPayload = buildSessionUpdatePayload(meta, patch);
+  if (Object.keys(dataPayload).length === 0) return;
+
+  const payload: Record<string, unknown> = {
+    ...dataPayload,
+    updatedAt: serverTimestamp(),
+  };
 
   const tryCreateIfMissingOwner = async (): Promise<boolean> => {
     const currentUser = auth.currentUser;
@@ -1066,12 +1119,7 @@ export async function updateCloudSessionMeta(
     if (owner && owner !== 'local' && owner !== 'guest' && owner !== currentUser.uid) {
       return false;
     }
-    await setDoc(docRef, {
-      ...fullPayload,
-      ownerId: currentUser.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(docRef, buildFullSessionCreatePayload(meta, currentUser.uid));
     return true;
   };
 
@@ -1098,12 +1146,56 @@ export async function updateCloudSessionMeta(
           if (created) return;
         } else if (snap && snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
+          const currentUser = auth.currentUser;
+          const ownerMatches = Boolean(currentUser && data.ownerId === currentUser.uid);
+          const minimalPayload = buildSessionUpdatePayload(meta, patch, data);
+          const retryPayload: Record<string, unknown> =
+            Object.keys(minimalPayload).length > 0
+              ? { ...minimalPayload, updatedAt: serverTimestamp() }
+              : payload;
           const unexpectedKeys = Object.keys(data).filter(
-            (k) => k !== 'ownerId' && k !== 'createdAt' && k !== 'updatedAt' && !UPDATABLE_SESSION_KEYS.has(k as keyof SessionMeta)
+            (k) =>
+              k !== 'ownerId' &&
+              k !== 'createdAt' &&
+              k !== 'updatedAt' &&
+              !UPDATABLE_SESSION_KEYS.has(k as keyof SessionMeta)
           );
-          if (unexpectedKeys.length > 0) {
-            console.warn('Firestore session doc has unexpected keys:', { sessionId, unexpectedKeys });
+          if (ownerMatches && currentUser) {
+            try {
+              await currentUser.getIdToken(true);
+              await updateDoc(docRef, retryPayload);
+              return;
+            } catch (retryErr) {
+              const { code } = getFirestoreErrorCodeAndMessage(retryErr);
+              console.error(
+                'Session update permission diagnostic:',
+                JSON.stringify({
+                  sessionId,
+                  retryErrorCode: code,
+                  ownerMatches,
+                  existingKeyCount: Object.keys(data).length,
+                  unexpectedKeys,
+                  hasCreatedAtTimestamp: data.createdAt instanceof Timestamp,
+                  hasUpdatedAtTimestamp: data.updatedAt instanceof Timestamp,
+                  emailVerified: currentUser.emailVerified,
+                  payloadSummary: summarizePayloadForDiagnostic(retryPayload),
+                })
+              );
+              throw retryErr;
+            }
           }
+          console.error(
+            'Session update permission mismatch:',
+            JSON.stringify({
+              sessionId,
+              ownerMatches,
+              existingKeyCount: Object.keys(data).length,
+              unexpectedKeys,
+              hasCreatedAtTimestamp: data.createdAt instanceof Timestamp,
+              hasUpdatedAtTimestamp: data.updatedAt instanceof Timestamp,
+              payloadSummary: summarizePayloadForDiagnostic(payload),
+            })
+          );
         }
       }
       throw err;
