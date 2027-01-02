@@ -1,6 +1,6 @@
-import React from 'react';
-import { Plus, Trash2, Users } from 'lucide-react';
-import type { AppLanguage, AttendanceEntry } from '../types/attendance';
+import React, { useEffect } from 'react';
+import { ListChecks, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import type { AppLanguage, AttendanceEntry, RoleSortConfig } from '../types/attendance';
 import type {
   CustomTableRow,
   IndividualReportRows,
@@ -9,12 +9,17 @@ import type {
 } from '../types/reportTemplates';
 import { generateRecordId } from '../utils/attendanceLogic';
 import { UI_COPY } from '../utils/i18n';
-import { formatAttendeesFromEntries } from '../utils/reportTemplates';
+import {
+  formatAttendeesFromEntries,
+  formatCompositionSummaryText,
+} from '../utils/reportTemplates';
+import { InvitationMailMergePanel } from './InvitationMailMergePanel';
 import { SmoothInput, SmoothTextarea } from './SmoothField';
 
 interface TemplateReportFormEditorProps {
   language: AppLanguage;
   entries: readonly AttendanceEntry[];
+  roleSortConfig?: RoleSortConfig;
   templateState: SessionReportTemplatesState;
   customTemplates: readonly ReportTemplateSchema[];
   onChangeState: (next: SessionReportTemplatesState) => void;
@@ -28,13 +33,29 @@ const LABEL_CLS = 'block text-xs font-semibold text-slate-700 mb-1';
 export function TemplateReportFormEditor({
   language,
   entries,
+  roleSortConfig,
   templateState,
   customTemplates,
   onChangeState,
   onNotify,
 }: TemplateReportFormEditorProps) {
   const t = UI_COPY[language];
+  const isEn = language === 'en';
   const id = templateState.activeTemplateId;
+
+  // Automatically keep meeting minutes attendees synced when auto-sync is enabled
+  useEffect(() => {
+    if (id !== 'meeting_minutes') return;
+    const d = templateState.meetingMinutes;
+    if (!d.autoSyncAttendees) return;
+    const nextText = formatAttendeesFromEntries(entries, language);
+    if (nextText !== d.attendees) {
+      onChangeState({
+        ...templateState,
+        meetingMinutes: { ...d, attendees: nextText },
+      });
+    }
+  }, [id, entries, language, templateState, onChangeState]);
 
   if (id === 'meeting_minutes') {
     const d = templateState.meetingMinutes;
@@ -49,6 +70,37 @@ export function TemplateReportFormEditor({
       const listText = formatAttendeesFromEntries(entries, language);
       patch({ attendees: listText });
       onNotify(t.autoFillAttendeesToast(entries.length), 'success');
+    };
+
+    const handleFillComposition = () => {
+      if (entries.length === 0) {
+        onNotify(t.autoFillNoEntriesToast, 'info');
+        return;
+      }
+      const compText = formatCompositionSummaryText(entries, roleSortConfig, language);
+      patch({ attendees: compText, autoSyncAttendees: false });
+      onNotify(
+        isEn
+          ? 'Participant composition summary inserted!'
+          : 'បានបញ្ចូលសេចក្តីសង្ខេបសមាសភាពចូលរួមរួចរាល់!',
+        'success'
+      );
+    };
+
+    const handleToggleAutoSync = () => {
+      const nextAuto = !d.autoSyncAttendees;
+      if (nextAuto) {
+        const nextText = formatAttendeesFromEntries(entries, language);
+        patch({ autoSyncAttendees: true, attendees: nextText });
+        onNotify(
+          isEn
+            ? 'Auto-sync with attendance enabled.'
+            : 'បានបើកការទាញវត្តមានស្វ័យប្រវត្តិ។',
+          'success'
+        );
+      } else {
+        patch({ autoSyncAttendees: false });
+      }
     };
 
     const addAbsentee = () =>
@@ -120,23 +172,55 @@ export function TemplateReportFormEditor({
         </div>
 
         <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <label className="text-xs font-semibold text-slate-700">បានអញ្ជើញចូលរួមប្រជុំមាន</label>
-            <button
-              type="button"
-              onClick={handleAutoFill}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>
-                {t.autoFillAttendeesBtn} ({entries.length})
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="minutes-auto-sync-toggle"
+                onClick={handleToggleAutoSync}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 border rounded-md text-[11px] font-semibold transition-colors ${
+                  d.autoSyncAttendees
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <RefreshCw className={`w-3 h-3 ${d.autoSyncAttendees ? 'text-emerald-600' : ''}`} />
+                <span>
+                  {isEn
+                    ? d.autoSyncAttendees
+                      ? 'Auto: ON'
+                      : 'Auto: OFF'
+                    : d.autoSyncAttendees
+                      ? 'ស្វ័យប្រវត្តិ៖ បើក'
+                      : 'ស្វ័យប្រវត្តិ៖ បិទ'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoFill}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>
+                  {t.autoFillAttendeesBtn} ({entries.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="minutes-fill-composition-btn"
+                onClick={handleFillComposition}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-md text-[11px] font-semibold transition-colors"
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Composition Summary' : 'សង្ខេបសមាសភាព'}</span>
+              </button>
+            </div>
           </div>
           <SmoothTextarea
             rows={4}
             value={d.attendees}
-            onValueChange={(v) => patch({ attendees: v })}
+            onValueChange={(v) => patch({ attendees: v, autoSyncAttendees: false })}
             placeholder="១- លោក ... ជា ...\n២- អ្នកស្រី ... ជា ..."
             className={INPUT_CLS}
           />
@@ -387,9 +471,19 @@ export function TemplateReportFormEditor({
     const d = templateState.invitationLetter;
     const patch = (p: Partial<typeof d>) =>
       onChangeState({ ...templateState, invitationLetter: { ...d, ...p } });
+    const hasActiveRecipients =
+      Array.isArray(d.recipients) && d.recipients.some((r) => r.selected && r.fullName.trim());
 
     return (
       <div className="space-y-3.5">
+        <InvitationMailMergePanel
+          language={language}
+          entries={entries}
+          data={d}
+          onPatch={patch}
+          onNotify={onNotify}
+        />
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={LABEL_CLS}>ឈ្មោះអង្គភាព (ខាងឆ្វេង)</label>
@@ -411,26 +505,30 @@ export function TemplateReportFormEditor({
               className={INPUT_CLS}
             />
           </div>
-          <div>
-            <label className={LABEL_CLS}>សូមអញ្ជើញ លោក/លោកស្រី</label>
-            <SmoothInput
-              type="text"
-              value={d.inviteeName}
-              onValueChange={(v) => patch({ inviteeName: v })}
-              placeholder="ឈ្មោះអ្នកត្រូវអញ្ជើញ..."
-              className={INPUT_CLS}
-            />
-          </div>
-          <div>
-            <label className={LABEL_CLS}>ឋានៈ</label>
-            <SmoothInput
-              type="text"
-              value={d.inviteeRole}
-              onValueChange={(v) => patch({ inviteeRole: v })}
-              placeholder="តួនាទី / ឋានៈ..."
-              className={INPUT_CLS}
-            />
-          </div>
+          {!hasActiveRecipients && (
+            <>
+              <div>
+                <label className={LABEL_CLS}>សូមអញ្ជើញ លោក/លោកស្រី (ទម្រង់តែម្នាក់)</label>
+                <SmoothInput
+                  type="text"
+                  value={d.inviteeName}
+                  onValueChange={(v) => patch({ inviteeName: v })}
+                  placeholder="ឈ្មោះអ្នកត្រូវអញ្ជើញ..."
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLS}>ឋានៈ</label>
+                <SmoothInput
+                  type="text"
+                  value={d.inviteeRole}
+                  onValueChange={(v) => patch({ inviteeRole: v })}
+                  placeholder="តួនាទី / ឋានៈ..."
+                  className={INPUT_CLS}
+                />
+              </div>
+            </>
+          )}
         </div>
         <div>
           <label className={LABEL_CLS}>ចូលរួមប្រជុំពិភាក្សាការងារ</label>

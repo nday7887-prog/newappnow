@@ -1,16 +1,22 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkCheck,
   Calendar,
   Camera,
+  Copy,
   Eye,
+  Facebook,
   FileImage,
   FileText,
+  Hash,
   ImagePlus,
   Languages,
   LayoutTemplate,
   Pencil,
   Plus,
   RefreshCw,
+  Save,
+  Settings2,
   Sparkles,
   Stamp,
   Trash2,
@@ -44,8 +50,26 @@ import {
   formatOfficialSolarDate,
 } from '../utils/khmerLunarDate';
 import { compressImageFileToDataUrl } from '../utils/photoCompress';
-import { BUILT_IN_REPORT_TEMPLATE_OPTIONS } from '../utils/reportTemplates';
+import {
+  formatReportRefNumber,
+  hasConcreteReportReference,
+  issueNextReportNumber,
+  loadReportNumberingConfig,
+  saveReportNumberingConfig,
+  type ReportNumberingConfig,
+} from '../utils/reportNumbering';
+import {
+  BUILT_IN_REPORT_TEMPLATE_OPTIONS,
+  formatCompositionSummaryText,
+} from '../utils/reportTemplates';
 import { countTranslatedFields } from '../utils/reportTranslation';
+import {
+  clearSignaturePreset,
+  loadSavedSignatures,
+  saveSignaturePreset,
+  type SavedSignatureSlot,
+  type SavedSignaturesStore,
+} from '../utils/savedSignatures';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { ReportTranslationModal } from './ReportTranslationModal';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
@@ -58,10 +82,12 @@ interface OrganizerAndReportSectionProps {
   photos: readonly AppendixPhoto[];
   language: AppLanguage;
   roleSortConfig?: RoleSortConfig;
+  storageScopeUid?: string | null;
   templateState?: SessionReportTemplatesState;
   customTemplates?: readonly ReportTemplateSchema[];
   onTemplateStateChange?: (next: SessionReportTemplatesState) => void;
   onOpenTemplateBuilder?: (editTemplateId?: string | null) => void;
+  onOpenSocialPost?: () => void;
   onLanguageChange: (language: AppLanguage) => void;
   onMetaChange: (patch: Partial<SessionMeta>, commitCloud?: boolean) => void;
   onAddPhoto: (photo: AppendixPhoto) => Promise<void>;
@@ -79,10 +105,12 @@ export function OrganizerAndReportSection({
   photos,
   language,
   roleSortConfig = DEFAULT_ROLE_SORT_CONFIG,
+  storageScopeUid = 'guest',
   templateState,
   customTemplates = [],
   onTemplateStateChange,
   onOpenTemplateBuilder,
+  onOpenSocialPost,
   onLanguageChange,
   onMetaChange,
   onAddPhoto,
@@ -95,6 +123,19 @@ export function OrganizerAndReportSection({
   const [activeTab, setActiveTab] = useState<ReportTab>('header_process');
   const [translationModalOpen, setTranslationModalOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [savedSigs, setSavedSigs] = useState<SavedSignaturesStore>(() =>
+    loadSavedSignatures(storageScopeUid)
+  );
+  const [numConfig, setNumConfig] = useState<ReportNumberingConfig>(() =>
+    loadReportNumberingConfig(storageScopeUid)
+  );
+  const [numSettingsOpen, setNumSettingsOpen] = useState(false);
+  const autoIssuedSessionRef = useRef<string>('');
+
+  useEffect(() => {
+    setSavedSigs(loadSavedSignatures(storageScopeUid));
+    setNumConfig(loadReportNumberingConfig(storageScopeUid));
+  }, [storageScopeUid]);
 
   const t = UI_COPY[language];
   const isEn = language === 'en';
@@ -115,8 +156,116 @@ export function OrganizerAndReportSection({
 
   const handleApplyOfficialTemplate = () => {
     const patch = createOfficialReportTemplateDefaults(meta, language);
+    if (numConfig.autoEnabled && !hasConcreteReportReference(meta.reportReference)) {
+      const { referenceText, nextConfig } = issueNextReportNumber(storageScopeUid, numConfig);
+      setNumConfig(nextConfig);
+      patch.reportReference = referenceText;
+    }
     onMetaChange(patch, true);
     onNotify(t.templateInsertedToast, 'success');
+  };
+
+  // Auto-issue next report reference number once per session when Auto mode is turned ON and ref is blank
+  useEffect(() => {
+    if (!numConfig.autoEnabled) return;
+    if (hasConcreteReportReference(meta.reportReference)) return;
+    if (autoIssuedSessionRef.current === meta.id) return;
+    autoIssuedSessionRef.current = meta.id;
+    const { referenceText, nextConfig } = issueNextReportNumber(storageScopeUid, numConfig);
+    setNumConfig(nextConfig);
+    onMetaChange({ reportReference: referenceText }, true);
+  }, [meta.id, meta.reportReference, numConfig, storageScopeUid, onMetaChange]);
+
+  const handleSaveSigPreset = (slot: SavedSignatureSlot) => {
+    const isApprover = slot === 'approver';
+    const sig = isApprover ? meta.reportApprovalSignature : meta.organizerSignature;
+    if (!sig) {
+      onNotify(
+        isEn ? 'Please draw or upload a signature first.' : 'សូមគូស ឬបញ្ចូលរូបភាពហត្ថលេខាជាមុនសិន។',
+        'info'
+      );
+      return;
+    }
+    const next = saveSignaturePreset(storageScopeUid, slot, {
+      name: isApprover ? meta.reportApprovalName : meta.organizerName,
+      role: isApprover ? meta.reportApprovalTitle : meta.organizerRole,
+      signature: sig,
+    });
+    setSavedSigs(next);
+    onNotify(
+      isEn
+        ? isApprover
+          ? 'Head of Organization signature saved!'
+          : 'Report Maker signature saved!'
+        : isApprover
+          ? 'បានរក្សាទុកហត្ថលេខាប្រធានអង្គភាពរួចរាល់!'
+          : 'បានរក្សាទុកហត្ថលេខាអ្នកធ្វើរបាយការណ៍រួចរាល់!',
+      'success'
+    );
+  };
+
+  const handleApplySigPreset = (slot: SavedSignatureSlot) => {
+    const preset = savedSigs[slot];
+    if (!preset) return;
+    if (slot === 'approver') {
+      const patch: Partial<SessionMeta> = { reportApprovalSignature: preset.signature };
+      if (!meta.reportApprovalName.trim() && preset.name) patch.reportApprovalName = preset.name;
+      if (!meta.reportApprovalTitle.trim() && preset.role) patch.reportApprovalTitle = preset.role;
+      onMetaChange(patch, true);
+    } else {
+      const patch: Partial<SessionMeta> = { organizerSignature: preset.signature };
+      if (!meta.organizerName.trim() && preset.name) patch.organizerName = preset.name;
+      if (!meta.organizerRole.trim() && preset.role) patch.organizerRole = preset.role;
+      onMetaChange(patch, true);
+    }
+    onNotify(
+      isEn ? 'Saved signature applied!' : 'បានបញ្ចូលហត្ថលេខាដែលបានរក្សាទុករួចរាល់!',
+      'success'
+    );
+  };
+
+  const handleClearSigPreset = (slot: SavedSignatureSlot) => {
+    setSavedSigs(clearSignaturePreset(storageScopeUid, slot));
+    onNotify(
+      isEn ? 'Saved signature removed.' : 'បានលុបហត្ថលេខាដែលបានរក្សាទុក។',
+      'info'
+    );
+  };
+
+  const handleUpdateNumConfig = (patch: Partial<ReportNumberingConfig>) => {
+    const next = saveReportNumberingConfig(storageScopeUid, { ...numConfig, ...patch });
+    setNumConfig(next);
+    if (patch.autoEnabled === true) {
+      autoIssuedSessionRef.current = '';
+    }
+  };
+
+  const handleIssueNextRef = () => {
+    const { referenceText, nextConfig } = issueNextReportNumber(storageScopeUid, numConfig);
+    setNumConfig(nextConfig);
+    autoIssuedSessionRef.current = meta.id;
+    onMetaChange({ reportReference: referenceText }, true);
+    onNotify(
+      isEn ? `Assigned number: ${referenceText}` : `បានចេញលេខរៀង៖ ${referenceText}`,
+      'success'
+    );
+  };
+
+  const handleCopyComposition = async () => {
+    const summaryText = formatCompositionSummaryText(entries, roleSortConfig, language, enRolesMap);
+    if (!summaryText) {
+      onNotify(t.autoFillNoEntriesToast, 'info');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(summaryText);
+      onNotify(
+        isEn ? 'Composition summary copied!' : 'បានចម្លងសេចក្តីសង្ខេបសមាសភាពចូលរួមរួចរាល់!',
+        'success'
+      );
+    } catch {
+      onNotify(isEn ? 'Could not copy automatically.' : 'មិនអាចចម្លងស្វ័យប្រវត្តិបានទេ។', 'info');
+    }
   };
 
   const solarDateIsoValue = useMemo(
@@ -256,42 +405,100 @@ export function OrganizerAndReportSection({
             onCommit={(dataUrl) => onMetaChange({ organizerSignature: dataUrl }, true)}
             onNotify={onNotify}
           />
+
+          {/* Saved Report Maker / Organizer Signature Bar */}
+          <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-700">
+                {isEn ? 'Saved Reporter Signature' : 'រក្សាទុកហត្ថលេខាអ្នកធ្វើរបាយការណ៍'}
+              </span>
+              <button
+                type="button"
+                data-testid="save-reporter-sig-preset-btn"
+                onClick={() => handleSaveSigPreset('reporter')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
+              >
+                <Save className="w-3 h-3" />
+                <span>{isEn ? 'Save' : 'រក្សាទុក'}</span>
+              </button>
+            </div>
+            {savedSigs.reporter ? (
+              <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5">
+                <img
+                  src={savedSigs.reporter.signature}
+                  alt={savedSigs.reporter.name || 'Saved reporter signature'}
+                  className="h-8 w-16 object-contain bg-slate-50 rounded border border-slate-100 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-slate-800 truncate">
+                    {savedSigs.reporter.name || (isEn ? 'Saved Signature' : 'ហត្ថលេខាដែលបានរក្សាទុក')}
+                  </p>
+                  {savedSigs.reporter.role && (
+                    <p className="text-[10px] text-slate-500 truncate">{savedSigs.reporter.role}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="apply-reporter-sig-preset-btn"
+                  onClick={() => handleApplySigPreset('reporter')}
+                  className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold shrink-0 transition-colors"
+                >
+                  <BookmarkCheck className="w-3 h-3" />
+                  <span>{isEn ? 'Use' : 'ប្រើ'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleClearSigPreset('reporter')}
+                  aria-label={isEn ? 'Remove saved signature' : 'លុបហត្ថលេខាដែលបានរក្សាទុក'}
+                  className="p-1 text-rose-600 hover:bg-rose-50 rounded-md shrink-0 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-snug">
+                {isEn
+                  ? 'Save once to reuse your signature and name across future reports.'
+                  : 'ចុច «រក្សាទុក» ដើម្បីប្រើឡើងវិញលើរបាយការណ៍ក្រោយៗដោយមិនបាច់គូសថ្មី។'}
+              </p>
+            )}
+          </div>
         </div>
       </section>
 
       {/* Official Report Template & Appendix Card */}
       <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+        <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <FileText className="w-5 h-5 text-indigo-600 shrink-0" />
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">{t.reportSectionTitle}</h2>
+            <div className="min-w-0">
+              <h2 className="text-[15px] sm:text-base font-semibold text-slate-900 truncate">{t.reportSectionTitle}</h2>
               <p className="text-xs text-slate-500">
                 {t.reportSectionMeta(photos.length, stats.total)}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleApplyOfficialTemplate}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t.insertTemplateBtn}</span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t.insertTemplateBtn}</span>
             </button>
 
             <button
               type="button"
               data-testid="open-translation-prompt-btn"
               onClick={() => setTranslationModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              <Languages className="w-3.5 h-3.5" />
-              <span>{t.translationBtnLabel}</span>
+              <Languages className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t.translationBtnLabel}</span>
               {translatedFieldCount > 0 && (
-                <span className="font-semibold text-emerald-700">· {t.translationReadyBadge}</span>
+                <span className="font-semibold text-emerald-700 hidden sm:inline">· {t.translationReadyBadge}</span>
               )}
             </button>
 
@@ -299,13 +506,13 @@ export function OrganizerAndReportSection({
             <div
               role="group"
               aria-label={t.languageSwitcherLabel}
-              className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5"
+              className="grid grid-cols-2 sm:inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5"
             >
               <button
                 type="button"
                 aria-pressed={language === 'km'}
                 onClick={() => onLanguageChange('km')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
                   language === 'km'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -317,7 +524,7 @@ export function OrganizerAndReportSection({
                 type="button"
                 aria-pressed={language === 'en'}
                 onClick={() => onLanguageChange('en')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-2 sm:px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap text-center ${
                   language === 'en'
                     ? 'bg-white text-indigo-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -327,23 +534,35 @@ export function OrganizerAndReportSection({
               </button>
             </div>
 
+            {onOpenSocialPost && (
+              <button
+                type="button"
+                data-testid="report-open-facebook-btn"
+                onClick={onOpenSocialPost}
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 bg-[#1877F2]/10 hover:bg-[#1877F2]/20 text-[#1877F2] border border-[#1877F2]/30 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Facebook className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isEn ? 'Post FB' : 'បង្ហោះ FB'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenReportPreview}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 sm:py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{t.previewA4Btn}</span>
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t.previewA4Btn}</span>
             </button>
           </div>
         </div>
 
         {/* Report Format / Template Selector Bar */}
         {templateState && onTemplateStateChange && (
-          <div className="px-5 py-3 border-b border-slate-200 bg-indigo-50/40 space-y-2">
+          <div className="px-3.5 sm:px-5 py-3 border-b border-slate-200 bg-indigo-50/40 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                <LayoutTemplate className="w-3.5 h-3.5 text-indigo-600" />
+                <LayoutTemplate className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 <span>{t.reportTemplatePickerLabel}</span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -353,7 +572,7 @@ export function OrganizerAndReportSection({
                     <button
                       type="button"
                       onClick={() => onOpenTemplateBuilder(templateState.activeTemplateId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold rounded-lg transition-colors"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold rounded-lg transition-colors"
                     >
                       <Pencil className="w-3 h-3" />
                       <span>{t.editTemplateBtn}</span>
@@ -364,7 +583,7 @@ export function OrganizerAndReportSection({
                     type="button"
                     data-testid="open-template-builder-btn"
                     onClick={() => onOpenTemplateBuilder(null)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{t.createTemplateBtn}</span>
@@ -373,7 +592,7 @@ export function OrganizerAndReportSection({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5">
               {BUILT_IN_REPORT_TEMPLATE_OPTIONS.map((opt) => {
                 const active = templateState.activeTemplateId === opt.id;
                 return (
@@ -385,7 +604,7 @@ export function OrganizerAndReportSection({
                       onTemplateStateChange({ ...templateState, activeTemplateId: opt.id })
                     }
                     title={isEn ? opt.descEn : opt.descKm}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors text-center sm:text-left leading-snug sm:whitespace-nowrap ${
                       active
                         ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                         : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 hover:border-indigo-300'
@@ -404,7 +623,7 @@ export function OrganizerAndReportSection({
                     onClick={() =>
                       onTemplateStateChange({ ...templateState, activeTemplateId: tpl.id })
                     }
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                    className={`px-2.5 py-2 sm:py-1 rounded-lg text-[11px] font-semibold border transition-colors text-center sm:text-left leading-snug sm:whitespace-nowrap ${
                       active
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                         : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
@@ -419,13 +638,13 @@ export function OrganizerAndReportSection({
         )}
 
         {/* Sub-navigation Tabs */}
-        <div className="px-5 pt-3 border-b border-slate-200 flex flex-wrap gap-1.5 bg-slate-50/40">
+        <div className="px-3 sm:px-5 pt-2.5 sm:pt-3 border-b border-slate-200 flex flex-nowrap overflow-x-auto gap-1 sm:gap-1.5 bg-slate-50/40">
           {templateState && templateState.activeTemplateId !== 'standard_workshop' ? (
             <>
               <button
                 type="button"
                 onClick={() => setActiveTab('header_process')}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   activeTab !== 'footer_appendix'
                     ? 'border-indigo-600 text-indigo-700 bg-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -436,13 +655,13 @@ export function OrganizerAndReportSection({
               <button
                 type="button"
                 onClick={() => setActiveTab('footer_appendix')}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 ${
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'footer_appendix'
                     ? 'border-indigo-600 text-indigo-700 bg-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <FileImage className="w-3.5 h-3.5" />
+                <FileImage className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.tab3(photos.length)}</span>
               </button>
             </>
@@ -451,7 +670,7 @@ export function OrganizerAndReportSection({
               <button
                 type="button"
                 onClick={() => setActiveTab('header_process')}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'header_process'
                     ? 'border-indigo-600 text-indigo-700 bg-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -462,7 +681,7 @@ export function OrganizerAndReportSection({
               <button
                 type="button"
                 onClick={() => setActiveTab('results_next')}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors ${
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === 'results_next'
                     ? 'border-indigo-600 text-indigo-700 bg-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -473,20 +692,20 @@ export function OrganizerAndReportSection({
               <button
                 type="button"
                 onClick={() => setActiveTab('footer_appendix')}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 ${
+                className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'footer_appendix'
                     ? 'border-indigo-600 text-indigo-700 bg-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <FileImage className="w-3.5 h-3.5" />
+                <FileImage className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.tab3(photos.length)}</span>
               </button>
             </>
           )}
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-3.5 sm:p-5 space-y-4">
           {templateState &&
             templateState.activeTemplateId !== 'standard_workshop' &&
             activeTab !== 'footer_appendix' &&
@@ -494,6 +713,7 @@ export function OrganizerAndReportSection({
               <TemplateReportFormEditor
                 language={language}
                 entries={entries}
+                roleSortConfig={roleSortConfig}
                 templateState={templateState}
                 customTemplates={customTemplates}
                 onChangeState={onTemplateStateChange}
@@ -557,9 +777,54 @@ export function OrganizerAndReportSection({
                     />
                   </div>
                   <div>
-                    <label htmlFor="reportReference" className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t.reportReferenceLabel}
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                      <label htmlFor="reportReference" className="text-xs font-semibold text-slate-700">
+                        {t.reportReferenceLabel}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid="report-num-auto-toggle"
+                          onClick={() => handleUpdateNumConfig({ autoEnabled: !numConfig.autoEnabled })}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                            numConfig.autoEnabled
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Hash className="w-3 h-3" />
+                          <span>
+                            {isEn
+                              ? numConfig.autoEnabled
+                                ? 'Auto: ON'
+                                : 'Auto: OFF'
+                              : numConfig.autoEnabled
+                                ? 'ស្វ័យប្រវត្តិ៖ បើក'
+                                : 'ស្វ័យប្រវត្តិ៖ បិទ'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="report-num-issue-btn"
+                          onClick={handleIssueNextRef}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors"
+                        >
+                          <span>{isEn ? 'Next #' : 'ចេញលេខ'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNumSettingsOpen((v) => !v)}
+                          aria-label={isEn ? 'Numbering format settings' : 'កំណត់ទម្រង់លេខរៀង'}
+                          className={`p-1 rounded-md border transition-colors ${
+                            numSettingsOpen
+                              ? 'bg-slate-200 text-slate-900 border-slate-400'
+                              : 'bg-white text-slate-500 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Settings2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
                     <SmoothInput
                       id="reportReference"
                       type="text"
@@ -570,6 +835,71 @@ export function OrganizerAndReportSection({
                       placeholder={t.reportReferencePlaceholder}
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-battambang leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                     />
+                    {numSettingsOpen && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-[11px]">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              {isEn ? 'Prefix' : 'បុព្វបទ'}
+                            </label>
+                            <input
+                              type="text"
+                              value={numConfig.prefix}
+                              onChange={(e) => handleUpdateNumConfig({ prefix: e.target.value })}
+                              className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              {isEn ? 'Next #' : 'លេខបន្ទាប់'}
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={numConfig.nextNumber}
+                              onChange={(e) =>
+                                handleUpdateNumConfig({ nextNumber: Math.max(1, Number(e.target.value) || 1) })
+                              }
+                              className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
+                              {isEn ? 'Suffix' : 'បច្ច័យបទ'}
+                            </label>
+                            <input
+                              type="text"
+                              value={numConfig.suffix}
+                              onChange={(e) => handleUpdateNumConfig({ suffix: e.target.value })}
+                              className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-3">
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={numConfig.includeYear}
+                                onChange={(e) => handleUpdateNumConfig({ includeYear: e.target.checked })}
+                              />
+                              <span>{isEn ? 'Include year' : 'ដាក់ឆ្នាំ'}</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={numConfig.useKhmerDigits}
+                                onChange={(e) => handleUpdateNumConfig({ useKhmerDigits: e.target.checked })}
+                              />
+                              <span>{isEn ? 'Khmer digits' : 'លេខខ្មែរ'}</span>
+                            </label>
+                          </div>
+                          <span className="font-semibold text-indigo-700">
+                            {isEn ? 'Preview:' : 'គំរូ៖'} {formatReportRefNumber(numConfig)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -606,17 +936,35 @@ export function OrganizerAndReportSection({
                 />
               </div>
 
-              {/* Live II. Composition Preview */}
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-800">
-                    {t.liveCompositionTitle}
-                  </span>
-                  <span className="text-xs font-semibold text-indigo-700 tabular-nums">
-                    {isEn
-                      ? `Grand Total ${formatNum(stats.total)} · Female ${formatNum(stats.female)}`
-                      : `សរុបរួម ${formatNum(stats.total)} នាក់ · ស្រី ${formatNum(stats.female)} នាក់`}
-                  </span>
+              {/* Live II. Composition Preview (Auto-synced from Attendance) */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      {t.liveCompositionTitle}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                      {isEn ? 'Auto' : 'ស្វ័យប្រវត្តិ'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-indigo-700 tabular-nums">
+                      {isEn
+                        ? `Total ${formatNum(stats.total)} · F ${formatNum(stats.female)} · M ${formatNum(stats.male)}`
+                        : `សរុប ${formatNum(stats.total)} · ស្រី ${formatNum(stats.female)} · ប្រុស ${formatNum(stats.male)}`}
+                    </span>
+                    {entries.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="copy-composition-btn"
+                        onClick={() => void handleCopyComposition()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md text-[10px] font-semibold transition-colors"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{isEn ? 'Copy' : 'ចម្លង'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {roleSummaries.length > 0 ? (
                   <div className="text-xs text-slate-700 space-y-0.5 pl-2">
@@ -903,25 +1251,88 @@ export function OrganizerAndReportSection({
                 onNotify={onNotify}
               />
 
+              {/* Saved Head of Organization / Approver Signature Bar */}
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-700">
+                    {isEn
+                      ? 'Saved Head of Organization Signature'
+                      : 'រក្សាទុកហត្ថលេខាប្រធានអង្គភាព'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="save-approver-sig-preset-btn"
+                    onClick={() => handleSaveSigPreset('approver')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-semibold transition-colors"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>{isEn ? 'Save' : 'រក្សាទុក'}</span>
+                  </button>
+                </div>
+                {savedSigs.approver ? (
+                  <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5">
+                    <img
+                      src={savedSigs.approver.signature}
+                      alt={savedSigs.approver.name || 'Saved approver signature'}
+                      className="h-8 w-16 object-contain bg-slate-50 rounded border border-slate-100 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-semibold text-slate-800 truncate">
+                        {savedSigs.approver.name ||
+                          (isEn ? 'Saved Signature' : 'ហត្ថលេខាដែលបានរក្សាទុក')}
+                      </p>
+                      {savedSigs.approver.role && (
+                        <p className="text-[10px] text-slate-500 truncate">
+                          {savedSigs.approver.role}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="apply-approver-sig-preset-btn"
+                      onClick={() => handleApplySigPreset('approver')}
+                      className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] font-semibold shrink-0 transition-colors"
+                    >
+                      <BookmarkCheck className="w-3 h-3" />
+                      <span>{isEn ? 'Use' : 'ប្រើ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleClearSigPreset('approver')}
+                      aria-label={isEn ? 'Remove saved signature' : 'លុបហត្ថលេខាដែលបានរក្សាទុក'}
+                      className="p-1 text-rose-600 hover:bg-rose-50 rounded-md shrink-0 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    {isEn
+                      ? 'Save once to reuse the Head of Organization signature and title on future reports.'
+                      : 'ចុច «រក្សាទុក» ដើម្បីប្រើហត្ថលេខា និងឈ្មោះប្រធានអង្គភាពឡើងវិញលើរបាយការណ៍ក្រោយៗ។'}
+                  </p>
+                )}
+              </div>
+
               <div className="pt-2 border-t border-slate-200">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2.5">
                   <span className="text-sm font-medium text-slate-700">{t.appendixTitle}</span>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                     <button
                       type="button"
                       data-testid="open-live-camera-btn"
                       onClick={() => setCameraOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                     >
-                      <Camera className="w-4 h-4" />
-                      <span>{t.takeLivePhotoBtn}</span>
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{t.takeLivePhotoBtn}</span>
                     </button>
                     <label
                       htmlFor="appendixPhotoInput"
-                      className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                      className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                     >
-                      <ImagePlus className="w-4 h-4" />
-                      <span>{t.addPhotosBtn}</span>
+                      <ImagePlus className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{t.addPhotosBtn}</span>
                     </label>
                   </div>
                   <input

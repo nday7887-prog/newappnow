@@ -26,6 +26,10 @@ import {
   toKhmerDigits,
 } from './attendanceLogic';
 import { getLocalizedRoleLabel } from './i18n';
+import {
+  formatRecipientDisplayName,
+  getEffectiveInvitationRecipients,
+} from './invitationMailMerge';
 
 const STORAGE_PREFIX = 'khmer_attendance_v3_';
 
@@ -112,6 +116,7 @@ export function createDefaultMeetingMinutesData(meta?: Partial<SessionMeta>): Me
     meetingSubject: meta?.reportTitle || meta?.title || '',
     presidedBy: '',
     attendees: '',
+    autoSyncAttendees: true,
     leaderLine: '',
     leaderRole: '',
     absentees: [{ id: generateRecordId('abs'), name: '', role: '', reason: '' }],
@@ -148,6 +153,7 @@ export function createDefaultInvitationLetterData(
   return {
     institutionHeader: meta?.institutionHeader || '',
     inviterTitle: '',
+    inviteePrefix: 'លោក',
     inviteeName: '',
     inviteeRole: '',
     purpose: meta?.reportTitle || meta?.title || '',
@@ -156,6 +162,11 @@ export function createDefaultInvitationLetterData(
     venueAddress: meta?.reportLocation || '',
     datePlace: meta?.reportSolarDate || '',
     signatureFooter: 'ហត្ថលេខា ឈ្មោះ និង ត្រា',
+    recipients: [],
+    outputMode: 'letters',
+    envelopeSize: 'a4_fold',
+    envelopeSalutation: 'គោរពជូន',
+    envelopeSenderText: '',
   };
 }
 
@@ -318,7 +329,23 @@ export function loadLocalSessionTemplateState(
             : defaults.meetingMinutes.absentees,
       },
       missionReport: { ...defaults.missionReport, ...(parsed.missionReport || {}) },
-      invitationLetter: { ...defaults.invitationLetter, ...(parsed.invitationLetter || {}) },
+      invitationLetter: {
+        ...defaults.invitationLetter,
+        ...(parsed.invitationLetter || {}),
+        recipients: Array.isArray(parsed.invitationLetter?.recipients)
+          ? parsed.invitationLetter.recipients
+              .filter((r) => r && typeof r === 'object')
+              .map((r) => ({
+                id: typeof r.id === 'string' && r.id ? r.id : generateRecordId('rcp'),
+                prefix: typeof r.prefix === 'string' ? r.prefix : '',
+                fullName: typeof r.fullName === 'string' ? r.fullName : '',
+                role: typeof r.role === 'string' ? r.role : '',
+                organization: typeof r.organization === 'string' ? r.organization : '',
+                addressOrPhone: typeof r.addressOrPhone === 'string' ? r.addressOrPhone : '',
+                selected: r.selected !== false,
+              }))
+          : [],
+      },
       individualReport: {
         ...defaults.individualReport,
         ...(parsed.individualReport || {}),
@@ -386,6 +413,32 @@ export function formatAttendeesFromEntries(
     .join('\n');
 }
 
+export function formatCompositionSummaryText(
+  entries: readonly AttendanceEntry[],
+  roleSortConfig?: RoleSortConfig,
+  language: AppLanguage = 'km',
+  enRolesMap?: Record<string, string>
+): string {
+  if (entries.length === 0) return '';
+  const isEn = language === 'en';
+  const fmt = (n: number) => (isEn ? String(n) : toKhmerDigits(n));
+  const stats = calculateAttendanceStats(entries);
+  const roles = calculateRoleSummaries(entries, roleSortConfig);
+
+  const header = isEn
+    ? `Total: ${fmt(stats.total)} participants (Female: ${fmt(stats.female)}, Male: ${fmt(stats.male)})`
+    : `សរុបរួមចំនួន ${fmt(stats.total)} នាក់ (ស្រី ${fmt(stats.female)} នាក់, ប្រុស ${fmt(stats.male)} នាក់)៖`;
+
+  const lines = roles.map((r) => {
+    const label = getLocalizedRoleLabel(r.role, language, enRolesMap);
+    return isEn
+      ? `− ${label}: ${fmt(r.total)} (Female: ${fmt(r.female)})`
+      : `− ${label}៖ សរុប ${fmt(r.total)} នាក់ (ស្រី ${fmt(r.female)} នាក់)`;
+  });
+
+  return [header, ...lines].join('\n');
+}
+
 const ROMAN_LIST = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
 export function computePeriodicSectionNumbers(data: PeriodicSummaryData): {
@@ -439,9 +492,11 @@ export function hasNonStandardTemplateContent(
   }
   if (id === 'invitation_letter') {
     const d = state.invitationLetter;
+    const hasRecipients = Array.isArray(d.recipients) && d.recipients.some((r) => r.fullName.trim());
     return Boolean(
       d.inviterTitle.trim() ||
         d.inviteeName.trim() ||
+        hasRecipients ||
         d.purpose.trim() ||
         d.venueAddress.trim() ||
         d.dateTime.trim()
@@ -670,26 +725,102 @@ export function buildTemplateWordExportHtml(params: {
     `;
   } else if (id === 'invitation_letter') {
     const d = templateState.invitationLetter;
-    bodyHtml = `
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px;">
-        <tr>
-          <td style="width: 38%; vertical-align: top; font-family: ${headingFont}; font-size: 10.5pt;">
-            ${d.institutionHeader.trim() ? escapeHtmlText(d.institutionHeader).replace(/\n/g, '<br/>') : 'ឈ្មោះអង្គភាព ......'}
-          </td>
-          <td style="width: 62%; vertical-align: top;">${nationHeader}</td>
-        </tr>
-      </table>
-      <p style="text-align: center; font-family: ${headingFont}; font-size: 12pt; margin: 16px 0;">លិខិតអញ្ជើញ</p>
-      <p style="margin: 6px 0; text-indent: 24px; line-height: 1.75;">
-        ${dotted(d.inviterTitle, 'នាយកសាលា .................')} មានកិត្តិយសសូមអញ្ជើញ លោក ${dotted(d.inviteeName)}
-        ឋានៈ ${dotted(d.inviteeRole)} ចូលរួមប្រជុំពិភាក្សាការងារ៖ ${dotted(d.purpose)}
-      </p>
-      <p style="margin: 10px 0 4px; font-weight: bold;">របៀបវារៈ៖</p>
-      ${linesToHtml(d.agenda)}
-      <p style="margin: 10px 0 4px;"><strong>កាលបរិច្ឆេទ៖</strong> នៅ ${dotted(d.dateTime)}</p>
-      <p style="margin: 4px 0;"><strong>ទីកន្លែង៖</strong> នៅ ${dotted(d.venueAddress)}</p>
-      ${rightOnlySignature(d.datePlace, d.signatureFooter || 'ហត្ថលេខា ឈ្មោះ និង ត្រា')}
-    `;
+    const recipients = getEffectiveInvitationRecipients(d);
+    const outputMode = d.outputMode || 'letters';
+    const envelopeSize = d.envelopeSize || 'a4_fold';
+    const salutation = (d.envelopeSalutation || 'គោរពជូន').trim();
+    const senderText = (d.envelopeSenderText || d.institutionHeader || '').trim();
+    const includeLetters = outputMode === 'letters' || outputMode === 'both';
+    const includeEnvelopes = outputMode === 'envelopes' || outputMode === 'both';
+
+    const letterPages = includeLetters
+      ? recipients.map((rcp, idx) => {
+          const displayName = formatRecipientDisplayName(rcp.prefix, rcp.fullName);
+          const orgSuffix = rcp.organization.trim()
+            ? ` (${escapeHtmlText(rcp.organization.trim())})`
+            : '';
+          const pageBreak = idx > 0 ? 'page-break-before: always;' : '';
+          return `
+            <div style="${pageBreak}">
+              <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px;">
+                <tr>
+                  <td style="width: 38%; vertical-align: top; font-family: ${headingFont}; font-size: 10.5pt;">
+                    ${d.institutionHeader.trim() ? escapeHtmlText(d.institutionHeader).replace(/\n/g, '<br/>') : 'ឈ្មោះអង្គភាព ......'}
+                  </td>
+                  <td style="width: 62%; vertical-align: top;">${nationHeader}</td>
+                </tr>
+              </table>
+              <p style="text-align: center; font-family: ${headingFont}; font-size: 12pt; margin: 16px 0;">លិខិតអញ្ជើញ</p>
+              <p style="margin: 6px 0; text-indent: 24px; line-height: 1.75;">
+                ${dotted(d.inviterTitle, 'នាយកសាលា .................')} មានកិត្តិយសសូមអញ្ជើញ ${displayName ? `<strong>${escapeHtmlText(displayName)}</strong>` : 'លោក ....................................'}
+                ឋានៈ ${dotted(rcp.role)}${orgSuffix} ចូលរួមប្រជុំពិភាក្សាការងារ៖ ${dotted(d.purpose)}
+              </p>
+              <p style="margin: 10px 0 4px; font-weight: bold;">របៀបវារៈ៖</p>
+              ${linesToHtml(d.agenda)}
+              <p style="margin: 10px 0 4px;"><strong>កាលបរិច្ឆេទ៖</strong> នៅ ${dotted(d.dateTime)}</p>
+              <p style="margin: 4px 0;"><strong>ទីកន្លែង៖</strong> នៅ ${dotted(d.venueAddress)}</p>
+              ${rightOnlySignature(d.datePlace, d.signatureFooter || 'ហត្ថលេខា ឈ្មោះ និង ត្រា')}
+            </div>
+          `;
+        })
+      : [];
+
+    const renderSingleEnvelopeHtml = (
+      rcp: (typeof recipients)[number],
+      widthCss: string,
+      heightCss: string
+    ) => {
+      const displayName = formatRecipientDisplayName(rcp.prefix, rcp.fullName);
+      return `
+        <table style="width: ${widthCss}; height: ${heightCss}; border: 1.5px solid #334155; border-collapse: collapse; margin: 0 auto; font-family: ${bodyFont}; background: #ffffff;">
+          <tr>
+            <td style="width: 62%; padding: 14px 16px 6px 18px; vertical-align: top; font-family: ${headingFont}; font-size: 9.5pt; line-height: 1.5;">
+              ${senderText ? escapeHtmlText(senderText).replace(/\n/g, '<br/>') : 'ឈ្មោះអង្គភាព / អ្នកផ្ញើ'}
+            </td>
+            <td style="width: 38%; padding: 12px 14px 6px 8px; vertical-align: top; text-align: right;">
+              <div style="display: inline-block; width: 68px; height: 52px; border: 1px dashed #64748b; text-align: center; vertical-align: middle; font-size: 8pt; color: #64748b; padding-top: 16px;">
+                ${isEn ? 'STAMP' : 'តែម'}
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td colspan="2" style="padding: 12px 24px 18px 28%; vertical-align: middle; text-align: left; line-height: 1.75;">
+              <p style="margin: 0 0 4px; font-family: ${headingFont}; font-size: 11.5pt;">${escapeHtmlText(salutation)}</p>
+              <p style="margin: 0; font-size: 13pt; font-weight: bold;">${displayName ? escapeHtmlText(displayName) : '........................................'}</p>
+              ${rcp.role.trim() ? `<p style="margin: 2px 0 0; font-size: 11pt;">${escapeHtmlText(rcp.role.trim())}</p>` : ''}
+              ${rcp.organization.trim() ? `<p style="margin: 2px 0 0; font-size: 10.5pt; color: #334155;">${escapeHtmlText(rcp.organization.trim())}</p>` : ''}
+              ${rcp.addressOrPhone.trim() ? `<p style="margin: 2px 0 0; font-size: 10pt; color: #475569;">${escapeHtmlText(rcp.addressOrPhone.trim())}</p>` : ''}
+            </td>
+          </tr>
+        </table>
+      `;
+    };
+
+    const envelopePages: string[] = [];
+    if (includeEnvelopes) {
+      if (envelopeSize === 'a4_fold') {
+        for (let i = 0; i < recipients.length; i += 2) {
+          const topEnv = renderSingleEnvelopeHtml(recipients[i], '100%', '112mm');
+          const bottomEnv = recipients[i + 1]
+            ? `<div style="border-top: 1px dashed #94a3b8; margin: 14mm 0; text-align: center; font-size: 8.5pt; color: #64748b;">✂ - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ✂</div>${renderSingleEnvelopeHtml(recipients[i + 1], '100%', '112mm')}`
+            : '';
+          const needsBreak = includeLetters || i > 0 ? 'page-break-before: always;' : '';
+          envelopePages.push(`<div style="${needsBreak} padding-top: 4mm;">${topEnv}${bottomEnv}</div>`);
+        }
+      } else {
+        const w = envelopeSize === 'c5' ? '100%' : '100%';
+        const h = envelopeSize === 'c5' ? '145mm' : '96mm';
+        const pageClass = envelopeSize === 'c5' ? 'EnvC5' : 'EnvDL';
+        recipients.forEach((rcp, idx) => {
+          const needsBreak = includeLetters || idx > 0 ? 'page-break-before: always;' : '';
+          envelopePages.push(
+            `<div class="${pageClass}" style="${needsBreak} padding: 8px 0;">${renderSingleEnvelopeHtml(rcp, w, h)}</div>`
+          );
+        });
+      }
+    }
+
+    bodyHtml = [...letterPages, ...envelopePages].join('');
   } else if (id === 'individual_report') {
     const d = templateState.individualReport;
     const renderRows = (
@@ -895,6 +1026,10 @@ export function buildTemplateWordExportHtml(params: {
         <title>${escapeHtmlText(meta.reportTitle || meta.title || 'Report')}</title>
         <style>
           @page { size: A4; margin: 18mm 16mm; }
+          @page env_dl { size: 220mm 110mm; margin: 6mm; }
+          @page env_c5 { size: 229mm 162mm; margin: 8mm; }
+          div.EnvDL { page: env_dl; }
+          div.EnvC5 { page: env_c5; }
           body { font-family: ${bodyFont}; font-size: 10.5pt; color: #0f172a; line-height: 1.6; }
         </style>
       </head>

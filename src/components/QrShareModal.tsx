@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppLanguage } from '../types/attendance';
+import { formatScheduleDateTime, type AccessScheduleEvaluation } from '../utils/accessSchedule';
 import { buildSocialShareMessage } from '../utils/attendanceLogic';
 import { UI_COPY } from '../utils/i18n';
 import { buildQrPosterFileName, renderQrPosterCanvas } from '../utils/qrPoster';
@@ -29,6 +30,8 @@ interface QrShareModalProps {
   shareUrl: string;
   isPublicCheckIn: boolean;
   allowParticipantViewList: boolean;
+  checkInStatus?: AccessScheduleEvaluation;
+  viewListStatus?: AccessScheduleEvaluation;
   language?: AppLanguage;
   onClose: () => void;
   onCreateNewRoom: () => void;
@@ -47,6 +50,8 @@ export function QrShareModal({
   shareUrl,
   isPublicCheckIn,
   allowParticipantViewList,
+  checkInStatus,
+  viewListStatus,
   language = 'km',
   onClose,
   onCreateNewRoom,
@@ -248,75 +253,141 @@ export function QrShareModal({
         </div>
 
         {/* Admin Access Controls */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-          <p className="text-xs font-semibold text-slate-800">{t.accessControlTitle}</p>
+        {(() => {
+          const checkInExpired = checkInStatus?.phase === 'after_close';
+          const checkInWaiting = checkInStatus?.phase === 'before_open';
+          const checkInEffectiveOpen = checkInStatus ? checkInStatus.isOpen : isPublicCheckIn;
+          const checkInSwitchChecked = checkInExpired ? false : isPublicCheckIn;
 
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              {isPublicCheckIn ? (
-                <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <Link2Off className="w-4 h-4 text-rose-600 shrink-0" />
-              )}
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-800">{t.linkAccessLabel}</p>
-                <p className="text-[11px] text-slate-500">
-                  {isPublicCheckIn ? t.linkAccessOpen : t.linkAccessClosed}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isPublicCheckIn}
-              aria-label={t.linkAccessLabel}
-              data-testid="qr-toggle-link-access"
-              onClick={() => onTogglePublicCheckIn(!isPublicCheckIn)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                isPublicCheckIn ? 'bg-emerald-600' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                  isPublicCheckIn ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
+          const viewListExpired = viewListStatus?.phase === 'after_close';
+          const viewListWaiting = viewListStatus?.phase === 'before_open';
+          const viewListEffectiveOpen = viewListStatus
+            ? viewListStatus.isOpen
+            : allowParticipantViewList;
+          const viewListSwitchChecked = viewListExpired ? false : allowParticipantViewList;
 
-          <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
-            <div className="flex items-center gap-2 min-w-0">
-              {allowParticipantViewList ? (
-                <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
-              ) : (
-                <EyeOff className="w-4 h-4 text-amber-600 shrink-0" />
-              )}
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-800">{t.viewListAccessLabel}</p>
-                <p className="text-[11px] text-slate-500">
-                  {allowParticipantViewList ? t.viewListAccessOpen : t.viewListAccessClosed}
-                </p>
+          const checkInSub = checkInExpired
+            ? `${t.scheduleClosedAfter}${checkInStatus?.closeAtMs ? ` · ${formatScheduleDateTime(checkInStatus.closeAtMs, language)}` : ''}`
+            : checkInWaiting
+              ? `${t.scheduleWaitingOpen}${checkInStatus?.openAtMs ? ` · ${formatScheduleDateTime(checkInStatus.openAtMs, language)}` : ''}`
+              : checkInEffectiveOpen
+                ? t.linkAccessOpen
+                : t.linkAccessClosed;
+
+          const viewListSub = viewListExpired
+            ? `${t.scheduleClosedAfter}${viewListStatus?.closeAtMs ? ` · ${formatScheduleDateTime(viewListStatus.closeAtMs, language)}` : ''}`
+            : viewListWaiting
+              ? `${t.scheduleWaitingOpen}${viewListStatus?.openAtMs ? ` · ${formatScheduleDateTime(viewListStatus.openAtMs, language)}` : ''}`
+              : viewListEffectiveOpen
+                ? t.viewListAccessOpen
+                : t.viewListAccessClosed;
+
+          return (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-800">{t.accessControlTitle}</p>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  {checkInEffectiveOpen ? (
+                    <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Link2Off className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-800">{t.linkAccessLabel}</p>
+                    <p
+                      className={`text-[11px] leading-snug ${
+                        checkInExpired || !checkInEffectiveOpen
+                          ? checkInWaiting
+                            ? 'text-amber-700'
+                            : 'text-rose-600'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {checkInSub}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={checkInSwitchChecked}
+                  aria-label={t.linkAccessLabel}
+                  data-testid="qr-toggle-link-access"
+                  onClick={() => onTogglePublicCheckIn(checkInExpired ? true : !isPublicCheckIn)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    checkInSwitchChecked
+                      ? checkInWaiting
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-600'
+                      : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      checkInSwitchChecked ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  {viewListEffectiveOpen ? (
+                    <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
+                  ) : (
+                    <EyeOff className="w-4 h-4 text-amber-600 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-800">{t.viewListAccessLabel}</p>
+                    <p
+                      className={`text-[11px] leading-snug ${
+                        viewListExpired || !viewListEffectiveOpen
+                          ? viewListWaiting
+                            ? 'text-amber-700'
+                            : 'text-rose-600'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {viewListSub}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={viewListSwitchChecked}
+                  aria-label={t.viewListAccessLabel}
+                  data-testid="qr-toggle-view-list"
+                  onClick={() =>
+                    onToggleParticipantViewList(viewListExpired ? true : !allowParticipantViewList)
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    viewListSwitchChecked
+                      ? viewListWaiting
+                        ? 'bg-amber-500'
+                        : 'bg-indigo-600'
+                      : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      viewListSwitchChecked ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {checkInExpired && (
+                <p className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 leading-snug">
+                  {language === 'en'
+                    ? 'This check-in link has passed its closing time and is closed to guests. Toggle the switch ON above to re-open.'
+                    : 'ដំណភ្ជាប់ចុះវត្តមាននេះបានផុតម៉ោងបិទហើយ ដូច្នេះភ្ញៀវមិនអាចបើកទម្រង់ចុះវត្តមានបានទេ។ ចុចបើកកុងតាក់ខាងលើប្រសិនបើអ្នកចង់បើកឡើងវិញ។'}
+                </p>
+              )}
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowParticipantViewList}
-              aria-label={t.viewListAccessLabel}
-              data-testid="qr-toggle-view-list"
-              onClick={() => onToggleParticipantViewList(!allowParticipantViewList)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                allowParticipantViewList ? 'bg-indigo-600' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
-                  allowParticipantViewList ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-        </div>
+          );
+        })()}
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">

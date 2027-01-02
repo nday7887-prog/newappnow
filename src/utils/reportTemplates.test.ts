@@ -227,3 +227,81 @@ test('custom report template renders dynamic table rows and detects content', ()
   assert.match(html, /របាយការណ៍គំរូថ្មី/);
   assert.match(html, /ប្រជុំក្រុម/);
 });
+
+test('invitation_letter mail merge generates individual letters and envelopes safely', () => {
+  const state = createDefaultSessionReportTemplatesState(baseMeta);
+  const recipients = [
+    {
+      id: 'r1',
+      prefix: 'លោក',
+      fullName: 'សុខ សំណាង',
+      role: 'នាយកសាលា',
+      organization: 'សាលាបឋមសិក្សា A',
+      addressOrPhone: '012 345 678',
+      selected: true,
+    },
+    {
+      id: 'r2',
+      prefix: 'លោកស្រី',
+      fullName: 'ចាន់ ធីតា',
+      role: 'គ្រូបង្រៀន',
+      organization: 'វិទ្យាល័យ <script>alert(1)</script>',
+      addressOrPhone: 'ភ្នំពេញ',
+      selected: true,
+    },
+    {
+      id: 'r3',
+      prefix: 'លោក',
+      fullName: 'មិនត្រូវបង្ហាញ',
+      role: 'ភ្ញៀវ',
+      organization: '',
+      addressOrPhone: '',
+      selected: false,
+    },
+  ];
+
+  const bothHtml = buildTemplateWordExportHtml({
+    meta: baseMeta,
+    entries: sampleEntries,
+    photos: [],
+    templateState: {
+      ...state,
+      activeTemplateId: 'invitation_letter',
+      invitationLetter: {
+        ...state.invitationLetter,
+        recipients,
+        outputMode: 'both',
+        envelopeSize: 'a4_fold',
+        envelopeSalutation: 'គោរពជូន',
+      },
+    },
+    customTemplates: [],
+  });
+  assert.match(bothHtml, /លោក សុខ សំណាង/);
+  assert.match(bothHtml, /លោកស្រី ចាន់ ធីតា/);
+  assert.doesNotMatch(bothHtml, /មិនត្រូវបង្ហាញ/);
+  assert.match(bothHtml, /គោរពជូន/);
+  assert.match(bothHtml, /page-break-before: always/);
+  assert.doesNotMatch(bothHtml, /<script>/);
+  assert.match(bothHtml, /&lt;script&gt;/);
+
+  const dlHtml = buildTemplateWordExportHtml({
+    meta: baseMeta,
+    entries: sampleEntries,
+    photos: [],
+    templateState: {
+      ...state,
+      activeTemplateId: 'invitation_letter',
+      invitationLetter: {
+        ...state.invitationLetter,
+        recipients: recipients.slice(0, 1),
+        outputMode: 'envelopes',
+        envelopeSize: 'dl',
+      },
+    },
+    customTemplates: [],
+  });
+  assert.match(dlHtml, /class="EnvDL"/);
+  assert.match(dlHtml, /220mm 110mm/);
+});
+

@@ -19,6 +19,10 @@ import {
 } from '../utils/attendanceLogic';
 import { getLocalizedRoleLabel } from '../utils/i18n';
 import { computePeriodicSectionNumbers } from '../utils/reportTemplates';
+import {
+  formatRecipientDisplayName,
+  getEffectiveInvitationRecipients,
+} from '../utils/invitationMailMerge';
 
 interface TemplateReportPreviewProps {
   meta: SessionMeta;
@@ -314,31 +318,175 @@ export function TemplateReportPreview({
 
   if (id === 'invitation_letter') {
     const d = templateState.invitationLetter;
-    return (
-      <div className="space-y-4 font-battambang text-[10pt] leading-[1.8]">
-        <div className="grid grid-cols-12 gap-4 items-start">
-          <div className="col-span-5 font-muol-light text-[10pt] leading-[1.6] whitespace-pre-line">
-            {d.institutionHeader.trim() || 'ឈ្មោះអង្គភាព ......'}
+    const recipients = getEffectiveInvitationRecipients(d);
+    const outputMode = d.outputMode || 'letters';
+    const envelopeSize = d.envelopeSize || 'a4_fold';
+    const salutation = (d.envelopeSalutation || 'គោរពជូន').trim();
+    const senderText = (d.envelopeSenderText || d.institutionHeader || '').trim();
+    const includeLetters = outputMode === 'letters' || outputMode === 'both';
+    const includeEnvelopes = outputMode === 'envelopes' || outputMode === 'both';
+
+    const renderEnvelopeCard = (
+      rcp: (typeof recipients)[number],
+      size: typeof envelopeSize
+    ) => {
+      const displayName = formatRecipientDisplayName(rcp.prefix, rcp.fullName);
+      const heightClass =
+        size === 'c5'
+          ? 'min-h-[240px] sm:min-h-[380px]'
+          : size === 'dl'
+            ? 'min-h-[210px] sm:min-h-[280px]'
+            : 'min-h-[220px] sm:min-h-[300px]';
+      return (
+        <div
+          data-pdf-block="keep-together"
+          className={`w-full ${heightClass} border-2 border-slate-700 bg-white p-4 sm:p-6 flex flex-col justify-between font-battambang relative`}
+        >
+          {/* Top row: sender + stamp box */}
+          <div className="flex items-start justify-between gap-3 sm:gap-4">
+            <div className="font-muol-light text-[8.5pt] sm:text-[9.5pt] leading-[1.6] whitespace-pre-line text-slate-900 max-w-[70%] sm:max-w-[65%]">
+              {senderText || (isEn ? 'Sender Organization' : 'ឈ្មោះអង្គភាព / អ្នកផ្ញើ')}
+            </div>
+            <div className="w-[56px] h-[44px] sm:w-[72px] sm:h-[56px] border border-dashed border-slate-500 flex items-center justify-center text-[7.5pt] sm:text-[8pt] text-slate-500 shrink-0">
+              {isEn ? 'STAMP' : 'តែម'}
+            </div>
           </div>
-          <div className="col-span-7">{nationHeader}</div>
+
+          {/* Center-right recipient address block */}
+          <div className="pl-3 sm:pl-[28%] pr-2 sm:pr-4 py-3 sm:py-4 space-y-1">
+            <p className="font-muol-light text-[10pt] sm:text-[11pt] text-slate-900">{salutation}</p>
+            <p className="text-[11.5pt] sm:text-[13pt] font-bold text-slate-950 leading-snug">
+              {displayName || '........................................'}
+            </p>
+            {rcp.role.trim() && (
+              <p className="text-[10pt] sm:text-[10.5pt] text-slate-800">{rcp.role.trim()}</p>
+            )}
+            {rcp.organization.trim() && (
+              <p className="text-[9.5pt] sm:text-[10pt] text-slate-700">{rcp.organization.trim()}</p>
+            )}
+            {rcp.addressOrPhone.trim() && (
+              <p className="text-[9pt] sm:text-[9.5pt] text-slate-600">{rcp.addressOrPhone.trim()}</p>
+            )}
+          </div>
+
+          <div className="h-2 border-t border-slate-200" />
         </div>
-        <p className="text-center font-muol-light text-[12pt] pt-3">លិខិតអញ្ជើញ</p>
-        <p className="indent-8">
-          {dot(d.inviterTitle, 'នាយកសាលា .................')} មានកិត្តិយសសូមអញ្ជើញ លោក{' '}
-          {dot(d.inviteeName)} ឋានៈ {dot(d.inviteeRole)} ចូលរួមប្រជុំពិភាក្សាការងារ៖{' '}
-          {dot(d.purpose)}
-        </p>
-        <div className="space-y-1">
-          <p className="font-bold">របៀបវារៈ៖</p>
-          {renderLines(d.agenda)}
-        </div>
-        <p>
-          <span className="font-bold">កាលបរិច្ឆេទ៖ </span>នៅ {dot(d.dateTime)}
-        </p>
-        <p>
-          <span className="font-bold">ទីកន្លែង៖ </span>នៅ {dot(d.venueAddress)}
-        </p>
-        {rightOnlySig(d.datePlace, d.signatureFooter || 'ហត្ថលេខា ឈ្មោះ និង ត្រា')}
+      );
+    };
+
+    const envelopeGroups: Array<Array<(typeof recipients)[number]>> = [];
+    if (includeEnvelopes) {
+      if (envelopeSize === 'a4_fold') {
+        for (let i = 0; i < recipients.length; i += 2) {
+          envelopeGroups.push(recipients.slice(i, i + 2));
+        }
+      } else {
+        recipients.forEach((r) => envelopeGroups.push([r]));
+      }
+    }
+
+    return (
+      <div className="space-y-8">
+        {includeLetters &&
+          recipients.map((rcp, idx) => {
+            const displayName = formatRecipientDisplayName(rcp.prefix, rcp.fullName);
+            const orgSuffix = rcp.organization.trim()
+              ? ` (${rcp.organization.trim()})`
+              : '';
+            return (
+              <div
+                key={`letter-${rcp.id}-${idx}`}
+                className={
+                  idx > 0
+                    ? 'print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-4 font-battambang text-[10pt] leading-[1.8]'
+                    : 'space-y-4 font-battambang text-[10pt] leading-[1.8]'
+                }
+              >
+                {recipients.length > 1 && (
+                  <div
+                    data-pdf-ignore="true"
+                    className="no-print inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-semibold text-indigo-700"
+                  >
+                    {isEn
+                      ? `Invitation ${idx + 1} / ${recipients.length}`
+                      : `លិខិតអញ្ជើញទី ${toKhmerDigits(idx + 1)} / ${toKhmerDigits(recipients.length)}`}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+                  <div className="sm:col-span-5 font-muol-light text-[9.5pt] sm:text-[10pt] leading-[1.6] whitespace-pre-line text-center sm:text-left">
+                    {d.institutionHeader.trim() || 'ឈ្មោះអង្គភាព ......'}
+                  </div>
+                  <div className="sm:col-span-7">{nationHeader}</div>
+                </div>
+                <p className="text-center font-muol-light text-[12pt] pt-3">លិខិតអញ្ជើញ</p>
+                <p className="indent-8">
+                  {dot(d.inviterTitle, 'នាយកសាលា .................')} មានកិត្តិយសសូមអញ្ជើញ{' '}
+                  {displayName ? (
+                    <span className="font-bold">{displayName}</span>
+                  ) : (
+                    'លោក ....................................'
+                  )}{' '}
+                  ឋានៈ {dot(rcp.role)}
+                  {orgSuffix} ចូលរួមប្រជុំពិភាក្សាការងារ៖ {dot(d.purpose)}
+                </p>
+                <div className="space-y-1">
+                  <p className="font-bold">របៀបវារៈ៖</p>
+                  {renderLines(d.agenda)}
+                </div>
+                <p>
+                  <span className="font-bold">កាលបរិច្ឆេទ៖ </span>នៅ {dot(d.dateTime)}
+                </p>
+                <p>
+                  <span className="font-bold">ទីកន្លែង៖ </span>នៅ {dot(d.venueAddress)}
+                </p>
+                {rightOnlySig(d.datePlace, d.signatureFooter || 'ហត្ថលេខា ឈ្មោះ និង ត្រា')}
+              </div>
+            );
+          })}
+
+        {includeEnvelopes &&
+          envelopeGroups.map((group, gIdx) => {
+            const needsBreak = includeLetters || gIdx > 0;
+            const sizeLabel =
+              envelopeSize === 'dl'
+                ? 'DL (220×110mm)'
+                : envelopeSize === 'c5'
+                  ? 'C5 (229×162mm)'
+                  : isEn
+                    ? 'A4 (2 envelopes / page)'
+                    : 'A4 (២ ស្រោម/ទំព័រ)';
+            return (
+              <div
+                key={`env-page-${gIdx}`}
+                className={
+                  needsBreak
+                    ? 'print-page-break pt-6 border-t-2 border-dashed border-slate-200 space-y-5'
+                    : 'space-y-5'
+                }
+              >
+                <div
+                  data-pdf-ignore="true"
+                  className="no-print inline-flex items-center px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800"
+                >
+                  {isEn ? `Envelope — ${sizeLabel}` : `ស្រោមសំបុត្រ — ${sizeLabel}`}
+                </div>
+                {group.map((rcp, rIdx) => (
+                  <React.Fragment key={`env-${rcp.id}-${rIdx}`}>
+                    {rIdx > 0 && (
+                      <div className="flex items-center gap-2 py-2 text-[9px] text-slate-400 select-none">
+                        <span>✂</span>
+                        <div className="flex-1 border-t border-dashed border-slate-400" />
+                        <span>{isEn ? 'Cut here' : 'កាត់តាមបន្ទាត់នេះ'}</span>
+                        <div className="flex-1 border-t border-dashed border-slate-400" />
+                        <span>✂</span>
+                      </div>
+                    )}
+                    {renderEnvelopeCard(rcp, envelopeSize)}
+                  </React.Fragment>
+                ))}
+              </div>
+            );
+          })}
       </div>
     );
   }
@@ -414,11 +562,11 @@ export function TemplateReportPreview({
     const nums = computePeriodicSectionNumbers(d);
     return (
       <div className="space-y-4 font-battambang text-[10pt] leading-[1.7]">
-        <div className="grid grid-cols-12 gap-4 items-start">
-          <div className="col-span-5 font-muol-light text-[10pt] leading-[1.6] whitespace-pre-line">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+          <div className="sm:col-span-5 font-muol-light text-[9.5pt] sm:text-[10pt] leading-[1.6] whitespace-pre-line text-center sm:text-left">
             {d.institutionHeader.trim() || 'ឈ្មោះ អង្គភាព៖ ......'}
           </div>
-          <div className="col-span-7">{nationHeader}</div>
+          <div className="sm:col-span-7">{nationHeader}</div>
         </div>
         <div data-pdf-block="keep-together" className="text-center space-y-1 pt-2">
           <p className="font-muol-light text-[12pt]">របាយការណ៍</p>
@@ -470,11 +618,11 @@ export function TemplateReportPreview({
   return (
     <div className="space-y-4 font-battambang text-[10pt] leading-[1.7]">
       {tpl.showInstitutionHeader ? (
-        <div className="grid grid-cols-12 gap-4 items-start">
-          <div className="col-span-5 font-muol-light text-[10pt] leading-[1.6] whitespace-pre-line">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+          <div className="sm:col-span-5 font-muol-light text-[9.5pt] sm:text-[10pt] leading-[1.6] whitespace-pre-line text-center sm:text-left">
             {meta.institutionHeader || ''}
           </div>
-          <div className="col-span-7">{tpl.showNationHeader ? nationHeader : null}</div>
+          <div className="sm:col-span-7">{tpl.showNationHeader ? nationHeader : null}</div>
         </div>
       ) : tpl.showNationHeader ? (
         nationHeader

@@ -56,6 +56,7 @@ export interface MeetingMinutesData {
   meetingSubject: string;
   presidedBy: string;
   attendees: string;
+  autoSyncAttendees?: boolean;
   leaderLine: string;
   leaderRole: string;
   absentees: Array<{ id: string; name: string; role: string; reason: string }>;
@@ -83,9 +84,23 @@ export interface MissionReportData {
   rightSigTitle: string;
 }
 
+export type InvitationOutputMode = 'letters' | 'envelopes' | 'both';
+export type InvitationEnvelopeSize = 'dl' | 'c5' | 'a4_fold';
+
+export interface InvitationRecipient {
+  id: string;
+  prefix: string;
+  fullName: string;
+  role: string;
+  organization: string;
+  addressOrPhone: string;
+  selected: boolean;
+}
+
 export interface InvitationLetterData {
   institutionHeader: string;
   inviterTitle: string;
+  inviteePrefix?: string;
   inviteeName: string;
   inviteeRole: string;
   purpose: string;
@@ -94,6 +109,11 @@ export interface InvitationLetterData {
   venueAddress: string;
   datePlace: string;
   signatureFooter: string;
+  recipients?: InvitationRecipient[];
+  outputMode?: InvitationOutputMode;
+  envelopeSize?: InvitationEnvelopeSize;
+  envelopeSalutation?: string;
+  envelopeSenderText?: string;
 }
 
 export interface IndividualReportData {

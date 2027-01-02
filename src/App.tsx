@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   Eye,
+  Facebook,
   FileBadge,
   FileDown,
   FileSpreadsheet,
@@ -152,6 +153,7 @@ import {
   ScheduledCountdownBanner,
 } from './components/ScheduledAccessNotice';
 import { SessionsDrawerModal, type SessionListItem } from './components/SessionsDrawerModal';
+import { SocialPostModal } from './components/SocialPostModal';
 
 function getInitialUrlState(): {
   sessionId: string;
@@ -268,6 +270,7 @@ function AttendanceAppContent() {
   const [roleManagerOpen, setRoleManagerOpen] = useState(false);
   const [roleManagerInitialRole, setRoleManagerInitialRole] = useState<string | null>(null);
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
+  const [socialPostOpen, setSocialPostOpen] = useState(false);
   const [previewScope, setPreviewScope] = useState<ExportScope>('both');
   const [previewIntendedFormat, setPreviewIntendedFormat] = useState<
     'word' | 'excel' | 'pdf' | null
@@ -1064,10 +1067,22 @@ function AttendanceAppContent() {
     [isInspectingSubAdmin, isCloudConnected, user, storageScopeUid, showToast, t.toastCloudSaveError]
   );
 
+  const autoClosedCheckInKeyRef = useRef<string>('');
+  const autoClosedViewListKeyRef = useRef<string>('');
+
   const handleTogglePublicCheckIn = useCallback(
     (enabled: boolean) => {
       const nextViewList = meta.allowParticipantViewList ?? true;
-      handleMetaChange({ isPublicCheckIn: enabled }, true);
+      const isReopeningFromExpired =
+        enabled &&
+        meta.checkInCloseAtMs !== undefined &&
+        meta.checkInCloseAtMs > 0 &&
+        Date.now() > meta.checkInCloseAtMs;
+      const patch: Partial<SessionMeta> = isReopeningFromExpired
+        ? { isPublicCheckIn: true, checkInCloseAtMs: 0 }
+        : { isPublicCheckIn: enabled };
+      if (enabled) autoClosedCheckInKeyRef.current = '';
+      handleMetaChange(patch, true);
       if (isCloudConnected && user) {
         void syncPublicEntriesAccessFlags(
           sessionId,
@@ -1080,6 +1095,7 @@ function AttendanceAppContent() {
     },
     [
       meta.allowParticipantViewList,
+      meta.checkInCloseAtMs,
       meta.ownerId,
       handleMetaChange,
       isCloudConnected,
@@ -1094,7 +1110,16 @@ function AttendanceAppContent() {
   const handleToggleParticipantViewList = useCallback(
     (enabled: boolean) => {
       const nextPublic = meta.isPublicCheckIn;
-      handleMetaChange({ allowParticipantViewList: enabled }, true);
+      const isReopeningFromExpired =
+        enabled &&
+        meta.viewListCloseAtMs !== undefined &&
+        meta.viewListCloseAtMs > 0 &&
+        Date.now() > meta.viewListCloseAtMs;
+      const patch: Partial<SessionMeta> = isReopeningFromExpired
+        ? { allowParticipantViewList: true, viewListCloseAtMs: 0 }
+        : { allowParticipantViewList: enabled };
+      if (enabled) autoClosedViewListKeyRef.current = '';
+      handleMetaChange(patch, true);
       if (isCloudConnected && user) {
         void syncPublicEntriesAccessFlags(
           sessionId,
@@ -1107,6 +1132,7 @@ function AttendanceAppContent() {
     },
     [
       meta.isPublicCheckIn,
+      meta.viewListCloseAtMs,
       meta.ownerId,
       handleMetaChange,
       isCloudConnected,
@@ -1148,20 +1174,94 @@ function AttendanceAppContent() {
     [meta.allowParticipantViewList, meta.viewListOpenAtMs, meta.viewListCloseAtMs, nowMs]
   );
 
+  // When a scheduled closing time expires while Admin is online, persist isPublicCheckIn/allowParticipantViewList = false
+  // to Firestore so ALL guest links (including older cached/static builds) immediately close.
+  useEffect(() => {
+    if (isParticipantMode || isInspectingSubAdmin || !canViewFullDashboard || !user || !isCloudConnected) {
+      return;
+    }
+    if (checkInStatus.phase === 'after_close' && meta.isPublicCheckIn === true) {
+      const guardKey = `${sessionId}_${checkInStatus.closeAtMs}`;
+      if (autoClosedCheckInKeyRef.current !== guardKey) {
+        autoClosedCheckInKeyRef.current = guardKey;
+        handleMetaChange({ isPublicCheckIn: false }, true);
+        void syncPublicEntriesAccessFlags(
+          sessionId,
+          meta.ownerId || user.uid,
+          false,
+          meta.allowParticipantViewList ?? true
+        );
+      }
+    }
+    if (viewListStatus.phase === 'after_close' && meta.allowParticipantViewList !== false) {
+      const guardKey = `${sessionId}_${viewListStatus.closeAtMs}`;
+      if (autoClosedViewListKeyRef.current !== guardKey) {
+        autoClosedViewListKeyRef.current = guardKey;
+        handleMetaChange({ allowParticipantViewList: false }, true);
+        void syncPublicEntriesAccessFlags(
+          sessionId,
+          meta.ownerId || user.uid,
+          meta.isPublicCheckIn === true,
+          false
+        );
+      }
+    }
+  }, [
+    isParticipantMode,
+    isInspectingSubAdmin,
+    canViewFullDashboard,
+    user,
+    isCloudConnected,
+    sessionId,
+    checkInStatus.phase,
+    checkInStatus.closeAtMs,
+    viewListStatus.phase,
+    viewListStatus.closeAtMs,
+    meta.isPublicCheckIn,
+    meta.allowParticipantViewList,
+    meta.ownerId,
+    handleMetaChange,
+  ]);
+
   const handleSaveSchedule = useCallback(
     (target: ScheduleTarget, openAtMs: number, closeAtMs: number) => {
       if (isInspectingSubAdmin) return;
       const isClear = openAtMs === 0 && closeAtMs === 0;
+      const isFutureOrOpen = closeAtMs === 0 || closeAtMs > Date.now();
       if (target === 'checkIn') {
+        autoClosedCheckInKeyRef.current = '';
+        const nextPublic = isFutureOrOpen ? true : false;
         handleMetaChange(
-          { checkInOpenAtMs: openAtMs, checkInCloseAtMs: closeAtMs },
+          { checkInOpenAtMs: openAtMs, checkInCloseAtMs: closeAtMs, isPublicCheckIn: nextPublic },
           true
         );
+        if (isCloudConnected && user) {
+          void syncPublicEntriesAccessFlags(
+            sessionId,
+            meta.ownerId || user.uid,
+            nextPublic,
+            meta.allowParticipantViewList ?? true
+          );
+        }
       } else {
+        autoClosedViewListKeyRef.current = '';
+        const nextView = isFutureOrOpen ? true : false;
         handleMetaChange(
-          { viewListOpenAtMs: openAtMs, viewListCloseAtMs: closeAtMs },
+          {
+            viewListOpenAtMs: openAtMs,
+            viewListCloseAtMs: closeAtMs,
+            allowParticipantViewList: nextView,
+          },
           true
         );
+        if (isCloudConnected && user) {
+          void syncPublicEntriesAccessFlags(
+            sessionId,
+            meta.ownerId || user.uid,
+            meta.isPublicCheckIn === true,
+            nextView
+          );
+        }
       }
       showToast(
         isClear ? t.scheduleClearedToast : t.scheduleSavedToast,
@@ -1170,6 +1270,12 @@ function AttendanceAppContent() {
     },
     [
       isInspectingSubAdmin,
+      isCloudConnected,
+      user,
+      sessionId,
+      meta.ownerId,
+      meta.allowParticipantViewList,
+      meta.isPublicCheckIn,
       handleMetaChange,
       showToast,
       t.scheduleClearedToast,
@@ -2605,16 +2711,16 @@ function AttendanceAppContent() {
                 <span>{isCloudConnected ? t.cloudConnected : t.localSaved}</span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
                 {isSuperAdmin && (
                   <button
                     type="button"
                     data-testid="toolbar-admin-approvals-btn"
                     onClick={() => setAdminApprovalsOpen(true)}
-                    className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                    className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                   >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{t.navAdminApprovals}</span>
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t.navAdminApprovals}</span>
                     {pendingAdminRequestsCount > 0 && (
                       <span className="font-mono font-semibold tabular-nums">
                         ({pendingAdminRequestsCount})
@@ -2625,61 +2731,70 @@ function AttendanceAppContent() {
                 <button
                   type="button"
                   onClick={() => setSessionsOpen(true)}
-                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="lg:hidden inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <FolderOpen className="w-4 h-4" />
-                  <span>{t.navSessions}</span>
+                  <FolderOpen className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.navSessions}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleToggleParticipantMode(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <span>{t.previewFormBtn}</span>
+                  <span className="truncate">{t.previewFormBtn}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setQrOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <QrCode className="w-4 h-4" />
-                  <span>{t.qrLinkBtn}</span>
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.qrLinkBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="topbar-social-post-btn"
+                  onClick={() => setSocialPostOpen(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-[#1877F2]/10 hover:bg-[#1877F2]/20 text-[#1877F2] border border-[#1877F2]/30 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <Facebook className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{language === 'en' ? 'Facebook' : 'បង្ហោះ FB'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPreviewBeforeDownload(null, 'both')}
                   data-testid="topbar-preview-a4-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <Printer className="w-4 h-4" />
-                  <span>{t.previewA4Btn}</span>
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.previewA4Btn}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPreviewBeforeDownload('excel', 'both')}
                   data-testid="topbar-download-excel-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>{t.downloadExcelBtn}</span>
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.downloadExcelBtn}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPreviewBeforeDownload('word', 'both')}
                   data-testid="topbar-download-word-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <FileText className="w-4 h-4" />
-                  <span>{t.downloadWordBtn}</span>
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.downloadWordBtn}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenPreviewBeforeDownload('pdf', 'both')}
                   data-testid="topbar-download-pdf-btn"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <FileDown className="w-4 h-4" />
-                  <span>{t.downloadPdfBtn}</span>
+                  <FileDown className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.downloadPdfBtn}</span>
                 </button>
               </div>
             </div>
@@ -2860,6 +2975,7 @@ function AttendanceAppContent() {
               photos={photos}
               language={language}
               roleSortConfig={roleSortConfig}
+              storageScopeUid={storageScopeUid}
               templateState={templateState}
               customTemplates={customReportTemplates}
               onTemplateStateChange={handleTemplateStateChange}
@@ -2867,6 +2983,7 @@ function AttendanceAppContent() {
                 setEditingTemplateId(editId || null);
                 setTemplateBuilderOpen(true);
               }}
+              onOpenSocialPost={() => setSocialPostOpen(true)}
               onLanguageChange={handleLanguageChange}
               onMetaChange={handleMetaChange}
               onAddPhoto={handleAddPhoto}
@@ -2914,12 +3031,26 @@ function AttendanceAppContent() {
         shareUrl={shareUrl}
         isPublicCheckIn={meta.isPublicCheckIn}
         allowParticipantViewList={meta.allowParticipantViewList ?? true}
+        checkInStatus={checkInStatus}
+        viewListStatus={viewListStatus}
         language={language}
         onClose={() => setQrOpen(false)}
         onCreateNewRoom={handleCreateNewRoom}
         onPreviewParticipantMode={() => handleToggleParticipantMode(true)}
         onTogglePublicCheckIn={handleTogglePublicCheckIn}
         onToggleParticipantViewList={handleToggleParticipantViewList}
+        onNotify={showToast}
+      />
+
+      <SocialPostModal
+        open={socialPostOpen}
+        meta={activeMeta}
+        entries={activeEntries}
+        photos={activePhotos}
+        language={language}
+        shareUrl={shareUrl}
+        roleSortConfig={roleSortConfig}
+        onClose={() => setSocialPostOpen(false)}
         onNotify={showToast}
       />
 
